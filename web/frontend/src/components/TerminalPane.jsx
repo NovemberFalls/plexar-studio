@@ -156,6 +156,9 @@ const TerminalPane = forwardRef(function TerminalPane({
   // Expose focus() to parent via ref
   useImperativeHandle(ref, () => ({
     focus: () => xtermRef.current?.focus(),
+    /** Insert text as a paste (bracketed when the program asked for it), so
+     *  dictation works for a paired machine's pane too. Never submits. */
+    paste: (text) => { xtermRef.current?.paste(text); },
     /** Send ESC to the PTY — what the Inspector's "Interrupt" button and the
      *  Esc shortcut both do. Goes over the SAME wsRef the keyboard uses, so it
      *  is serialized by the backend's per-session write lock like any keystroke.
@@ -499,6 +502,10 @@ const TerminalPane = forwardRef(function TerminalPane({
         if (ev.type !== "keydown") return true;
         // Typing claims the PTY size; the key itself proceeds untouched.
         claimSizeRef.current();
+
+        // Ctrl+Shift+Space is dictation, handled globally in App.jsx; the
+        // terminal must not also receive it.
+        if (ev.ctrlKey && ev.shiftKey && ev.code === "Space") return false;
 
         // Ctrl+Shift+F: toggle terminal search
         if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key === "F") {

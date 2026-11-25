@@ -16,6 +16,7 @@ import Sidebar from "./components/Sidebar";
 import TerminalPane from "./components/TerminalPane";
 import NewSessionDialog from "./components/NewSessionDialog";
 import { useToast, ToastContainer } from "./components/Toast";
+import { toggleDictation, cancelDictation, useDictationState } from "./hooks/useDictation";
 import OnboardingModal from "./components/OnboardingModal";
 import BridgeModal from "./components/BridgeModal";
 import FleetView from "./components/FleetView";
@@ -2123,8 +2124,51 @@ export default function App() {
     });
   }, []);
 
+  // Dictation: the pane focused NOW is the target, resolved at record start.
+  const dictationDeps = useCallback(() => ({
+    getTarget: () => {
+      const id = focusedIndex >= 0 ? activeIds[focusedIndex] : null;
+      const s = id != null ? sessions.find((x) => x.id === id) : null;
+      if (!s) return null;
+      return paneRefs.current[focusedIndex] || null;
+    },
+    toast,
+    openSettings: () => { setSettingsSection("dictation"); setActiveSection("settings"); },
+  }), [focusedIndex, activeIds, sessions, toast]);
+  const dictationDepsRef = useRef(dictationDeps);
+  dictationDepsRef.current = dictationDeps;
+  const dictation = useDictationState();
+  const dictationStatusRef = useRef(dictation.status);
+  dictationStatusRef.current = dictation.status;
+
+  const [dictationUsable, setDictationUsable] = useState(false);
+  const refreshDictationStatus = useCallback(() => {
+    fetch("/api/dictation/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setDictationUsable(Boolean(d && d.enabled && d.engine?.available)))
+      .catch(() => setDictationUsable(false));
+  }, []);
+  useEffect(() => { if (backendReady) refreshDictationStatus(); }, [backendReady, refreshDictationStatus]);
+  const prevSectionRef = useRef(activeSection);
+  useEffect(() => {
+    if (prevSectionRef.current === "settings" && activeSection !== "settings") refreshDictationStatus();
+    prevSectionRef.current = activeSection;
+  }, [activeSection, refreshDictationStatus]);
+  // Never leave the microphone open if the app goes away mid-recording.
+  useEffect(() => () => cancelDictation(), []);
+
   useEffect(() => {
     const handler = (e) => {
+      if (e.ctrlKey && e.shiftKey && e.code === "Space") {
+        e.preventDefault();
+        toggleDictation(dictationDepsRef.current());
+        return;
+      }
+      if (e.key === "Escape" && dictationStatusRef.current === "recording") {
+        e.preventDefault();
+        cancelDictation();
+        return;
+      }
       if (e.ctrlKey && e.shiftKey && e.key === "N") {
         e.preventDefault();
         setShowNewDialog(true);
@@ -3072,6 +3116,8 @@ export default function App() {
                   onLoadLocalModel={loadOrRestartLocalModel}
                   localBusyModelId={localBusyModelId}
                   onPickerOpenChange={setModelPickerOpen}
+                  dictationAvailable={dictationUsable}
+                  onToggleDictation={() => toggleDictation(dictationDeps())}
                 />
               }
             />

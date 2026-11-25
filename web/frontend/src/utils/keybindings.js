@@ -167,6 +167,14 @@ export const KEYBINDINGS = [
     note: "Claude Code's own image-paste chord. Plexar Studio intercepts it because the terminal process cannot reach the system clipboard.",
   },
   {
+    id: "dictation.toggle",
+    keys: "Ctrl+Shift+Space",
+    label: "Start or stop dictation into the focused terminal",
+    group: "terminal",
+    scope: "Global",
+    note: "Esc while recording cancels. The text is pasted, never sent with Enter.",
+  },
+  {
     id: "dialog.close",
     keys: "Esc",
     label: "Close the open dialog, menu or inline rename",

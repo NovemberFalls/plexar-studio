@@ -5,6 +5,7 @@
    the single source for the model, permission-mode and effort vocabularies a
    session can be configured with. */
 import { useState, useEffect } from "react";
+import DictationButton from "./DictationButton";
 import { PanelLeft, PanelRight, Workflow, ChevronDown, KeyRound, Cpu, LayoutGrid, Rows3, StretchHorizontal } from "lucide-react";
 import OpenRouterModal from "./OpenRouterModal.jsx";
 import PlexarKeyModal from "./PlexarKeyModal.jsx";
@@ -111,6 +112,9 @@ export default function TopBar({
   // id of the local model currently loading/restarting, or null — drives the
   // inline "loading…" state on the matching picker row.
   localBusyModelId = null,
+  // Dictation microphone: shown only when the host says dictation is usable.
+  dictationAvailable = false,
+  onToggleDictation,
 }) {
   const [modelOpen, setModelOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
@@ -1278,6 +1282,7 @@ export default function TopBar({
         {fillToggle}
         {controls}
         {sidebarToggle}
+        {dictationAvailable && <DictationButton onToggle={onToggleDictation} />}
         {runDockToggle}{inspectorToggle}
         {modal}
       </div>
@@ -1295,7 +1300,7 @@ export default function TopBar({
         {fillToggle}
         <LogoMark size={25} />
       </div>
-      <div className="flex items-center" style={{ gap: 7 }}>{controls}{runDockToggle}{inspectorToggle}</div>
+      <div className="flex items-center" style={{ gap: 7 }}>{controls}{dictationAvailable && <DictationButton onToggle={onToggleDictation} />}{runDockToggle}{inspectorToggle}</div>
       {modal}
     </header>
   );

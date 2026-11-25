@@ -1,0 +1,198 @@
+/**
+ * Desktop dictation capture: one module-scoped store, so the TopBar button, the
+ * Ctrl+Shift+Space shortcut and Escape all read and drive the SAME recording.
+ * Exactly one recording exists app-wide.
+ *
+ * The microphone is released on EVERY exit (stop, failure, cancel, unmount): the
+ * browser's recording indicator stays on until each track is stopped and the
+ * AudioContext closed, and a lingering indicator reads as "still listening".
+ *
+ * The text goes into the pane that was focused when recording STARTED, through
+ * that pane's xterm paste (bracketed-paste wrapped). It is never submitted.
+ */
+import { useSyncExternalStore } from "react";
+
+export const MAX_RECORDING_MS = 120000;
+const TARGET_RATE = 16000;
+
+let state = { status: "idle", elapsedMs: 0 };
+const listeners = new Set();
+function emit(next) {
+  state = next;
+  for (const l of listeners) l();
+}
+function subscribe(l) {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+const getSnapshot = () => state;
+
+// Everything about the live recording; null while idle.
+let session = null;
+
+/** Averaging decimation to 16 kHz. A lower input rate is returned as is (the caller sends its own rate). */
+export function downsampleTo16k(float32, inRate) {
+  if (inRate <= TARGET_RATE) return float32;
+  const ratio = inRate / TARGET_RATE;
+  const outLen = Math.floor(float32.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(Math.floor((i + 1) * ratio), float32.length);
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += float32[j];
+    out[i] = end > start ? sum / (end - start) : 0;
+  }
+  return out;
+}
+
+/** Float [-1, 1] to signed 16-bit, clamped. */
+export function floatToPcm16(float32) {
+  const out = new Int16Array(float32.length);
+  for (let i = 0; i < float32.length; i++) {
+    const s = Math.max(-1, Math.min(1, float32[i]));
+    out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+  }
+  return out;
+}
+
+function release(s) {
+  if (!s) return;
+  clearInterval(s.timer);
+  clearTimeout(s.limit);
+  try { s.node?.disconnect(); } catch { /* already disconnected */ }
+  try { s.source?.disconnect(); } catch { /* already disconnected */ }
+  if (s.node) s.node.onaudioprocess = null;
+  for (const t of s.stream?.getTracks?.() || []) t.stop();
+  try { s.ctx?.close?.(); } catch { /* context already closed */ }
+}
+
+function concat(chunks) {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Float32Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+async function finish(s, { atLimit = false } = {}) {
+  const { deps, target } = s;
+  const rate = s.ctx.sampleRate;
+  const samples = concat(s.chunks);
+  release(s);
+  session = null;
+  emit({ status: "transcribing", elapsedMs: state.elapsedMs });
+  if (atLimit) deps.toast?.("Recording reached the 2 minute limit.", "info");
+  try {
+    const down = downsampleTo16k(samples, rate);
+    const sendRate = rate > TARGET_RATE ? TARGET_RATE : Math.round(rate);
+    const pcm = floatToPcm16(down);
+    const res = await fetch(`/api/dictation/transcribe?rate=${sendRate}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: pcm.buffer,
+    });
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (res.ok && data?.ok) {
+      if (data.empty) deps.toast?.("No speech heard.", "info");
+      else if (data.text) target.paste(`${data.text} `);
+      else deps.toast?.("No speech heard.", "info");
+    } else if (res.status === 409 && data?.reason === "model_missing") {
+      deps.toast?.("Download a dictation model first.", "error", 8000, {
+        label: "Open Settings",
+        onClick: () => deps.openSettings?.(),
+      });
+    } else if (res.status === 409 && data?.reason === "disabled") {
+      deps.toast?.("Dictation is turned off in Settings.", "info");
+    } else {
+      deps.toast?.(data?.error || "Dictation failed.", "error");
+    }
+  } catch (err) {
+    deps.toast?.(`Dictation failed: ${err?.message || "could not reach Studio"}`, "error");
+  } finally {
+    emit({ status: "idle", elapsedMs: 0 });
+  }
+}
+
+async function start(deps) {
+  const target = deps.getTarget?.();
+  if (!target || typeof target.paste !== "function") {
+    deps.toast?.("Click a terminal first.", "info");
+    return;
+  }
+  emit({ status: "recording", elapsedMs: 0 });
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    emit({ status: "idle", elapsedMs: 0 });
+    const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
+    deps.toast?.(
+      denied ? "Microphone access was refused." : "No microphone was found.",
+      "error",
+    );
+    return;
+  }
+  if (state.status !== "recording") {
+    // Cancelled while the browser's microphone prompt was open.
+    for (const t of stream.getTracks()) t.stop();
+    return;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  const s = { deps, target, stream, ctx, chunks: [], startedAt: Date.now(), cancelled: false };
+  session = s;
+  try {
+    s.source = ctx.createMediaStreamSource(stream);
+    s.node = ctx.createScriptProcessor(4096, 1, 1);
+    s.node.onaudioprocess = (e) => {
+      s.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    };
+    s.source.connect(s.node);
+    s.node.connect(ctx.destination);
+  } catch (err) {
+    release(s);
+    session = null;
+    emit({ status: "idle", elapsedMs: 0 });
+    deps.toast?.(`Could not start recording: ${err?.message || "audio error"}`, "error");
+    return;
+  }
+  s.timer = setInterval(() => emit({ status: "recording", elapsedMs: Date.now() - s.startedAt }), 250);
+  s.limit = setTimeout(() => {
+    if (session === s) finish(s, { atLimit: true });
+  }, MAX_RECORDING_MS);
+}
+
+/**
+ * Start or stop. `deps` = { getTarget: () => ({paste(text)}) | null, toast, openSettings }.
+ * A click while transcribing is ignored.
+ */
+export function toggleDictation(deps) {
+  if (state.status === "transcribing") return Promise.resolve();
+  if (state.status === "recording" && session) return finish(session);
+  if (state.status === "recording") return Promise.resolve(); // still waiting on the mic prompt
+  return start(deps);
+}
+
+/** Stop without transcribing (Escape). */
+export function cancelDictation() {
+  if (state.status !== "recording") return;
+  if (session) {
+    release(session);
+    session = null;
+  }
+  emit({ status: "idle", elapsedMs: 0 });
+}
+
+export function useDictationState() {
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+/** Test hook: drop any recording and reset the store. */
+export function __resetDictation() {
+  if (session) release(session);
+  session = null;
+  state = { status: "idle", elapsedMs: 0 };
+  listeners.clear();
+}
