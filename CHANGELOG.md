@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Dictation.** Press the microphone in the top bar (or Ctrl+Shift+Space), speak, press again, and the words are typed into the terminal you had selected. Nothing is sent: you press Enter yourself. Speech is transcribed on this computer by a Whisper model; audio is not saved or sent anywhere.
+- **Settings > Dictation.** Choose the model (Large v3 Turbo is the default; Small and Base run acceptably without a graphics card), download or delete models, choose GPU or CPU, set the language and add words you want recognised. An NVIDIA graphics card needs one extra download (about 960 MB) before Studio can use it.
+
 ## [2.2.2] - 2026-11-24
 
 ### Added
