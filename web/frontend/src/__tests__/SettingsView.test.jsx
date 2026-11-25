@@ -118,6 +118,7 @@ describe("SettingsNav — deep-linkable ids", () => {
       "reporting",
       "pricing",
       "keybindings",
+      "dictation",
       "updates",
       "diagnostics",
       // "remote" ADDED 2026-09-08: Settings ▸ Remote (Studio Remote pairing for

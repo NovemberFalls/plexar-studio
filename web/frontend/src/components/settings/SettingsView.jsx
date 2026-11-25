@@ -39,6 +39,7 @@ import KeybindingsSettings from "./KeybindingsSettings.jsx";
 import UpdatesSettings from "./UpdatesSettings.jsx";
 import DiagnosticsSettings from "./DiagnosticsSettings.jsx";
 import RemoteSettings from "./RemoteSettings.jsx";
+import DictationSettings from "./DictationSettings.jsx";
 
 /**
  * section id -> page component. `providers` is handled separately because it
@@ -62,6 +63,7 @@ const PAGES = {
   reporting: SpendGuardrails,
   pricing: PricingSettings,
   keybindings: KeybindingsSettings,
+  dictation: DictationSettings,
   updates: UpdatesSettings,
   diagnostics: DiagnosticsSettings,
   remote: RemoteSettings,
@@ -112,6 +114,10 @@ const PAGE_META = {
   keybindings: {
     title: "Keybindings",
     description: "Shortcuts for the palette, pane focus, and session actions.",
+  },
+  dictation: {
+    title: "Dictation",
+    description: "Speak into a terminal. Transcribed on this computer with a Whisper model you choose.",
   },
   updates: {
     title: "Updates",
