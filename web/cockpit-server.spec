@@ -4,6 +4,8 @@
 import os
 import re
 
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+
 block_cipher = None
 root = os.path.dirname(os.path.abspath(SPEC))
 frontend_dist = os.path.join(root, 'frontend', 'dist')
@@ -71,11 +73,32 @@ VSVersionInfo(
 # that calls the Windows ConPTY API directly, bypassing pywinpty's C
 # extension which causes 0xC0000142 in PyInstaller onefile bundles.
 
+# Local dictation engine (CPU path). faster_whisper needs its bundled assets, and
+# ctranslate2 / av ship native DLLs that PyInstaller will not find on its own.
+# Only these packages are collected; NVIDIA runtime DLLs are downloaded on demand
+# by the app (dictation_download.py) and never bundled.
+_dictation_datas = collect_data_files('faster_whisper')
+_dictation_binaries = collect_dynamic_libs('ctranslate2') + collect_dynamic_libs('av')
+# ctranslate2's Windows wheel ships cuDNN/cuBLAS next to its CPU DLLs. The GPU runtime
+# is downloaded on demand instead, so these are dropped here.
+_dictation_binaries = [
+    (src, dest) for (src, dest) in _dictation_binaries
+    if not re.search(r'(cudnn|cublas|cudart|nvrtc)', os.path.basename(src), re.IGNORECASE)
+]
+_dictation_hidden = collect_submodules('faster_whisper') + [
+    'ctranslate2',
+    'tokenizers',
+    'huggingface_hub',
+    'av',
+    'tqdm',
+    'numpy',
+]
+
 a = Analysis(
     [os.path.join(root, 'server.py')],
     pathex=[root],
-    binaries=[],
-    datas=[
+    binaries=_dictation_binaries,
+    datas=_dictation_datas + [
         (frontend_dist, 'frontend_dist'),
         (os.path.join(root, 'codex_pricing.json'), '.'),
         # pricing_store seeds from this file; without it every sidecar start
@@ -116,18 +139,19 @@ a = Analysis(
         'httpx',
         'multipart',
         'python_multipart',
-    ],
+    ] + _dictation_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # No ML stack is bundled. Voice (which imported faster_whisper lazily) was removed,
-    # but the analysis follows whatever happens to be installed on the build machine
-    # into CUDA torch (measured 2026-10-31: a 2.89 GB sidecar NSIS could not mmap), so
-    # the heavy packages stay excluded and the bundle depends on the code alone.
-    excludes=['tokenizers', 'huggingface_hub', 'torch', 'torchvision', 'torchaudio', 'transformers',
+    # Only the CPU speech engine (faster_whisper + ctranslate2) is bundled; it is what
+    # dictation needs. The heavy ML stacks stay excluded: the analysis follows whatever
+    # happens to be installed on the build machine into CUDA torch (measured 2026-10-31:
+    # a 2.89 GB sidecar NSIS could not mmap), and NVIDIA DLLs are fetched on demand, never
+    # bundled. onnxruntime is excluded because voice-activity detection is not used.
+    excludes=['torch', 'torchvision', 'torchaudio', 'transformers',
               'datasets', 'diffusers', 'gradio', 'polars', 'pyarrow', 'duckdb', 'spacy',
               'thinc', 'blis', 'scipy', 'matplotlib', 'pandas', 'sympy', 'llvmlite',
-              'numba', 'tensorflow', 'jax', 'triton', 'botocore', 'boto3'],
+              'numba', 'tensorflow', 'jax', 'triton', 'botocore', 'boto3', 'onnxruntime'],
     noarchive=False,
 )
 
