@@ -16,6 +16,7 @@ import app_paths
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -410,6 +411,14 @@ DEFAULT_SETTINGS = {
         "cursor_style": "",      # "" = xterm default (bar, per TerminalPane)
         "cursor_blink": True,
     },
+    # Local speech-to-text. Audio never leaves the machine.
+    "dictation": {
+        "enabled": True,
+        "model": "large-v3-turbo",
+        "device": "auto",
+        "language": "en",        # "" = detect the language
+        "vocabulary": "",        # words to recognise more reliably, <= 500 chars
+    },
 }
 
 # Free-form dict leaves: their *contents* are user-defined (theme tokens,
@@ -454,7 +463,14 @@ _INT_LEAVES = frozenset({"appearance.background.blur", "remote.lan.port"})
 _ENUM_VALUES = {
     "spend.mode": ("subscription", "api"),
     "spend.period": ("daily", "weekly", "monthly"),
+    "dictation.model": ("large-v3-turbo", "large-v3", "small", "base"),
+    "dictation.device": ("auto", "gpu", "cpu"),
 }
+
+# Dictation free-text leaves: the language is a short lowercase code ("" = detect),
+# and the vocabulary is capped so it cannot bloat every transcribe call.
+_DICTATION_LANGUAGE_RE = re.compile(r"^[a-z]{0,3}$")
+_DICTATION_VOCAB_MAX = 500
 
 # Dotted keys whose value must be null (= no cap) or a number STRICTLY greater
 # than zero. Zero is rejected on purpose: a $0 cap means "block everything", and
@@ -553,6 +569,12 @@ def _validate_patch(patch, defaults, prefix: str) -> None:
                     raise ValueError(
                         f"'{dotted}' must be one of {', '.join(allowed)}"
                     )
+            if dotted == "dictation.language" and value is not None:
+                if not _DICTATION_LANGUAGE_RE.match(value):
+                    raise ValueError(f"'{dotted}' must be a short language code or empty")
+            if dotted == "dictation.vocabulary" and value is not None:
+                if len(value) > _DICTATION_VOCAB_MAX:
+                    raise ValueError(f"'{dotted}' must be at most {_DICTATION_VOCAB_MAX} characters")
             if dotted in _POSITIVE_OR_NULL_LEAVES and value is not None:
                 # The default for these leaves is None, so _same_json_type above
                 # accepts anything -- the type check has to happen here.

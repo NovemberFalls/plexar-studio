@@ -7627,6 +7627,10 @@ import background_image  # noqa: E402 -- router wiring, same grouping
 
 app.include_router(background_image.router)
 
+import dictation  # noqa: E402 -- local speech-to-text router, same grouping
+
+app.include_router(dictation.router)
+
 def _remote_claude_messages(session) -> list[dict]:
     """`RemoteBackend.messages_claude`: this session's JSONL, parsed, or [].
 

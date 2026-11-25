@@ -412,3 +412,51 @@ def test_background_bounds(isolated_settings, leaf, bad, good):
     for v in good:
         out = settings_store.update_settings({"appearance": {"background": {leaf: v}}})
         assert out["appearance"]["background"][leaf] == v
+
+
+# ---------------------------------------------------------------------------
+# dictation defaults and validation
+# ---------------------------------------------------------------------------
+
+
+def test_dictation_defaults(isolated_settings):
+    d = settings_store.read_settings()["dictation"]
+    assert d == {
+        "enabled": True,
+        "model": "large-v3-turbo",
+        "device": "auto",
+        "language": "en",
+        "vocabulary": "",
+    }
+
+
+@pytest.mark.parametrize("model", ["large-v3-turbo", "large-v3", "small", "base"])
+def test_dictation_model_accepts_each_catalogue_id(isolated_settings, model):
+    out = settings_store.update_settings({"dictation": {"model": model}})
+    assert out["dictation"]["model"] == model
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"model": "medium"},
+        {"device": "tpu"},
+        {"language": "english"},
+        {"language": "EN"},
+        {"vocabulary": "x" * 501},
+    ],
+)
+def test_dictation_bad_values_refused_and_nothing_written(isolated_settings, patch):
+    _, settings_file = isolated_settings
+    with pytest.raises(ValueError):
+        settings_store.update_settings({"dictation": patch})
+    assert not settings_file.exists()
+
+
+def test_dictation_language_and_vocabulary_accepted(isolated_settings):
+    out = settings_store.update_settings(
+        {"dictation": {"language": "", "vocabulary": "x" * 500, "device": "gpu"}}
+    )
+    assert out["dictation"]["language"] == ""
+    assert len(out["dictation"]["vocabulary"]) == 500
+    assert out["dictation"]["device"] == "gpu"
