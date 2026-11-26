@@ -95,6 +95,8 @@ describe("DictationOverlay", () => {
     expect(overlay.textContent).toContain("Transcribing");
     expect(screen.queryByTestId("dictation-meter")).toBeNull();
     await act(async () => {
+      // The clip is sent from the queue, one microtask turn after stop.
+      for (let i = 0; i < 5 && !resolve; i++) await Promise.resolve();
       resolve({ ok: true, status: 200, json: async () => ({ ok: true, text: "hello" }) });
       await done;
     });
@@ -107,5 +109,19 @@ describe("DictationOverlay", () => {
     await act(async () => { await toggleDictation(deps()); });
     act(() => { cancelDictation(); });
     expect(screen.queryByTestId("dictation-overlay")).toBeNull();
+  });
+
+  it("while recording, says how many earlier clips are still transcribing", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<DictationOverlay />);
+    const d = deps();
+    await act(async () => { await toggleDictation(d); });
+    act(() => { processor.onaudioprocess(frame(0.2)); toggleDictation(d); });
+    await act(async () => { await toggleDictation(deps({ targetName: "Session 4" })); });
+    const overlay = screen.getByTestId("dictation-overlay");
+    expect(overlay.dataset.state).toBe("recording");
+    expect(screen.getByTestId("dictation-overlay-target").textContent).toBe("into Session 4");
+    expect(screen.getByTestId("dictation-overlay-pending").textContent).toContain("1 transcribing");
+    vi.unstubAllGlobals();
   });
 });

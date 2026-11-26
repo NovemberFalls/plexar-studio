@@ -3,6 +3,13 @@
  * Ctrl+Shift+Space shortcut and Escape all read and drive the SAME recording.
  * Exactly one recording exists app-wide.
  *
+ * Transcription does NOT hold the microphone. Stopping a recording hands the clip
+ * to a queue and frees the recorder at once, so you can speak into the next
+ * session while the earlier clip is still being turned into text (owner,
+ * 2026-11-25). Each clip pastes into the pane it was started in. The queue runs
+ * one clip at a time, in the order spoken, so two clips for the same session
+ * can never land out of order.
+ *
  * The microphone is released on EVERY exit (stop, failure, cancel, unmount): the
  * browser's recording indicator stays on until each track is stopped and the
  * AudioContext closed, and a lingering indicator reads as "still listening".
@@ -17,8 +24,26 @@ const TARGET_RATE = 16000;
 
 // `level` is the microphone's recent peak (0..1) and `targetName` the session the
 // text will land in: both exist so the overlay can show that Studio is hearing you.
-const IDLE = { status: "idle", elapsedMs: 0, level: 0, targetName: null };
+// `pending` is how many finished clips are still being transcribed and
+// `pendingNames` the sessions they belong to, oldest first. `status` is
+// "recording" while the microphone is open, else "transcribing" while clips are
+// pending, else "idle".
+const IDLE = { status: "idle", elapsedMs: 0, level: 0, targetName: null, pending: 0, pendingNames: [] };
 let state = IDLE;
+let queue = Promise.resolve();
+let pendingNames = [];
+
+/** The not-recording state: "transcribing" while clips are queued, else idle. */
+function settled() {
+  if (!pendingNames.length) return IDLE;
+  return {
+    status: "transcribing", elapsedMs: 0, level: 0,
+    targetName: pendingNames[0], pending: pendingNames.length, pendingNames: [...pendingNames],
+  };
+}
+function withPending(next) {
+  return { ...next, pending: pendingNames.length, pendingNames: [...pendingNames] };
+}
 const listeners = new Set();
 function emit(next) {
   state = next;
@@ -81,14 +106,25 @@ function concat(chunks) {
   return out;
 }
 
-async function finish(s, { atLimit = false } = {}) {
+function finish(s, { atLimit = false } = {}) {
   const { deps, target } = s;
   const rate = s.ctx.sampleRate;
   const samples = concat(s.chunks);
   release(s);
   session = null;
-  emit({ status: "transcribing", elapsedMs: state.elapsedMs, level: 0, targetName: s.targetName });
+  pendingNames.push(s.targetName);
+  emit(settled());
   if (atLimit) deps.toast?.("Recording reached the 2 minute limit.", "info");
+  const run = () => transcribe({ deps, target, samples, rate }).finally(() => {
+    pendingNames.shift();
+    // A newer recording may be open: keep it, and only refresh its pending count.
+    emit(state.status === "recording" ? withPending(state) : settled());
+  });
+  queue = queue.then(run, run);
+  return queue;
+}
+
+async function transcribe({ deps, target, samples, rate }) {
   try {
     const down = downsampleTo16k(samples, rate);
     const sendRate = rate > TARGET_RATE ? TARGET_RATE : Math.round(rate);
@@ -126,8 +162,6 @@ async function finish(s, { atLimit = false } = {}) {
     }
   } catch (err) {
     deps.toast?.(`Dictation failed: ${err?.message || "could not reach Studio"}`, "error");
-  } finally {
-    emit(IDLE);
   }
 }
 
@@ -138,12 +172,12 @@ async function start(deps) {
     return;
   }
   const targetName = deps.targetName || null;
-  emit({ status: "recording", elapsedMs: 0, level: 0, targetName });
+  emit(withPending({ status: "recording", elapsedMs: 0, level: 0, targetName }));
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
-    emit(IDLE);
+    emit(settled());
     const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
     deps.toast?.(
       denied ? "Microphone access was refused." : "No microphone was found.",
@@ -178,7 +212,7 @@ async function start(deps) {
   } catch (err) {
     release(s);
     session = null;
-    emit(IDLE);
+    emit(settled());
     deps.toast?.(`Could not start recording: ${err?.message || "audio error"}`, "error");
     return;
   }
@@ -186,7 +220,7 @@ async function start(deps) {
     // Square root so ordinary speech (a peak near 0.1) fills a third of the meter.
     const level = Math.min(1, Math.sqrt(s.peak) * 1.2);
     s.peak = 0;
-    emit({ status: "recording", elapsedMs: Date.now() - s.startedAt, level, targetName });
+    emit(withPending({ status: "recording", elapsedMs: Date.now() - s.startedAt, level, targetName }));
   }, 100);
   s.limit = setTimeout(() => {
     if (session === s) finish(s, { atLimit: true });
@@ -195,10 +229,9 @@ async function start(deps) {
 
 /**
  * Start or stop. `deps` = { getTarget: () => ({paste(text)}) | null, toast, openSettings }.
- * A click while transcribing is ignored.
+ * While earlier clips are transcribing, a toggle starts a new recording.
  */
 export function toggleDictation(deps) {
-  if (state.status === "transcribing") return Promise.resolve();
   if (state.status === "recording" && session) return finish(session);
   if (state.status === "recording") return Promise.resolve(); // still waiting on the mic prompt
   return start(deps);
@@ -211,7 +244,7 @@ export function cancelDictation() {
     release(session);
     session = null;
   }
-  emit(IDLE);
+  emit(settled());
 }
 
 export function useDictationState() {
@@ -223,6 +256,8 @@ export function __resetDictation() {
   if (session) release(session);
   session = null;
   state = IDLE;
+  queue = Promise.resolve();
+  pendingNames = [];
   gpuHintShown = false;
   listeners.clear();
 }

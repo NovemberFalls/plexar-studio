@@ -19,10 +19,12 @@ function clock(ms) {
  * microphone, so a muted or wrong microphone is visible as a flat meter.
  *
  * Words do not appear while speaking: the audio is transcribed once, on stop.
+ * Earlier clips may still be transcribing while a new one is recorded; the pill
+ * then says how many, so text arriving in another session is not a surprise.
  * pointer-events are off so it never takes a click meant for a terminal.
  */
 export default function DictationOverlay() {
-  const { status, elapsedMs, level, targetName } = useDictationState();
+  const { status, elapsedMs, level, targetName, pending } = useDictationState();
   if (status === "idle") return null;
   const recording = status === "recording";
   const accent = recording ? "var(--cc-error, #ff5f6d)" : "var(--cc-accent, var(--accent, #7aa2f7))";
@@ -83,6 +85,17 @@ export default function DictationOverlay() {
       {targetName && (
         <span data-testid="dictation-overlay-target" style={{ color: "var(--cc-text-dim, var(--text-secondary, #9aa))" }}>
           into {targetName}
+        </span>
+      )}
+      {!recording && pending > 1 && (
+        <span data-testid="dictation-overlay-more" style={{ color: "var(--cc-text-dim, var(--text-secondary, #9aa))" }}>
+          and {pending - 1} more
+        </span>
+      )}
+      {recording && pending > 0 && (
+        <span data-testid="dictation-overlay-pending" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <Loader2 size={13} style={{ animation: "state-spin 1s linear infinite" }} />
+          {pending} transcribing
         </span>
       )}
       {recording && (

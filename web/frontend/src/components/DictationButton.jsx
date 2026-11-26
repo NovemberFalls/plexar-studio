@@ -3,11 +3,13 @@ import { useDictationState } from "../hooks/useDictation";
 
 /**
  * TopBar microphone. Three visual states: idle, recording (pulsing error colour
- * plus elapsed seconds) and transcribing (spinner, not clickable). The host
- * decides whether to render it at all (dictation off or engine missing).
+ * plus elapsed seconds) and transcribing (spinner plus how many clips are
+ * pending). It stays clickable while transcribing: a new recording can start
+ * while earlier clips are still being turned into text. The host decides
+ * whether to render it at all (dictation off or engine missing).
  */
 export default function DictationButton({ onToggle }) {
-  const { status, elapsedMs } = useDictationState();
+  const { status, elapsedMs, pending } = useDictationState();
   const recording = status === "recording";
   const busy = status === "transcribing";
   const seconds = Math.floor(elapsedMs / 1000);
@@ -20,11 +22,10 @@ export default function DictationButton({ onToggle }) {
       aria-label={recording ? "Stop dictation" : "Start dictation"}
       title={
         recording ? "Stop and transcribe (Esc cancels)"
-          : busy ? "Transcribing…"
+          : busy ? "Transcribing. Click to dictate into the focused terminal"
             : "Dictate into the focused terminal (Ctrl+Shift+Space)"
       }
-      disabled={busy}
-      onClick={() => { if (!busy) onToggle?.(); }}
+      onClick={() => onToggle?.()}
       className="flex items-center hover-bg-surface"
       style={{
         gap: 5,
@@ -33,7 +34,7 @@ export default function DictationButton({ onToggle }) {
         border: "1px solid var(--cc-border, var(--border-color))",
         background: "transparent",
         color: recording ? "var(--cc-error)" : "var(--cc-text-dim, var(--text-secondary))",
-        cursor: busy ? "default" : "pointer",
+        cursor: "pointer",
         fontSize: 11,
         animation: recording ? "state-pulse 1.2s ease-in-out infinite" : "none",
       }}
@@ -44,6 +45,11 @@ export default function DictationButton({ onToggle }) {
         <Mic size={14} />
       )}
       {recording && <span data-testid="dictation-elapsed">{seconds}s</span>}
+      {pending > 0 && (recording || pending > 1) && (
+        <span data-testid="dictation-pending" title={`${pending} still transcribing`}>
+          {recording ? `+${pending}` : pending}
+        </span>
+      )}
     </button>
   );
 }

@@ -166,4 +166,60 @@ describe("toggleDictation", () => {
     expect(deps.openSettings).toHaveBeenCalled();
     expect(deps.target.paste).toHaveBeenCalledTimes(2);
   });
+  it("records into a second session while the first clip is still transcribing", async () => {
+    const releases = [];
+    globalThis.fetch = vi.fn(() => new Promise((r) => { releases.push(r); }));
+    const ok = (text) => ({ ok: true, status: 200, json: async () => ({ ok: true, text }) });
+    const a = { ...makeDeps(), targetName: "A" };
+    const b = { ...makeDeps(), targetName: "B" };
+
+    await toggleDictation(a);
+    processor.onaudioprocess(frame());
+    const first = toggleDictation(a); // stop: clip A is now transcribing
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
+
+    await toggleDictation(b); // the recorder is free at once
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
+    processor.onaudioprocess(frame());
+    const second = toggleDictation(b); // stop: clip B waits its turn
+    await Promise.resolve();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+
+    releases[0](ok("first"));
+    await first;
+    expect(a.target.paste).toHaveBeenCalledWith("first ");
+    expect(b.target.paste).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    releases[1](ok("second"));
+    await second;
+    expect(b.target.paste).toHaveBeenCalledWith("second ");
+    expect(a.target.paste).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed clip does not block the ones behind it", async () => {
+    const a = makeDeps();
+    globalThis.fetch = vi.fn()
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true, text: "later" }) });
+    await record(a);
+    await record(a);
+    expect(a.target.paste).toHaveBeenCalledTimes(1);
+    expect(a.target.paste).toHaveBeenCalledWith("later ");
+  });
+
+  it("Escape during a second recording leaves the first clip transcribing", async () => {
+    let release;
+    globalThis.fetch = vi.fn(() => new Promise((r) => { release = r; }));
+    const a = makeDeps();
+    await toggleDictation(a);
+    processor.onaudioprocess(frame());
+    const first = toggleDictation(a);
+    await toggleDictation(a);
+    cancelDictation();
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
+    release({ ok: true, status: 200, json: async () => ({ ok: true, text: "kept" }) });
+    await first;
+    expect(a.target.paste).toHaveBeenCalledWith("kept ");
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
 });

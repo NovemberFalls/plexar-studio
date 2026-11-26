@@ -43,7 +43,7 @@ describe("DictationButton", () => {
     act(() => cancelDictation());
   });
 
-  it("transcribing: spinner, disabled, click ignored", async () => {
+  it("transcribing: spinner, still clickable so the next recording can start", async () => {
     let release;
     globalThis.fetch = vi.fn(() => new Promise((r) => { release = r; }));
     const onToggle = vi.fn();
@@ -53,10 +53,10 @@ describe("DictationButton", () => {
     let pending;
     await act(async () => { pending = toggleDictation(deps); });
     const b = screen.getByTestId("dictation-toggle");
-    expect(b.disabled).toBe(true);
+    expect(b.disabled).toBe(false);
     expect(screen.getByTestId("dictation-spinner")).toBeTruthy();
     fireEvent.click(b);
-    expect(onToggle).not.toHaveBeenCalled();
+    expect(onToggle).toHaveBeenCalledTimes(1);
     await act(async () => {
       release({ ok: true, status: 200, json: async () => ({ ok: true, empty: "silence" }) });
       await pending;

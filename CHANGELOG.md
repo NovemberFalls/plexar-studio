@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Dictation shows that it is listening.** While you speak, a "Listening" pill sits at the bottom of the window with a meter that moves with your voice, a timer and the name of the session the words will go to. It changes to "Transcribing" until the text lands. Words still appear only after you stop.
 - **Dictation tells you when it is running slowly for a fixable reason.** If your computer has an NVIDIA graphics card but its runtime has not been downloaded, the first dictation says so and offers Settings.
+- **Dictate into the next session without waiting.** When you stop a recording, the microphone is free at once: click another session and start speaking while the earlier one is still being turned into text. Each recording lands in the session it was started in, in the order you spoke.
 
 ## [2.3.0] - 2026-11-25
 
