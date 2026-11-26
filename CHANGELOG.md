@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.0] - 2026-11-25
 
 ### Added
 - **Dictation.** Press the microphone in the top bar (or Ctrl+Shift+Space), speak, press again, and the words are typed into the terminal you had selected. Nothing is sent: you press Enter yourself. Speech is transcribed on this computer by a Whisper model; audio is not saved or sent anywhere.
