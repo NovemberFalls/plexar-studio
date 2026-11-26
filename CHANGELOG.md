@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-11-25
+
+### Changed
+- **Dictation shows that it is listening.** While you speak, a "Listening" pill sits at the bottom of the window with a meter that moves with your voice, a timer and the name of the session the words will go to. It changes to "Transcribing" until the text lands. Words still appear only after you stop.
+- **Dictation tells you when it is running slowly for a fixable reason.** If your computer has an NVIDIA graphics card but its runtime has not been downloaded, the first dictation says so and offers Settings.
+
 ## [2.3.0] - 2026-11-25
 
 ### Added
