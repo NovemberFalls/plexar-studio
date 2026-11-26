@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.2] - 2026-11-26
+
+### Fixed
+- **A pane kept its old name after you used /resume inside it.** Studio now follows the name Claude Code shows straight away, so the pane header, the sidebar and the dictation pill agree with the conversation you resumed. Before, the old name stayed until you sent the resumed conversation a message.
+
 ## [2.3.1] - 2026-11-25
 
 ### Changed
