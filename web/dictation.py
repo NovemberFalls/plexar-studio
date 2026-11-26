@@ -29,7 +29,8 @@ logger = logging.getLogger("cockpit.dictation")
 
 router = APIRouter()
 
-MAX_BODY_BYTES = 10 * 1024 * 1024
+# Twenty minutes of 16 kHz 16-bit mono is 38.4 MB; the page stops recording there.
+MAX_BODY_BYTES = 48 * 1024 * 1024
 _MIN_RATE, _MAX_RATE, _DEFAULT_RATE = 8000, 48000, 16000
 _TARGET_RATE = 16000
 _MIN_SECONDS = 0.3
@@ -492,13 +493,13 @@ async def transcribe(request: Request, rate: str = str(_DEFAULT_RATE)):
 
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-        return JSONResponse({"error": "audio exceeds the 10 MB limit"}, status_code=413)
+        return JSONResponse({"error": "audio exceeds the 20 minute limit"}, status_code=413)
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > MAX_BODY_BYTES:
-            return JSONResponse({"error": "audio exceeds the 10 MB limit"}, status_code=413)
+            return JSONResponse({"error": "audio exceeds the 20 minute limit"}, status_code=413)
         chunks.append(chunk)
     pcm = b"".join(chunks)
     if not pcm or len(pcm) % 2:

@@ -19,7 +19,10 @@
  */
 import { useSyncExternalStore } from "react";
 
-export const MAX_RECORDING_MS = 120000;
+// Twenty minutes. The first limit was two, and it cut the owner off mid-thought
+// (2026-11-26). Audio is reduced to 16 kHz 16-bit as it arrives, so twenty
+// minutes is about 38 MB in the page and on the wire, not ten times that.
+export const MAX_RECORDING_MS = 20 * 60 * 1000;
 const TARGET_RATE = 16000;
 
 // `level` is the microphone's recent peak (0..1) and `targetName` the session the
@@ -100,7 +103,7 @@ function release(s) {
 
 function concat(chunks) {
   const total = chunks.reduce((n, c) => n + c.length, 0);
-  const out = new Float32Array(total);
+  const out = new Int16Array(total);
   let at = 0;
   for (const c of chunks) { out.set(c, at); at += c.length; }
   return out;
@@ -108,14 +111,14 @@ function concat(chunks) {
 
 function finish(s, { atLimit = false } = {}) {
   const { deps, target } = s;
-  const rate = s.ctx.sampleRate;
-  const samples = concat(s.chunks);
+  const rate = s.ctx.sampleRate > TARGET_RATE ? TARGET_RATE : Math.round(s.ctx.sampleRate);
+  const pcm = concat(s.chunks);
   release(s);
   session = null;
   pendingNames.push(s.targetName);
   emit(settled());
-  if (atLimit) deps.toast?.("Recording reached the 2 minute limit.", "info");
-  const run = () => transcribe({ deps, target, samples, rate }).finally(() => {
+  if (atLimit) deps.toast?.("Recording reached the 20 minute limit and was sent for transcription.", "info");
+  const run = () => transcribe({ deps, target, pcm, rate }).finally(() => {
     pendingNames.shift();
     // A newer recording may be open: keep it, and only refresh its pending count.
     emit(state.status === "recording" ? withPending(state) : settled());
@@ -124,12 +127,9 @@ function finish(s, { atLimit = false } = {}) {
   return queue;
 }
 
-async function transcribe({ deps, target, samples, rate }) {
+async function transcribe({ deps, target, pcm, rate }) {
   try {
-    const down = downsampleTo16k(samples, rate);
-    const sendRate = rate > TARGET_RATE ? TARGET_RATE : Math.round(rate);
-    const pcm = floatToPcm16(down);
-    const res = await fetch(`/api/dictation/transcribe?rate=${sendRate}`, {
+    const res = await fetch(`/api/dictation/transcribe?rate=${rate}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: pcm.buffer,
@@ -199,7 +199,8 @@ async function start(deps) {
     s.node = ctx.createScriptProcessor(4096, 1, 1);
     s.node.onaudioprocess = (e) => {
       const data = e.inputBuffer.getChannelData(0);
-      s.chunks.push(new Float32Array(data));
+      // Reduced here, per buffer, so a long recording never holds raw 48 kHz floats.
+      s.chunks.push(floatToPcm16(downsampleTo16k(data, ctx.sampleRate)));
       let peak = 0;
       for (let i = 0; i < data.length; i += 8) {
         const v = data[i] < 0 ? -data[i] : data[i];
