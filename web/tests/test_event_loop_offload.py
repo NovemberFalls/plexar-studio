@@ -109,18 +109,60 @@ async def test_system_stats_does_not_block_the_loop(monkeypatch):
         time.sleep(BLOCK_S)
         return 12.3
 
-    async def no_nvidia_smi(*args, **kwargs):
-        raise FileNotFoundError("nvidia-smi")
+    def slow_nvidia_smi(argv, **kwargs):
+        # The spawn itself is the blocking part: CreateProcess waits on the disk.
+        time.sleep(BLOCK_S)
+        return subprocess.CompletedProcess(argv, 0, stdout=b"37", stderr=b"")
 
     monkeypatch.setattr(psutil, "cpu_percent", slow_cpu)
-    # Keep the real GPU probe out of a unit test; the route treats this as "no GPU".
-    monkeypatch.setattr(server_module.asyncio, "create_subprocess_exec", no_nvidia_smi)
+    monkeypatch.setattr(server_module.subprocess, "run", slow_nvidia_smi)
     async with _client() as c:
         res, gap = await _max_loop_gap_during(c.get("/api/system"))
 
     assert res.status_code == 200
     assert res.json()["cpu_percent"] == 12.3
+    assert res.json()["gpu_percent"] == 37.0
     assert gap < MAX_GAP_S, f"event loop blocked for {gap:.2f}s during /api/system"
+
+
+@pytest.mark.asyncio
+async def test_system_stats_without_nvidia_smi_reports_no_gpu(monkeypatch):
+    def missing(argv, **kwargs):
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(server_module.subprocess, "run", missing)
+    async with _client() as c:
+        res = await c.get("/api/system")
+    assert res.status_code == 200
+    assert res.json()["gpu_percent"] is None
+
+
+def test_system_stats_never_spawns_on_the_loop():
+    """`asyncio.create_subprocess_exec` calls Popen on the loop thread on Windows."""
+    src = (WEB / "server.py").read_text(encoding="utf-8")
+    assert "await asyncio.create_subprocess_exec" not in src.split("async def system_stats")[1].split("\ndef ")[0]
+    assert "asyncio.to_thread(_gpu_percent_blocking)" in src
+
+
+def test_app_version_is_read_from_disk_once(monkeypatch):
+    """The watchdog probes /api/version every 5 s; it must not touch the disk each time."""
+    monkeypatch.setattr(server_module, "_app_version_cache", None)
+    first = server_module._app_version()
+    assert first
+
+    def no_disk():
+        raise AssertionError("package.json was read again")
+
+    monkeypatch.setattr(server_module, "_read_app_version", no_disk)
+    assert server_module._app_version() == first
+
+
+def test_app_version_retries_after_a_failed_read(monkeypatch):
+    monkeypatch.setattr(server_module, "_app_version_cache", None)
+    monkeypatch.setattr(server_module, "_read_app_version", lambda: None)
+    assert server_module._app_version() is None
+    monkeypatch.setattr(server_module, "_read_app_version", lambda: "9.9.9")
+    assert server_module._app_version() == "9.9.9"
 
 
 @pytest.mark.asyncio

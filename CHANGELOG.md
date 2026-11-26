@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dictation.** Press the microphone in the top bar (or Ctrl+Shift+Space), speak, press again, and the words are typed into the terminal you had selected. Nothing is sent: you press Enter yourself. Speech is transcribed on this computer by a Whisper model; audio is not saved or sent anywhere.
 - **Settings > Dictation.** Choose the model (Large v3 Turbo is the default; Small and Base run acceptably without a graphics card), download or delete models, choose GPU or CPU, set the language and add words you want recognised. An NVIDIA graphics card needs one extra download (about 960 MB) before Studio can use it.
 
+### Fixed
+- **Short freezes of every terminal at once.** Several things Studio checks every few seconds (graphics card load, its own version, your Claude usage, git state) read the disk or started a program on the same thread that serves every terminal, so a brief pause of the drive paused all of them for seconds. Those checks now run in the background.
+- **The provider history file was rewritten in full every minute** once it was 45 days old (31 MB on the machine where this was measured). It is now tidied once an hour.
+
 ## [2.2.2] - 2026-11-24
 
 ### Added

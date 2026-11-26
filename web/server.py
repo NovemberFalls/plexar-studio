@@ -149,7 +149,8 @@ async def lifespan(app: FastAPI):
                         if session.harness == "codex":
                             await loop.run_in_executor(None, pty_manager.refresh_codex_usage, session, usage_tracker)
                             continue
-                        jsonl_path = pty_manager._get_jsonl_path(session)
+                        jsonl_path = await loop.run_in_executor(
+                            None, pty_manager._get_jsonl_path, session)
                         if not jsonl_path:
                             continue
                         await loop.run_in_executor(
@@ -1056,7 +1057,7 @@ async def browse_git_detail(path: str):
     shell=True).
     """
     target = Path(path)
-    if not target.is_dir():
+    if not await asyncio.to_thread(target.is_dir):
         return JSONResponse({"git": False, "branch": None, "dirty": None, "changed": None})
 
     # off the loop (R-191): reads .git/HEAD from disk
@@ -1094,7 +1095,7 @@ async def browse_git_detail(path: str):
 async def git_status(path: str):
     """Get git branch and dirty state for a directory."""
     target = Path(path)
-    if not target.is_dir():
+    if not await asyncio.to_thread(target.is_dir):
         return JSONResponse({"git": False})
 
     try:
@@ -1548,6 +1549,27 @@ async def send_terminal_command(terminal_id: str, request: Request):
     return JSONResponse({"ok": True})
 
 
+def _gpu_percent_blocking() -> float | None:
+    """GPU utilisation from nvidia-smi, or None. BLOCKING: call via to_thread."""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, timeout=2.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        first_line = result.stdout.decode("utf-8", errors="replace").strip().splitlines()[0]
+        return round(float(first_line), 1)
+    except (ValueError, IndexError):
+        logger.debug("GPU query returned unparseable output", exc_info=True)
+    except (FileNotFoundError, OSError):
+        logger.debug("nvidia-smi not available", exc_info=True)
+    except subprocess.TimeoutExpired:
+        logger.debug("GPU query timed out", exc_info=True)
+    except Exception:
+        logger.debug("GPU query failed", exc_info=True)
+    return None
+
+
 @app.get("/api/system")
 async def system_stats():
     """Return system resource usage: CPU, RAM, and GPU (if available).
@@ -1570,28 +1592,13 @@ async def system_stats():
     ram_used_gb = round(vm.used / (1024 ** 3), 1)
     ram_total_gb = round(vm.total / (1024 ** 3), 1)
 
-    gpu_percent: float | None = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "nvidia-smi",
-            "--query-gpu=utilization.gpu",
-            "--format=csv,noheader,nounits",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
-            first_line = stdout.decode("utf-8", errors="replace").strip().splitlines()[0]
-            gpu_percent = round(float(first_line), 1)
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-        except (ValueError, IndexError):
-            logger.debug("GPU query returned unparseable output", exc_info=True)
-    except (FileNotFoundError, OSError):
-        logger.debug("nvidia-smi not available", exc_info=True)
-    except Exception:
-        logger.debug("GPU query failed", exc_info=True)
+    # OFF THE EVENT LOOP (2026-11-25). `asyncio.create_subprocess_exec` looks
+    # asynchronous but on Windows it calls `subprocess.Popen` on the loop thread,
+    # and `CreateProcess` waits on the disk the executable lives on. Measured on
+    # the live sidecar: this spawn was the largest blocking frame on MainThread,
+    # and a 3.1 s pause of drive C: stalled every pane with it. The UI polls this
+    # route every 5 s.
+    gpu_percent = await asyncio.to_thread(_gpu_percent_blocking)
 
     return JSONResponse({
         "cpu_percent": cpu,
@@ -2199,7 +2206,7 @@ async def get_framework_summary():
     calls a framework write route. Any failure reports `{"up": False,
     "base": ..., "reason": ...}` rather than a 5xx.
     """
-    base = _framework_base_url()
+    base = await asyncio.to_thread(_framework_base_url)
     return JSONResponse(await asyncio.to_thread(framework_client.fetch_summary, base))
 
 
@@ -2208,7 +2215,7 @@ async def get_framework_events(since: str | None = None):
     """Paginated Plexar-Framework task-state events, for the "task finished"
     toast poll (HANDOFF-studio-framework-pilot.md §6). ALWAYS 200; read-only.
     """
-    base = _framework_base_url()
+    base = await asyncio.to_thread(_framework_base_url)
     return JSONResponse(await asyncio.to_thread(framework_client.fetch_events, base, since))
 
 
@@ -2219,7 +2226,7 @@ async def get_framework_orch_runs():
     ALWAYS 200 and read-only, like its siblings; a framework without the orch
     surface answers `{"up": False, "reason": "http 404"}`.
     """
-    base = _framework_base_url()
+    base = await asyncio.to_thread(_framework_base_url)
     return JSONResponse(await asyncio.to_thread(framework_client.fetch_orch_runs, base))
 
 
@@ -2249,8 +2256,8 @@ async def _framework_names_loop() -> None:
                 continue
             if not rows and last_sent is None:
                 continue  # nothing to say yet
-            result = await asyncio.to_thread(
-                framework_client.put_session_names, _framework_base_url(), rows)
+            base = await asyncio.to_thread(_framework_base_url)
+            result = await asyncio.to_thread(framework_client.put_session_names, base, rows)
             if result.get("up"):
                 last_sent, last_ok = rows, now
         except asyncio.CancelledError:
@@ -2267,7 +2274,7 @@ async def get_framework_orch_events(since: int | None = None):
     cursor to poll from, so history is never toasted. A framework that predates
     the feed answers `up: false`, which the page treats as silence.
     """
-    base = _framework_base_url()
+    base = await asyncio.to_thread(_framework_base_url)
     if since is not None and since < 0:
         since = 0
     return JSONResponse(await asyncio.to_thread(framework_client.fetch_orch_events, base, since))
@@ -3605,7 +3612,21 @@ async def get_cli_info():
 # vite.config.js injects it as VITE_APP_VERSION and tauri.conf.json reads
 # "../package.json", so reading the same file means the API can never disagree
 # with the number in the title bar or the installer.
+_app_version_cache: str | None = None
+
+
 def _app_version() -> str | None:
+    # Read once per process (2026-11-25). The file cannot change under a running
+    # build, and this is the route the Tauri watchdog probes every 5 s: reading
+    # the disk here on the event loop meant a pause of the drive was reported as
+    # a hung server. Only a real version is kept, so a failed read is retried.
+    global _app_version_cache
+    if _app_version_cache is None:
+        _app_version_cache = _read_app_version()
+    return _app_version_cache
+
+
+def _read_app_version() -> str | None:
     candidates = [Path(__file__).parent / "frontend" / "package.json"]
     if getattr(sys, "_MEIPASS", None):
         # PyInstaller bundle layouts, in case package.json is added to the
@@ -5425,9 +5446,26 @@ def _append_fleet_samples(records: list) -> None:
         logger.error("Failed to append fleet samples", exc_info=True)
 
 
+#: Seconds between full trim passes over one log file. A pass reads and may
+#: rewrite the whole file, so it must not run on every sample.
+_FLEET_TRIM_INTERVAL_S = 3600.0
+_fleet_last_trim: dict[str, float] = {}
+
+
 def _trim_fleet_log() -> None:
-    """Drop lines older than retention (and hard-cap total lines). Cheap-ish;
-    only rewrites when over the line cap or the oldest line is stale."""
+    """Drop lines older than retention (and hard-cap total lines).
+
+    At most one pass per file per ``_FLEET_TRIM_INTERVAL_S``. Measured
+    2026-11-25: once the file was as old as the retention window its first line
+    was stale on every tick, so all 31 MB were read, parsed and rewritten every
+    60 s. Retention is therefore exact to within an hour, which is enough for a
+    45-day window.
+    """
+    now = _time.monotonic()
+    last = _fleet_last_trim.get(_FLEET_LOG)
+    if last is not None and now - last < _FLEET_TRIM_INTERVAL_S:
+        return
+    _fleet_last_trim[_FLEET_LOG] = now
     try:
         with open(_FLEET_LOG, "r", encoding="utf-8") as f:
             lines = f.readlines()

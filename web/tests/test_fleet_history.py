@@ -109,3 +109,26 @@ async def test_history_query_rejects_unknown_metric(client, _tmp_fleet):
     async with client as c:
         resp = await c.get("/api/history/query?metric=nope&window=24h")
     assert resp.status_code == 404
+
+
+def test_trim_does_not_rewrite_the_file_on_every_sample(_tmp_fleet, monkeypatch):
+    """Once the file is as old as the retention window its first line is stale on
+    every tick. Measured 2026-11-25: 31 MB re-read, re-parsed and rewritten each minute."""
+    now = int(server_module._time.time())
+    stale = now - int(server_module._FLEET_RETENTION_S) - 10
+    server_module._append_fleet_samples([{"ts": now, "provider": "p", "kind": "k", "tps": 1}])
+
+    # The oldest line ages past retention after the first pass: it must wait for the next one.
+    with open(server_module._FLEET_LOG, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": stale, "provider": "p", "kind": "k", "tps": 2}) + chr(10))
+    server_module._append_fleet_samples([{"ts": now, "provider": "p", "kind": "k", "tps": 1}])
+    with open(server_module._FLEET_LOG, encoding="utf-8") as f:
+        assert len(f.readlines()) == 2, "a second pass ran inside the interval"
+
+    # Once the interval has elapsed the pass runs and the stale line goes.
+    monkeypatch.setitem(server_module._fleet_last_trim, server_module._FLEET_LOG,
+                        server_module._time.monotonic() - server_module._FLEET_TRIM_INTERVAL_S - 1)
+    server_module._trim_fleet_log()
+    with open(server_module._FLEET_LOG, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    assert [r["tps"] for r in rows] == [1]

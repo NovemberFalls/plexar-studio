@@ -32,10 +32,12 @@ Two hard rules
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import pathlib
+import ssl
 import time
 from typing import Any, Optional
 
@@ -50,6 +52,22 @@ _USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 _OAUTH_BETA = "oauth-2025-04-20"
 
 _HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=10.0)
+
+_tls_ctx: ssl.SSLContext | None = None
+
+
+async def _tls_context() -> ssl.SSLContext:
+    """The TLS context for the usage call, built ONCE and off the event loop.
+
+    ``httpx.AsyncClient()`` builds a fresh context in its constructor, which loads
+    the certificate store from disk synchronously. Measured 2026-11-25 on the live
+    sidecar: about 0.6 s on the event loop each time the usage figure was
+    refreshed, with every pane waiting behind it.
+    """
+    global _tls_ctx
+    if _tls_ctx is None:
+        _tls_ctx = await asyncio.to_thread(httpx.create_ssl_context)
+    return _tls_ctx
 
 # Cache TTL. Utilization moves slowly and this is a remote authenticated call
 # on the user's own quota, so polling it hard would be rude and pointless.
@@ -258,7 +276,9 @@ async def fetch_usage(force: bool = False) -> dict:
         )
 
     try:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+        async with httpx.AsyncClient(
+            timeout=_HTTP_TIMEOUT, verify=await _tls_context()
+        ) as client:
             resp = await client.get(
                 _USAGE_URL,
                 headers={

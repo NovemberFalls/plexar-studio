@@ -307,3 +307,25 @@ async def test_429_keeps_showing_the_last_good_reading(creds, monkeypatch):
     after = await anthropic_usage.fetch_usage(force=True)
     assert after["available"] is True, "must keep the last real reading, not blank it"
     assert after["limits"][0]["percent"] == 3.0
+
+
+@pytest.mark.asyncio
+async def test_tls_context_is_built_once_and_off_the_loop(monkeypatch):
+    """httpx builds a TLS context (a disk read of the certificate store) in the
+    client constructor. Measured 2026-11-25: about 0.6 s on the event loop per refresh."""
+    import threading
+
+    built: list[str] = []
+    real = httpx.create_ssl_context
+
+    def spy(*args, **kwargs):
+        built.append(threading.current_thread().name)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(anthropic_usage, "_tls_ctx", None)
+    monkeypatch.setattr(anthropic_usage.httpx, "create_ssl_context", spy)
+    first = await anthropic_usage._tls_context()
+    second = await anthropic_usage._tls_context()
+    assert first is second
+    assert len(built) == 1
+    assert built[0] != threading.main_thread().name
