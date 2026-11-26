@@ -30,6 +30,9 @@ function subscribe(l) {
 }
 const getSnapshot = () => state;
 
+// The "download the graphics card runtime" hint is shown once per app run.
+let gpuHintShown = false;
+
 // Everything about the live recording; null while idle.
 let session = null;
 
@@ -99,7 +102,17 @@ async function finish(s, { atLimit = false } = {}) {
     try { data = await res.json(); } catch { data = null; }
     if (res.ok && data?.ok) {
       if (data.empty) deps.toast?.("No speech heard.", "info");
-      else if (data.text) target.paste(`${data.text} `);
+      else if (data.text) {
+        target.paste(`${data.text} `);
+        if (data.gpu_runtime_missing && !gpuHintShown) {
+          gpuHintShown = true;
+          deps.toast?.(
+            `That took ${Math.round(data.seconds)} s on the processor. Download the graphics card runtime to make dictation about ten times faster.`,
+            "info", 12000,
+            { label: "Open Settings", onClick: () => deps.openSettings?.() },
+          );
+        }
+      }
       else deps.toast?.("No speech heard.", "info");
     } else if (res.status === 409 && data?.reason === "model_missing") {
       deps.toast?.("Download a dictation model first.", "error", 8000, {
@@ -210,5 +223,6 @@ export function __resetDictation() {
   if (session) release(session);
   session = null;
   state = IDLE;
+  gpuHintShown = false;
   listeners.clear();
 }

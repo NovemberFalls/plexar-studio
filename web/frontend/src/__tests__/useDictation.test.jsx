@@ -154,4 +154,16 @@ describe("toggleDictation", () => {
     await record(deps);
     expect(deps.toast).toHaveBeenCalledWith("engine broke", "error");
   });
+  it("hints once at the graphics card runtime after a processor-only run", async () => {
+    vi.stubGlobal("fetch", reply(200, { ok: true, text: "hi", seconds: 24.4, device: "cpu", gpu_runtime_missing: true }));
+    const deps = makeDeps();
+    await record(deps);
+    await record(deps);
+    const hints = deps.toast.mock.calls.filter((c) => /graphics card runtime/.test(c[0]));
+    expect(hints).toHaveLength(1);
+    expect(hints[0][0]).toContain("24 s");
+    hints[0][3].onClick();
+    expect(deps.openSettings).toHaveBeenCalled();
+    expect(deps.target.paste).toHaveBeenCalledTimes(2);
+  });
 });

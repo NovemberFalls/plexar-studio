@@ -426,3 +426,17 @@ def test_no_transcript_text_in_log_calls():
 
 def test_default_settings_present():
     assert settings_store.DEFAULT_SETTINGS["dictation"]["model"] == "large-v3-turbo"
+
+
+def test_cpu_run_with_a_card_and_no_runtime_says_so(env, monkeypatch):
+    """A card is present but its runtime was never downloaded: the reply flags it."""
+    monkeypatch.setattr(dictation, "_gpu_detected", True)
+    r = post(env, pcm())
+    assert r.status_code == 200 and r.json()["device"] == "cpu"
+    assert r.json()["gpu_runtime_missing"] is True
+
+
+def test_cpu_run_without_a_card_is_not_flagged(env, monkeypatch):
+    monkeypatch.setattr(dictation, "_gpu_detected", False)
+    r = post(env, pcm())
+    assert r.json()["gpu_runtime_missing"] is False

@@ -370,6 +370,15 @@ def _dictation_settings() -> dict:
     return settings_store.read_settings().get("dictation", {})
 
 
+def _gpu_runtime_missing() -> bool:
+    """True when an NVIDIA card was detected but its runtime folder is not ready."""
+    with _lock:
+        detected = _gpu_detected
+    if not detected:
+        return False
+    return dictation_download.status(dictation_download.TARGET_GPU)["state"] != "ready"
+
+
 def _status_payload() -> dict:
     cfg = _dictation_settings()
     selected = cfg.get("model", "large-v3-turbo")
@@ -527,4 +536,10 @@ async def transcribe(request: Request, rate: str = str(_DEFAULT_RATE)):
     body.setdefault("seconds", 0.0)
     body.setdefault("device", None)
     body.setdefault("model", model_id)
+    # A graphics card is present but its runtime was never downloaded, so this ran
+    # on the processor. Measured 2026-11-25 on the owner's desktop: 30 s of speech
+    # took 24 s that way. The page says so once, with the way to fix it.
+    body["gpu_runtime_missing"] = bool(
+        body["device"] == "cpu" and not body.get("empty") and await asyncio.to_thread(_gpu_runtime_missing)
+    )
     return JSONResponse(body)
