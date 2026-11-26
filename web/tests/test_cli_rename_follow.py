@@ -256,6 +256,45 @@ class TestRefreshCliTitle:
         assert s.name == "CLI Two"
         assert s.name_source == "cli"
 
+    def test_in_terminal_resume_is_followed_from_the_terminal_title(self, tmp_path, monkeypatch):
+        """`/resume` inside the pane: the transcript Studio is reading is still the
+        OLD conversation's, so only the terminal title knows the new name."""
+        s = make_session(name="Session 2")
+        path = self._write_title(tmp_path, "Session 2")  # the stale transcript
+        monkeypatch.setattr(self.mgr, "_get_jsonl_path", lambda sess: path)
+        s.tracker.feed("\x1b]0;✳ Session 2\x07")
+        assert self.mgr._refresh_cli_title(s) is None  # nothing to adopt, title seeded
+        assert s.cli_title == "Session 2"
+
+        s.tracker.feed("\x1b]0;✳ Session 25\x07")  # the CLI resumed another conversation
+        s._cli_title_checked -= 10.0
+        assert self.mgr._refresh_cli_title(s) == "Session 25"
+        assert s.name == "Session 25"
+
+        # The stale transcript still says "Session 2": it must not flip the name back.
+        s._cli_title_checked -= 10.0
+        assert self.mgr._refresh_cli_title(s) is None
+        assert s.name == "Session 25"
+
+        # Once Studio re-locks onto the resumed transcript, nothing changes either.
+        self._write_title(tmp_path, "Session 25")
+        s._cli_title_checked -= 10.0
+        assert self.mgr._refresh_cli_title(s) is None
+        assert s.name == "Session 25"
+
+    def test_desktop_rename_survives_a_transcript_that_has_not_moved(self, tmp_path, monkeypatch):
+        s = make_session(name="Session 2")
+        path = self._write_title(tmp_path, "Session 2")
+        monkeypatch.setattr(self.mgr, "_get_jsonl_path", lambda sess: path)
+        s.tracker.feed("\x1b]0;✳ Session 2\x07")
+        self.mgr._refresh_cli_title(s)
+        self.mgr.sessions[s.id] = s
+        self.mgr.rename_terminal(s.id, "Desk Name")
+        s._cli_title_checked -= 10.0
+        assert self.mgr._refresh_cli_title(s) is None
+        assert s.name == "Desk Name"
+        assert s.name_source == "studio"
+
     def test_same_title_as_current_name_is_not_adopted(self, monkeypatch):
         # cli_title is None on a fresh session, so this is a SEED (never an
         # adoption) regardless of whether it happens to match the name already.

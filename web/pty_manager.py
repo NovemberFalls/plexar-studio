@@ -624,6 +624,7 @@ class TerminalSession:
     jsonl_ids_held: set = field(default_factory=set)
     cli_title: Optional[str] = None  # last CLI-side title observed, from either channel
     _cli_title_checked: float = 0.0  # monotonic throttle stamp for _refresh_cli_title
+    _jsonl_title: Optional[str] = None  # last custom-title read from the transcript
     live_model: Optional[str] = None  # model adopted from the CLI's own transcript after a /model switch
 
 
@@ -1385,6 +1386,11 @@ class PtyManager:
         env = {}
         for k, v in os.environ.items():
             if k in blocked_keys:
+                continue
+            # The parent session's child markers as a family, not a list: Claude
+            # Code 2.1.332 added CLAUDE_CODE_CHILD_NOTES_DIR and a name-by-name
+            # list let it through (2026-11-26).
+            if k.startswith("CLAUDE_CODE_CHILD"):
                 continue
             if k.startswith(pyi_prefixes):
                 continue
@@ -2455,16 +2461,25 @@ class PtyManager:
 
                 title = latest_custom_title(path)
 
-        if title:
-            if title.lower() in ("claude", "codex"):
-                return None
-            if title == session.cli_title or title == session.name:
-                return None  # unchanged -- must not re-log
-            session.cli_title = title
-            session.name = title
-            session.name_source = "cli"
-            logger.info("Terminal %s renamed by the CLI: %r", session.id, title)
-            return title
+        if title and title.lower() in ("claude", "codex"):
+            return None
+        # The transcript title, like the OSC one, counts only when it MOVED. A
+        # transcript that still says what it said at the last look tells us
+        # nothing new, and must not end the check: after an in-terminal
+        # `/resume` this pane keeps reading the OLD conversation's transcript
+        # until the resumed one is next written to (measured 2026-11-26: three
+        # minutes, with the pane labelled "Session 2" while the CLI showed
+        # "Session 25"). The terminal title moves at once, so it is consulted
+        # whenever the transcript has nothing new. Re-adopting an unmoved
+        # transcript title would also flip the name straight back.
+        if title and title != session._jsonl_title:
+            session._jsonl_title = title
+            if title != session.cli_title and title != session.name:
+                session.cli_title = title
+                session.name = title
+                session.name_source = "cli"
+                logger.info("Terminal %s renamed by the CLI: %r", session.id, title)
+                return title
 
         # OSC channel: adopts on CHANGE, never on value.
         osc_title = normalize_cli_title(session.tracker.osc_title)
