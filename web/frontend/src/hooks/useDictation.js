@@ -15,7 +15,10 @@ import { useSyncExternalStore } from "react";
 export const MAX_RECORDING_MS = 120000;
 const TARGET_RATE = 16000;
 
-let state = { status: "idle", elapsedMs: 0 };
+// `level` is the microphone's recent peak (0..1) and `targetName` the session the
+// text will land in: both exist so the overlay can show that Studio is hearing you.
+const IDLE = { status: "idle", elapsedMs: 0, level: 0, targetName: null };
+let state = IDLE;
 const listeners = new Set();
 function emit(next) {
   state = next;
@@ -81,7 +84,7 @@ async function finish(s, { atLimit = false } = {}) {
   const samples = concat(s.chunks);
   release(s);
   session = null;
-  emit({ status: "transcribing", elapsedMs: state.elapsedMs });
+  emit({ status: "transcribing", elapsedMs: state.elapsedMs, level: 0, targetName: s.targetName });
   if (atLimit) deps.toast?.("Recording reached the 2 minute limit.", "info");
   try {
     const down = downsampleTo16k(samples, rate);
@@ -111,7 +114,7 @@ async function finish(s, { atLimit = false } = {}) {
   } catch (err) {
     deps.toast?.(`Dictation failed: ${err?.message || "could not reach Studio"}`, "error");
   } finally {
-    emit({ status: "idle", elapsedMs: 0 });
+    emit(IDLE);
   }
 }
 
@@ -121,12 +124,13 @@ async function start(deps) {
     deps.toast?.("Click a terminal first.", "info");
     return;
   }
-  emit({ status: "recording", elapsedMs: 0 });
+  const targetName = deps.targetName || null;
+  emit({ status: "recording", elapsedMs: 0, level: 0, targetName });
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
-    emit({ status: "idle", elapsedMs: 0 });
+    emit(IDLE);
     const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
     deps.toast?.(
       denied ? "Microphone access was refused." : "No microphone was found.",
@@ -141,24 +145,36 @@ async function start(deps) {
   }
   const Ctx = window.AudioContext || window.webkitAudioContext;
   const ctx = new Ctx();
-  const s = { deps, target, stream, ctx, chunks: [], startedAt: Date.now(), cancelled: false };
+  const s = { deps, target, targetName, stream, ctx, chunks: [], startedAt: Date.now(), cancelled: false, peak: 0 };
   session = s;
   try {
     s.source = ctx.createMediaStreamSource(stream);
     s.node = ctx.createScriptProcessor(4096, 1, 1);
     s.node.onaudioprocess = (e) => {
-      s.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      const data = e.inputBuffer.getChannelData(0);
+      s.chunks.push(new Float32Array(data));
+      let peak = 0;
+      for (let i = 0; i < data.length; i += 8) {
+        const v = data[i] < 0 ? -data[i] : data[i];
+        if (v > peak) peak = v;
+      }
+      if (peak > s.peak) s.peak = peak;
     };
     s.source.connect(s.node);
     s.node.connect(ctx.destination);
   } catch (err) {
     release(s);
     session = null;
-    emit({ status: "idle", elapsedMs: 0 });
+    emit(IDLE);
     deps.toast?.(`Could not start recording: ${err?.message || "audio error"}`, "error");
     return;
   }
-  s.timer = setInterval(() => emit({ status: "recording", elapsedMs: Date.now() - s.startedAt }), 250);
+  s.timer = setInterval(() => {
+    // Square root so ordinary speech (a peak near 0.1) fills a third of the meter.
+    const level = Math.min(1, Math.sqrt(s.peak) * 1.2);
+    s.peak = 0;
+    emit({ status: "recording", elapsedMs: Date.now() - s.startedAt, level, targetName });
+  }, 100);
   s.limit = setTimeout(() => {
     if (session === s) finish(s, { atLimit: true });
   }, MAX_RECORDING_MS);
@@ -182,7 +198,7 @@ export function cancelDictation() {
     release(session);
     session = null;
   }
-  emit({ status: "idle", elapsedMs: 0 });
+  emit(IDLE);
 }
 
 export function useDictationState() {
@@ -193,6 +209,6 @@ export function useDictationState() {
 export function __resetDictation() {
   if (session) release(session);
   session = null;
-  state = { status: "idle", elapsedMs: 0 };
+  state = IDLE;
   listeners.clear();
 }

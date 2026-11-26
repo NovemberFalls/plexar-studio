@@ -38,6 +38,7 @@ import Inspector from "./components/shell/Inspector";
 import StatusStrip from "./components/shell/StatusStrip";
 import SettingsView from "./components/settings/SettingsView";
 import AppBackground from "./components/AppBackground";
+import DictationOverlay from "./components/DictationOverlay";
 import ChatView from "./components/ChatView.jsx";
 import TasksView, { prefetchFrameworkProbe } from "./components/TasksView.jsx";
 import { orchEventToast, nextOrchCursor } from "./utils/orchEvents";
@@ -2132,6 +2133,9 @@ export default function App() {
       if (!s) return null;
       return paneRefs.current[focusedIndex] || null;
     },
+    targetName: (focusedIndex >= 0
+      ? sessions.find((x) => x.id === activeIds[focusedIndex])?.name
+      : null) || null,
     toast,
     openSettings: () => { setSettingsSection("dictation"); setActiveSection("settings"); },
   }), [focusedIndex, activeIds, sessions, toast]);
@@ -3575,6 +3579,7 @@ export default function App() {
         })()}
 
         {showOnboarding && <OnboardingModal onDismiss={() => setShowOnboarding(false)} />}
+        <DictationOverlay />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>
   );
