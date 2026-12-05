@@ -223,7 +223,7 @@ async def test_plexar_classifier_is_not_offered_as_a_model(monkeypatch):
     monkeypatch.setattr(
         server, "_mgmt_get",
         lambda provider, path: {"data": [
-            {"id": "Qwen/Qwen3.6-35B-A3B", "plexar": {"state": "serving"}},
+            {"id": "Qwen/Qwen4-35B-A3B", "plexar": {"state": "serving"}},
             {"id": "plexar-signal", "plexar": {"state": "serving", "kind": "classifier"}},
             {"id": "tagged", "plexar": {"state": "serving", "kind": "llm"}},
         ]},
@@ -233,4 +233,4 @@ async def test_plexar_classifier_is_not_offered_as_a_model(monkeypatch):
     ids = [m["id"] for m in _json.loads(resp.body)["models"]]
 
     assert "plexar-signal" not in ids
-    assert "Qwen/Qwen3.6-35B-A3B" in ids and "tagged" in ids
+    assert "Qwen/Qwen4-35B-A3B" in ids and "tagged" in ids
