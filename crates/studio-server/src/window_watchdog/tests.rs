@@ -51,6 +51,10 @@ fn window_exe_is_the_3_0_main_exe_never_a_sidecar() {
     assert!(!WINDOW_EXE.contains("server"));
 }
 
+fn main() -> PathBuf {
+    PathBuf::from(format!("C:/x/{WINDOW_EXE}"))
+}
+
 /// Records what happened, in order.
 struct Fake {
     name: Mutex<Option<String>>,
@@ -82,9 +86,9 @@ impl WindowOps for Fake {
         self.log("dump");
         None
     }
-    fn kill_if_named(&self, _pid: u32, expected: &str) -> bool {
+    fn kill_if_exe(&self, _pid: u32, expected: &Path) -> bool {
         let actual = self.name_at_kill.lock().unwrap().clone().or_else(|| self.name.lock().unwrap().clone());
-        if actual.map(|a| a.eq_ignore_ascii_case(expected)).unwrap_or(false) {
+        if actual.map(|a| same_exe(&PathBuf::from(format!("C:/x/{a}")), expected)).unwrap_or(false) {
             self.log("kill");
             true
         } else {
@@ -102,7 +106,7 @@ impl WindowOps for Fake {
 fn replace_refuses_anything_but_the_window() {
     for other in ["plexar-studio-rust-server.exe", "plexar-studio-rust.exe", "plexar-studio-server.exe", "notepad.exe"] {
         let f = Fake::new(other);
-        assert!(!replace(&f, 1, Path::new("dumps")));
+        assert!(!replace(&f, 1, Path::new("dumps"), &main()));
         assert!(f.order.lock().unwrap().is_empty(), "{other}: dumped or killed a non-window: {:?}", f.order.lock().unwrap());
     }
 }
@@ -110,7 +114,7 @@ fn replace_refuses_anything_but_the_window() {
 #[test]
 fn replace_dumps_before_kill_then_relaunches() {
     let f = Fake::new(WINDOW_EXE);
-    assert!(replace(&f, 1, Path::new("dumps")));
+    assert!(replace(&f, 1, Path::new("dumps"), &main()));
     assert_eq!(*f.order.lock().unwrap(), vec!["dump".to_string(), "kill".to_string(), format!("launch C:/x/{WINDOW_EXE}")]);
 }
 
@@ -118,15 +122,27 @@ fn replace_dumps_before_kill_then_relaunches() {
 fn a_pid_recycled_between_check_and_kill_is_not_killed_or_relaunched() {
     let f = Fake::new(WINDOW_EXE);
     *f.name_at_kill.lock().unwrap() = Some("plexar-studio-rust-server.exe".into());
-    assert!(!replace(&f, 1, Path::new("dumps")));
+    assert!(!replace(&f, 1, Path::new("dumps"), &main()));
     assert_eq!(*f.order.lock().unwrap(), vec!["dump".to_string(), "kill-refused".to_string()]);
+}
+
+#[test]
+fn a_same_named_window_from_another_install_is_left_alone() {
+    // e.g. a 2.x dev build or a second install path: same basename, different exe.
+    let f = Fake::new(WINDOW_EXE);
+    for elsewhere in [r"C:\Code\Personal\plexar-studio\target\debug\plexar-studio.exe", "D:/Other/Plexar-Studio/plexar-studio.exe"] {
+        assert!(!replace(&f, 1, Path::new("dumps"), Path::new(elsewhere)));
+    }
+    assert!(f.order.lock().unwrap().is_empty(), "touched a foreign install: {:?}", f.order.lock().unwrap());
+    // ...while this install's path matches regardless of case and separator.
+    assert!(same_exe(Path::new(r"C:\X\PLEXAR-STUDIO.EXE"), &main()));
 }
 
 #[test]
 fn a_vanished_process_is_left_alone() {
     let f = Fake::new(WINDOW_EXE);
     *f.name.lock().unwrap() = None;
-    assert!(!replace(&f, 1, Path::new("dumps")));
+    assert!(!replace(&f, 1, Path::new("dumps"), &main()));
     assert!(f.order.lock().unwrap().is_empty());
 }
 
@@ -175,9 +191,13 @@ fn dump_of_a_real_process_and_real_name_lookup() {
     let path = path.expect("dump written");
     assert!(std::fs::metadata(&path).unwrap().len() > 0);
     // The real kill guard: refuses a process that is not the expected name...
-    assert!(!ops.kill_if_named(pid, WINDOW_EXE));
+    let real = ops.process_exe(pid).unwrap();
+    assert!(!ops.kill_if_exe(pid, &real.with_file_name(WINDOW_EXE)));
     assert!(child.try_wait().unwrap().is_none(), "the guard must not have ended it");
-    // ...and ends it when the name matches (a stand-in for the window exe).
-    assert!(ops.kill_if_named(pid, "ping.exe"));
+    // ...nor a same-named exe in another directory...
+    assert!(!ops.kill_if_exe(pid, Path::new(r"C:\Elsewhere\ping.exe")));
+    assert!(child.try_wait().unwrap().is_none(), "the guard must not have ended it");
+    // ...and ends it when the full path matches (a stand-in for the window exe).
+    assert!(ops.kill_if_exe(pid, &real));
     let _ = child.wait();
 }

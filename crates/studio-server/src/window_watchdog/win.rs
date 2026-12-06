@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::{prune_dumps, WindowOps, WINDOW_EXE};
+#[cfg(windows)]
+use super::same_exe;
 
 pub struct SystemOps;
 
@@ -172,13 +174,13 @@ impl WindowOps for SystemOps {
         Some(path)
     }
 
-    fn kill_if_named(&self, pid: u32, expected: &str) -> bool {
+    fn kill_if_exe(&self, pid: u32, expected: &Path) -> bool {
         let Some(h) = OwnedHandle::open(ffi::PROCESS_TERMINATE | ffi::PROCESS_QUERY_LIMITED_INFORMATION | ffi::SYNCHRONIZE, pid) else {
             return false;
         };
         // Checked on the SAME handle we terminate: a recycled pid cannot be hit.
         match image_path(h.0) {
-            Some(p) if basename(&p).eq_ignore_ascii_case(expected) => {}
+            Some(p) if same_exe(&p, expected) => {}
             _ => return false,
         }
         // SAFETY: handle is open with PROCESS_TERMINATE.
@@ -221,7 +223,7 @@ impl WindowOps for SystemOps {
     fn write_dump(&self, _pid: u32, _dump_dir: &Path) -> Option<PathBuf> {
         None
     }
-    fn kill_if_named(&self, _pid: u32, _expected: &str) -> bool {
+    fn kill_if_exe(&self, _pid: u32, _expected: &Path) -> bool {
         false
     }
     fn launch(&self, _exe: &Path) -> std::io::Result<()> {

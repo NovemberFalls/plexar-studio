@@ -10,9 +10,11 @@
 //! ("attached") and the page reattaches every live session.
 //!
 //! Rules, each load-bearing:
-//! * A process is ended only when its executable basename is [`WINDOW_EXE`],
+//! * A process is ended only when its FULL executable path is THIS install's
+//!   main exe (the sidecar's own directory joined with [`WINDOW_EXE`]),
 //!   checked again on the very handle that is terminated (so a recycled pid
-//!   cannot be hit). Never the sidecar, never a stranger.
+//!   cannot be hit). A same-named exe elsewhere (a 2.x dev build, another
+//!   install path) is left alone. Never the sidecar, never a stranger.
 //! * "Hung" is Windows' own verdict (`IsHungAppWindow`) sustained for
 //!   [`HUNG_AFTER_S`].
 //! * A minidump is written BEFORE the kill (last [`DUMPS_KEPT`] kept).
@@ -117,14 +119,26 @@ pub trait WindowOps: Send + Sync {
     fn process_name(&self, pid: u32) -> Option<String>;
     fn process_exe(&self, pid: u32) -> Option<PathBuf>;
     fn write_dump(&self, pid: u32, dump_dir: &Path) -> Option<PathBuf>;
-    /// End `pid` ONLY if its executable basename still equals `expected`
-    /// (case-insensitive), checked on the handle being terminated.
-    fn kill_if_named(&self, pid: u32, expected: &str) -> bool;
+    /// End `pid` ONLY if its full executable path still equals `expected`
+    /// (see [`same_exe`]), checked on the handle being terminated.
+    fn kill_if_exe(&self, pid: u32, expected: &Path) -> bool;
     fn launch(&self, exe: &Path) -> std::io::Result<()>;
 }
 
+/// Windows paths compare case-insensitively and with either separator.
+pub fn same_exe(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// THIS install's window exe: the sidecar's own directory + [`WINDOW_EXE`].
+pub fn this_install_window_exe() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|d| d.join(WINDOW_EXE))
+}
+
 /// Dump, end and relaunch one hung window. True if a new window was launched.
-pub fn replace(ops: &dyn WindowOps, pid: u32, dump_dir: &Path) -> bool {
+/// Only a process whose full exe path is `main_exe` is ever touched.
+pub fn replace(ops: &dyn WindowOps, pid: u32, dump_dir: &Path, main_exe: &Path) -> bool {
     match ops.process_name(pid) {
         Some(n) if n.eq_ignore_ascii_case(WINDOW_EXE) => {}
         Some(_) => {
@@ -140,8 +154,17 @@ pub fn replace(ops: &dyn WindowOps, pid: u32, dump_dir: &Path) -> bool {
         tracing::info!(target: "studio.window_watchdog", "Hung window pid {pid} already gone");
         return false;
     };
+    if !same_exe(&exe, main_exe) {
+        tracing::warn!(
+            target: "studio.window_watchdog",
+            "Hung window pid {pid} is {}, not this install's {}; leaving it alone",
+            exe.display(),
+            main_exe.display()
+        );
+        return false;
+    }
     let dump = ops.write_dump(pid, dump_dir);
-    if !ops.kill_if_named(pid, WINDOW_EXE) {
+    if !ops.kill_if_exe(pid, main_exe) {
         tracing::warn!(target: "studio.window_watchdog", "Could not end hung window pid {pid}");
         return false;
     }
@@ -160,7 +183,7 @@ pub fn replace(ops: &dyn WindowOps, pid: u32, dump_dir: &Path) -> bool {
 
 /// Poll forever. Every blocking call runs in `spawn_blocking`; nothing here may
 /// stall the loop.
-pub async fn run(ops: Arc<dyn WindowOps>, dump_dir: PathBuf) {
+pub async fn run(ops: Arc<dyn WindowOps>, dump_dir: PathBuf, main_exe: PathBuf) {
     let mut tracker = HangTracker::default();
     let t0 = std::time::Instant::now();
     loop {
@@ -171,8 +194,9 @@ pub async fn run(ops: Arc<dyn WindowOps>, dump_dir: PathBuf) {
                 for pid in tracker.observe(t0.elapsed().as_secs_f64(), &hung) {
                     let o = ops.clone();
                     let d = dump_dir.clone();
+                    let m = main_exe.clone();
                     // Counted even on failure, so a kill that keeps failing is rate-limited too.
-                    let _ = tokio::task::spawn_blocking(move || replace(o.as_ref(), pid, &d)).await;
+                    let _ = tokio::task::spawn_blocking(move || replace(o.as_ref(), pid, &d, &m)).await;
                     tracker.restarted(pid, t0.elapsed().as_secs_f64());
                 }
             }
@@ -187,12 +211,16 @@ pub fn start(dump_dir: PathBuf) -> Option<tokio::task::JoinHandle<()>> {
     if !enabled() {
         return None;
     }
-    start_with(Arc::new(win::SystemOps), dump_dir)
+    let Some(main_exe) = this_install_window_exe() else {
+        tracing::warn!(target: "studio.window_watchdog", "Cannot resolve this install's directory; window watchdog off");
+        return None;
+    };
+    start_with(Arc::new(win::SystemOps), dump_dir, main_exe)
 }
 
-pub fn start_with(ops: Arc<dyn WindowOps>, dump_dir: PathBuf) -> Option<tokio::task::JoinHandle<()>> {
-    tracing::info!(target: "studio.window_watchdog", "Window watchdog running ({WINDOW_EXE}, hung after {HUNG_AFTER_S:.0} s)");
-    Some(tokio::spawn(run(ops, dump_dir)))
+pub fn start_with(ops: Arc<dyn WindowOps>, dump_dir: PathBuf, main_exe: PathBuf) -> Option<tokio::task::JoinHandle<()>> {
+    tracing::info!(target: "studio.window_watchdog", "Window watchdog running ({}, hung after {HUNG_AFTER_S:.0} s)", main_exe.display());
+    Some(tokio::spawn(run(ops, dump_dir, main_exe)))
 }
 
 /// Keep the newest [`DUMPS_KEPT`] `window-hang-*.dmp` files.

@@ -6,11 +6,15 @@
 # The private key is read from the key FILE below.
 #
 # Order: frontend -> release sidecar + CLI (sidecar embeds frontend/dist) -> copy externalBin
-# sidecars into app/binaries -> tauri build --bundles nsis (signed) -> copy setup .exe + .sig
-# into releases/ -> latest.json from the .sig -> verify the signature against tauri.conf pubkey.
+# sidecars into app/binaries -> tauri build --bundles nsis (signed, v1Compatible) -> copy setup
+# .exe + .nsis.zip + .nsis.zip.sig into releases/ -> latest.json from the .nsis.zip.sig ->
+# verify that signature against tauri.conf pubkey.
+#
+# Refuses (exit 1, no build) on tracked changes in the work tree or on version disagreement
+# between app/tauri.conf.json, the three Cargo crates and frontend/package.json.
 #
 # -DryRun: does everything except the Tauri build (and what depends on its output), and
-#          prints the plan.
+#          prints the plan. The refusal checks run in both modes.
 # -NotesFile: release notes for latest.json (default: a one-line note with the version).
 param([switch]$DryRun, [string]$NotesFile)
 $ErrorActionPreference = "Continue"
@@ -21,8 +25,9 @@ $conf = Get-Content "$root/app/tauri.conf.json" -Raw | ConvertFrom-Json
 $version = $conf.version
 $product = $conf.productName
 $setupName = "${product}_${version}_x64-setup.exe"
+$zipName = "${product}_${version}_x64-setup.nsis.zip"
 $releaseDir = "$root/releases"
-$url = "https://github.com/NovemberFalls/plexar-studio/releases/download/v$version/$setupName"
+$url = "https://github.com/NovemberFalls/plexar-studio/releases/download/v$version/$zipName"
 
 Write-Host "Plexar Studio release $version$(if ($DryRun) { ' (DRY RUN)' })"
 Write-Host "Plan:"
@@ -30,7 +35,7 @@ Write-Host "  1. frontend: npm run build"
 Write-Host "  2. cargo build --release -p studio-server -p studio-cli (whisper if tools found)"
 Write-Host "  3. copy plexar-studio-rust-server / plexar-studio-cli -> app/binaries/*-$triple.exe"
 Write-Host "  4. tauri build --bundles nsis, signed with key file $keyFile$(if ($DryRun) { '  [SKIPPED: dry run]' })"
-Write-Host "  5. copy $setupName + .sig -> $releaseDir"
+Write-Host "  5. copy $setupName, $zipName + .sig -> $releaseDir"
 Write-Host "  6. latest.json (url $url) via scripts/create_updater_manifest.py"
 Write-Host "  7. verify via scripts/verify_updater_signature.py against app/tauri.conf.json pubkey"
 Write-Host "  No tag, no GitHub release, no push."
@@ -38,7 +43,34 @@ Write-Host "  No tag, no GitHub release, no push."
 # Preconditions, checked in both modes.
 if (-not (Test-Path $keyFile)) { throw "signing key file not found: $keyFile" }
 if (-not $conf.plugins.updater.pubkey) { throw "tauri.conf.json has no updater pubkey" }
-if ($conf.bundle.createUpdaterArtifacts -ne $true) { throw "tauri.conf.json bundle.createUpdaterArtifacts must be true" }
+if ($conf.bundle.createUpdaterArtifacts -ne "v1Compatible") { Write-Host "REFUSED: tauri.conf.json bundle.createUpdaterArtifacts must be v1Compatible"; exit 1 }
+
+# Refuse a dirty tree: a release must be exactly a commit.
+$dirty = git -C $root status --porcelain --untracked-files=no
+if ($LASTEXITCODE) { Write-Host "REFUSED: git status failed"; exit 1 }
+if ($dirty) { Write-Host "REFUSED: tracked changes in the work tree:"; $dirty | ForEach-Object { Write-Host "  $_" }; exit 1 }
+
+# Refuse version disagreement. The crates use version.workspace = true, so resolve via the root.
+function Get-CargoVersion([string]$path) {
+    $text = Get-Content $path -Raw
+    $pkg = [regex]::Match($text, '(?ms)^\[(?:workspace\.)?package\]\s*(.*?)(?=^\[|\z)')
+    if (-not $pkg.Success) { return $null }
+    if ($pkg.Groups[1].Value -match '(?m)^version\.workspace\s*=\s*true') { return Get-CargoVersion "$root/Cargo.toml" }
+    $m = [regex]::Match($pkg.Groups[1].Value, '(?m)^version\s*=\s*"([^"]+)"')
+    if ($m.Success) { return $m.Groups[1].Value } else { return $null }
+}
+$versions = [ordered]@{
+    "app/tauri.conf.json" = $version
+    "app/Cargo.toml" = Get-CargoVersion "$root/app/Cargo.toml"
+    "crates/studio-server/Cargo.toml" = Get-CargoVersion "$root/crates/studio-server/Cargo.toml"
+    "crates/studio-cli/Cargo.toml" = Get-CargoVersion "$root/crates/studio-cli/Cargo.toml"
+    "frontend/package.json" = (Get-Content "$root/frontend/package.json" -Raw | ConvertFrom-Json).version
+}
+$distinct = @($versions.Values | Sort-Object -Unique)
+if ($distinct.Count -ne 1 -or -not $distinct[0]) {
+    Write-Host "REFUSED: versions disagree:"; $versions.GetEnumerator() | ForEach-Object { Write-Host "  $($_.Key) = $($_.Value)" }; exit 1
+}
+Write-Host "Checks: clean tracked tree; all five versions = $version"
 if (-not $DryRun -and -not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
     throw "set `$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD before a real release build"
 }
@@ -74,40 +106,54 @@ if ($DryRun) {
     Write-Host "DRY RUN: skipped tauri build, latest.json and signature verification."
     Write-Host "Would produce:"
     Write-Host "  $bundleDir/$setupName"
-    Write-Host "  $bundleDir/$setupName.sig"
-    Write-Host "  $releaseDir/$setupName (+ .sig), $releaseDir/latest.json"
+    Write-Host "  $bundleDir/$zipName"
+    Write-Host "  $bundleDir/$zipName.sig"
+    Write-Host "  $releaseDir/$setupName, $releaseDir/$zipName (+ .sig), $releaseDir/latest.json"
     exit 0
 }
 
 # 4. Signed Tauri build. Key from the FILE; password only from the caller's environment.
-$env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
-Push-Location "$root/app"
-& "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis; $rc = $LASTEXITCODE
-Pop-Location
-Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+# try/finally: the key and its password leave the environment however the build ends.
+$rc = 1
+try {
+    $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
+    Push-Location "$root/app"
+    try {
+        & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis; $rc = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+} finally {
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+}
 if ($rc) { throw "tauri build failed" }
 
 # 5. Collect artifacts
 $setup = "$bundleDir/$setupName"
 if (-not (Test-Path $setup)) { throw "expected installer missing: $setup" }
-if (-not (Test-Path "$setup.sig")) { throw "expected signature missing: $setup.sig (was the key loaded?)" }
+$zip = "$bundleDir/$zipName"
+if (-not (Test-Path $zip)) { throw "expected updater archive missing: $zip (is createUpdaterArtifacts v1Compatible?)" }
+if (-not (Test-Path "$zip.sig")) { throw "expected signature missing: $zip.sig (was the key loaded?)" }
 New-Item -ItemType Directory -Force $releaseDir | Out-Null
 Copy-Item $setup "$releaseDir/$setupName" -Force
-Copy-Item "$setup.sig" "$releaseDir/$setupName.sig" -Force
+Copy-Item $zip "$releaseDir/$zipName" -Force
+Copy-Item "$zip.sig" "$releaseDir/$zipName.sig" -Force
 
 # 6. latest.json (verifies before writing)
 if (-not $NotesFile) {
     $NotesFile = Join-Path ([IO.Path]::GetTempPath()) "plexar-studio-notes-$version.txt"
     [IO.File]::WriteAllText($NotesFile, "Plexar Studio $version")
 }
-python "$root/scripts/create_updater_manifest.py" --release-dir $releaseDir --artifact "$releaseDir/$setupName" --notes-file $NotesFile
+python "$root/scripts/create_updater_manifest.py" --release-dir $releaseDir --artifact "$releaseDir/$zipName" --notes-file $NotesFile
 if ($LASTEXITCODE) { throw "latest.json generation failed" }
 
 # 7. Independent verification
-python "$root/scripts/verify_updater_signature.py" "$releaseDir/$setupName" --config "$root/app/tauri.conf.json"
+python "$root/scripts/verify_updater_signature.py" "$releaseDir/$zipName" --config "$root/app/tauri.conf.json"
 if ($LASTEXITCODE) { throw "updater signature verification failed" }
 
 Write-Host "Artifacts (not published):"
 Write-Host "  $releaseDir/$setupName"
-Write-Host "  $releaseDir/$setupName.sig"
+Write-Host "  $releaseDir/$zipName"
+Write-Host "  $releaseDir/$zipName.sig"
 Write-Host "  $releaseDir/latest.json"
