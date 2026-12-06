@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 static ANSI_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\].*?\x1b\\").unwrap());
+    // CSI per ECMA-48: parameter bytes 0x30-0x3F (incl. `?`), intermediates 0x20-0x2F, final 0x40-0x7E.
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b\].*?\x1b\\").unwrap());
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d[\d,]*)\s*tokens?").unwrap());
 static COST_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$(\d+\.?\d*)").unwrap());
 static EFFORT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Set effort level to (\w+)").unwrap());
@@ -211,6 +212,16 @@ mod tests {
 
     fn later(t: &SessionStateTracker, s: u64) -> Instant {
         t.last_output_time + Duration::from_secs(s)
+    }
+
+    #[test]
+    fn strip_ansi_removes_private_mode_csi() {
+        // ESC[?25h (show cursor), ESC[?9001h, ESC[?1004h: pwsh emits these. The old pattern
+        // only allowed digits and ';' as parameters, so they survived and "hi" never started a
+        // line (Windows CI, 2026-12-06; the Python app has the same pattern).
+        let raw = "\u{1b}[?9001h\u{1b}[?1004h\u{1b}[?25hPS C:> \u{1b}[?25lecho hi\r\n\u{1b}[?25hhi\r\n";
+        assert_eq!(strip_ansi(raw), "PS C:> echo hi\r\nhi\r\n");
+        assert_eq!(strip_ansi("\u{1b}[1;31mred\u{1b}[0m \u{1b}[2 q"), "red ");
     }
 
     #[test]
