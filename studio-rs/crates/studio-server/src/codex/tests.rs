@@ -119,6 +119,20 @@ fn only_a_rollout_from_after_the_spawn_binds() {
     assert_eq!(disc(t.path(), &[], &root, None, None), None);
 }
 
+/// QA M8 F3: the previous pane's rollout, last written 32 s BEFORE this pane
+/// spawned, must not bind while this pane's own rollout does not exist yet.
+#[test]
+fn f3_a_rollout_last_written_before_the_spawn_never_binds() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("sessions");
+    let spawn = now() - 5.0;
+    let prev = rollout(&root.join("rollout-prev.jsonl"), t.path(), "sid-prev", spawn - 47.0);
+    set_mtime(&prev, spawn - 32.0);
+    assert_eq!(disc(t.path(), &[], &root, None, Some(spawn)), None);
+    let own = rollout(&root.join("rollout-own.jsonl"), t.path(), "sid-own", spawn + 1.0);
+    assert_eq!(disc(t.path(), &[], &root, None, Some(spawn)), Some(canon(&own)));
+}
+
 #[test]
 fn a_claimed_path_is_skipped_and_expected_id_disambiguates() {
     let t = tempfile::tempdir().unwrap();

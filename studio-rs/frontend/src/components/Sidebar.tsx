@@ -660,7 +660,7 @@ function PeerSessionItem({ peerId, remote, isActive, onSelect, onEnd }: PeerSess
             e.stopPropagation();
             if (Date.now() - armedAt.current < 500) return;
             setConfirming(false);
-            onEnd(peerId, remote);
+            onEnd?.(peerId, remote);
           }}
           className="text-[10px] px-1.5 rounded flex-shrink-0 mr-1 hover-color-red"
           style={{ color: "var(--cc-error)", border: "1px solid var(--cc-border)", height: "18px" }}
@@ -820,7 +820,7 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
         {onNewSession && d.ok && (
           <button
             data-testid={`peer-new-session-${peer.id}`}
-            onClick={() => onNewSession(peer.id)}
+            onClick={() => onNewSession?.(peer.id)}
             className="p-1 rounded flex-shrink-0 mr-1 hover-bg-surface"
             style={{ color: "var(--cc-muted)" }}
             title={`New session on ${peer.label || peer.id}`}

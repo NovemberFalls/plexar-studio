@@ -76,6 +76,11 @@ pub struct SessionMeta {
     pub last_output: Option<Instant>,
     pub last_user_input: Option<Instant>,
     pub jsonl_ids_held: HashSet<String>,
+    /// The line being typed into the pane (reset on CR), to recognise `/resume`.
+    pub input_line: String,
+    /// Wall-clock moment a `/resume` was submitted in the pane: the ONLY thing
+    /// that lets discovery look past a session's own transcript (QA M8 F1).
+    pub resume_typed_at: Option<SystemTime>,
     pub pre_spawn_files: Option<HashSet<String>>,
     pub cli_title_checked: Option<Instant>,
     pub jsonl_title: Option<String>,
@@ -178,8 +183,43 @@ impl TerminalSession {
         lock(&self.meta).last_user_input
     }
 
-    pub fn stamp_user_input(&self) {
-        lock(&self.meta).last_user_input = Some(Instant::now());
+    pub fn stamp_user_input(&self, text: &str) {
+        let mut m = lock(&self.meta);
+        m.last_user_input = Some(Instant::now());
+        // Strip bracketed-paste markers and other CSI sequences; a typed prompt
+        // is not a /resume, so only the submitted line's first word counts.
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\x1b' => {
+                    if chars.peek() == Some(&'[') {
+                        chars.next();
+                        for d in chars.by_ref() {
+                            if ('\x40'..='\x7e').contains(&d) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                '\r' | '\n' => {
+                    let word = m.input_line.split_whitespace().next().unwrap_or("").to_string();
+                    if word.len() >= 4 && "/resume".starts_with(word.as_str()) {
+                        m.resume_typed_at = Some(SystemTime::now());
+                    }
+                    m.input_line.clear();
+                }
+                '\x7f' | '\x08' => {
+                    m.input_line.pop();
+                }
+                '\x03' | '\x15' => m.input_line.clear(),
+                c if c.is_control() => {}
+                c => {
+                    if m.input_line.len() < 4096 {
+                        m.input_line.push(c);
+                    }
+                }
+            }
+        }
     }
 
     pub fn dims(&self) -> (u16, u16) {
@@ -755,21 +795,33 @@ impl PtyManager {
             return None;
         }
         let dir = claude_projects_dir(&self.home, &session.working_dir);
-        let (sid, last_input, last_output, pre) = {
+        let (sid, resume_at, last_output, pre) = {
             let mut m = lock(&session.meta);
             if let Some(id) = m.claude_session_id.clone() {
                 m.jsonl_ids_held.insert(id);
             }
-            (m.claude_session_id.clone(), m.last_user_input, m.last_output, m.pre_spawn_files.clone())
+            (m.claude_session_id.clone(), m.resume_typed_at, m.last_output, m.pre_spawn_files.clone())
         };
+        // Strategy 1: a known id is the session's transcript. It is left ONLY on
+        // positive evidence of an in-terminal /resume (QA M8 F1): typed input
+        // alone, or another file being written more recently, is not evidence.
+        // Another app's live sessions are invisible to our claimed set.
         if let Some(id) = &sid {
             let path = dir.join(format!("{id}.jsonl"));
-            if path.is_file() {
-                if !jsonl_is_stale(last_output, last_input, &path) {
-                    return Some(path);
+            let exists = path.is_file();
+            let leave = match resume_at {
+                Some(at) => !exists || jsonl_quiet_since(&path, at),
+                None => false,
+            };
+            if leave {
+                if let Some(found) = self.follow_resume(session, &dir, resume_at) {
+                    return Some(found);
                 }
-                return Some(self.rediscover_jsonl(session, &dir).unwrap_or(path));
-            } else if session.session_id_assigned && last_input.is_none() {
+            }
+            if exists {
+                return Some(path);
+            }
+            if session.session_id_assigned || resume_at.is_none() {
                 return None;
             }
         }
@@ -795,9 +847,10 @@ impl PtyManager {
                 return Some(dir.join(f));
             }
         }
-        let resumed = session.resumed_at_spawn || last_input.is_some();
-        if last_output.is_some() && resumed {
-            if let Some(found) = self.rediscover_jsonl(session, &dir) {
+        // Strategy 3: spawned with --resume/--continue and no id known, or a typed
+        // /resume (then only with positive evidence, see follow_resume).
+        if last_output.is_some() && (session.resumed_at_spawn || resume_at.is_some()) {
+            if let Some(found) = self.follow_resume(session, &dir, resume_at) {
                 tracing::info!(target: LOG, "Discovered JSONL (resume fallback) for terminal {}", session.id);
                 return Some(found);
             }
@@ -805,11 +858,33 @@ impl PtyManager {
         None
     }
 
+    /// Re-lock after a /resume. With a typed `/resume` at `resume_at`, a
+    /// candidate must carry positive evidence: its custom-title equals the
+    /// pane's current terminal title, or it was CREATED after the /resume.
+    /// Without one (spawned with --continue), the most recently written
+    /// unclaimed file, as before.
+    fn follow_resume(&self, session: &TerminalSession, dir: &Path, resume_at: Option<SystemTime>) -> Option<PathBuf> {
+        let osc = normalize_cli_title(lock(&session.tracker).osc_title.as_deref());
+        self.rediscover_jsonl(session, dir, |path, _mtime| match resume_at {
+            None => true,
+            Some(at) => {
+                let born_after = std::fs::metadata(path).and_then(|m| m.created()).map(|b| b >= at).unwrap_or(false);
+                born_after
+                    || osc.as_ref().is_some_and(|t| latest_custom_title(path, 65536).as_deref() == Some(t.as_str()))
+            }
+        })
+    }
+
     fn others(&self, session: &TerminalSession) -> Vec<Arc<TerminalSession>> {
         self.all().into_iter().filter(|s| s.id != session.id).collect()
     }
 
-    fn rediscover_jsonl(&self, session: &TerminalSession, dir: &Path) -> Option<PathBuf> {
+    fn rediscover_jsonl(
+        &self,
+        session: &TerminalSession,
+        dir: &Path,
+        evidence: impl Fn(&Path, SystemTime) -> bool,
+    ) -> Option<PathBuf> {
         let mut claimed: HashSet<String> = HashSet::new();
         for o in self.others(session) {
             let m = lock(&o.meta);
@@ -828,7 +903,7 @@ impl PtyManager {
             }
             let Some(t) = mtime(&dir.join(&name)) else { continue };
             let fresh = now.duration_since(t).map(|d| d < JSONL_STALE).unwrap_or(true);
-            if fresh && best.as_ref().map(|b| t > b.0).unwrap_or(true) {
+            if fresh && best.as_ref().map(|b| t > b.0).unwrap_or(true) && evidence(&dir.join(&name), t) {
                 best = Some((t, sid));
             }
         }
@@ -1043,16 +1118,10 @@ fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-fn jsonl_is_stale(last_output: Option<Instant>, last_input: Option<Instant>, path: &Path) -> bool {
-    let Some(out) = last_output else { return false };
-    let file_age = match mtime(path).map(|t| SystemTime::now().duration_since(t).unwrap_or_default()) {
-        Some(a) => a,
-        None => return true,
-    };
-    if !(out.elapsed() < JSONL_STALE && file_age > JSONL_STALE) {
-        return false;
-    }
-    matches!(last_input, Some(t) if t.elapsed() < file_age)
+/// True when the transcript has not been written since `at` (a typed /resume):
+/// the CLI moved on to another file. Missing metadata counts as quiet.
+fn jsonl_quiet_since(path: &Path, at: SystemTime) -> bool {
+    mtime(path).map(|t| t < at).unwrap_or(true)
 }
 
 /// One blocking thread per PTY. Every byte read is decoded and appended; the
@@ -1184,14 +1253,137 @@ mod tests {
         m.insert(s.clone());
         lock(&s.meta).last_output = Some(Instant::now());
         assert!(m.get_jsonl_path(&s).is_none(), "output alone is not a reason");
-        lock(&s.meta).last_user_input = Some(Instant::now());
-        assert_eq!(m.get_jsonl_path(&s).unwrap(), dir.join("resumed.jsonl"));
-        // a second pane may not take a transcript the first has held
-        let s2 = Arc::new(TerminalSession::bare("t2", "claude-code", wd));
+        s.stamp_user_input("hello\r");
+        assert!(m.get_jsonl_path(&s).is_none(), "a typed prompt is not a /resume");
+        std::thread::sleep(Duration::from_millis(30));
+        s.stamp_user_input("/resume\r");
+        touch(&dir.join("resumed.jsonl"));
+        assert!(m.get_jsonl_path(&s).is_none(), "recency is not evidence");
+        std::thread::sleep(Duration::from_millis(30));
+        touch(&dir.join("created-after.jsonl"));
+        assert_eq!(m.get_jsonl_path(&s).unwrap(), dir.join("created-after.jsonl"));
+        // a second pane (spawned with --continue) may not take a transcript the first has held
+        let mut s2 = TerminalSession::bare("t2", "claude-code", wd);
+        s2.resumed_at_spawn = true;
+        let s2 = Arc::new(s2);
         lock(&s2.meta).last_output = Some(Instant::now());
-        lock(&s2.meta).last_user_input = Some(Instant::now());
+        std::fs::remove_file(dir.join("resumed.jsonl")).unwrap();
         m.insert(s2.clone());
         assert!(m.get_jsonl_path(&s2).is_none());
+    }
+
+    fn write_title(p: &Path, title: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let line = json!({"type": "custom-title", "customTitle": title}).to_string();
+        std::fs::write(p, format!("{line}\n")).unwrap();
+    }
+
+    /// QA M8 F1: a fresh `--session-id X` spawn, prompted (typed input) before
+    /// Claude has written X.jsonl, while ANOTHER process (invisible to this
+    /// app's claimed set) writes a different transcript in the same project.
+    #[test]
+    fn f1_assigned_id_never_relocks_to_a_foreign_live_transcript() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let wd = "C:/Code/Personal/plexar-studio";
+        let dir = claude_projects_dir(home.path(), wd);
+        touch(&dir.join("foreign.jsonl"));
+        let mut s = TerminalSession::bare("t1", "claude-code", wd);
+        s.session_id_assigned = true;
+        lock(&s.meta).claude_session_id = Some("own".into());
+        lock(&s.meta).pre_spawn_files = Some(list_jsonl(&dir));
+        let s = Arc::new(s);
+        m.insert(s.clone());
+        lock(&s.meta).last_output = Some(Instant::now());
+        s.stamp_user_input("\x1b[200~Reply with PONG-claude\x1b[201~");
+        s.stamp_user_input("\r");
+        touch(&dir.join("foreign.jsonl"));
+        assert!(m.get_jsonl_path(&s).is_none(), "a typed prompt is not a /resume");
+        assert_eq!(lock(&s.meta).claude_session_id.as_deref(), Some("own"));
+        touch(&dir.join("own.jsonl"));
+        touch(&dir.join("foreign.jsonl"));
+        assert_eq!(m.get_jsonl_path(&s).unwrap(), dir.join("own.jsonl"));
+        // Own file gone quiet for > 180 s while the foreign one keeps being written:
+        // recency is not evidence.
+        let old = SystemTime::now() - Duration::from_secs(600);
+        std::fs::File::options().write(true).open(dir.join("own.jsonl")).unwrap().set_modified(old).unwrap();
+        s.stamp_user_input("hello\r");
+        touch(&dir.join("foreign.jsonl"));
+        assert_eq!(m.get_jsonl_path(&s).unwrap(), dir.join("own.jsonl"));
+    }
+
+    /// An in-terminal /resume IS followed, but only on positive evidence: a new
+    /// file created after the /resume was typed, or the OSC title naming it.
+    #[test]
+    fn typed_resume_follows_only_positive_evidence() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let wd = "/rs";
+        let dir = claude_projects_dir(home.path(), wd);
+        write_title(&dir.join("picked.jsonl"), "Session 25");
+        touch(&dir.join("foreign.jsonl"));
+        let mut s = TerminalSession::bare("t1", "claude-code", wd);
+        s.session_id_assigned = true;
+        lock(&s.meta).claude_session_id = Some("own".into());
+        let s = Arc::new(s);
+        m.insert(s.clone());
+        lock(&s.meta).last_output = Some(Instant::now());
+        std::thread::sleep(Duration::from_millis(30));
+        for ch in ["/", "r", "e", "s", "u", "m", "e", "\r"] {
+            s.stamp_user_input(ch);
+        }
+        touch(&dir.join("foreign.jsonl"));
+        write_title(&dir.join("picked.jsonl"), "Session 25");
+        assert!(m.get_jsonl_path(&s).is_none(), "recency after /resume is not evidence");
+        lock(&s.tracker).osc_title = Some("✳ Session 25".into());
+        assert_eq!(m.get_jsonl_path(&s).unwrap(), dir.join("picked.jsonl"));
+        assert_eq!(lock(&s.meta).claude_session_id.as_deref(), Some("picked"));
+    }
+
+    /// QA M8 F2: rename-follow reads ONLY the session's own bound transcript.
+    #[test]
+    fn f2_rename_follow_ignores_a_foreign_transcript_title() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let wd = "C:/Code/Personal/plexar-studio";
+        let dir = claude_projects_dir(home.path(), wd);
+        write_title(&dir.join("foreign.jsonl"), "rust port");
+        let mut s = TerminalSession::bare("t1", "claude-code", wd);
+        s.session_id_assigned = true;
+        lock(&s.meta).claude_session_id = Some("own".into());
+        lock(&s.meta).name = "qa-claude".into();
+        let s = Arc::new(s);
+        m.insert(s.clone());
+        lock(&s.meta).last_output = Some(Instant::now());
+        s.stamp_user_input("Reply with PONG\r");
+        assert_eq!(m.refresh_cli_title(&s), None);
+        touch(&dir.join("own.jsonl"));
+        lock(&s.meta).cli_title_checked = None;
+        assert_eq!(m.refresh_cli_title(&s), None);
+        assert_eq!(s.name(), "qa-claude");
+        write_title(&dir.join("own.jsonl"), "mine now");
+        lock(&s.meta).cli_title_checked = None;
+        assert_eq!(m.refresh_cli_title(&s).as_deref(), Some("mine now"));
+    }
+
+    /// QA M8 suspect, live sequence: codex.exe path, then the cwd basename.
+    /// The basename is codex's FIRST real title and is only seeded.
+    #[test]
+    fn codex_default_title_after_exe_path_is_seeded_not_adopted() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let s = TerminalSession::bare("t1", "codex", "C:/Code/Personal/plexar-studio");
+        lock(&s.meta).name = "qa-codex".into();
+        lock(&s.tracker).osc_title = Some(r"C:\Users\x\AppData\Local\OpenAI\Codex\bin\9ba\codex.exe".into());
+        assert_eq!(m.refresh_cli_title(&s), None);
+        lock(&s.tracker).osc_title = Some("⠼ plexar-studio".into());
+        lock(&s.meta).cli_title_checked = None;
+        assert_eq!(m.refresh_cli_title(&s), None);
+        assert_eq!(s.name(), "qa-codex");
     }
 
     #[test]

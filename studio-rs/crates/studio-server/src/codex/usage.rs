@@ -16,7 +16,11 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// Clock skew between `created_at` and the CLI's first write.
-pub const DISCOVER_SLACK_S: f64 = 60.0;
+/// No slack (QA M8 F3): `created_at` is stamped BEFORE the CLI starts, on the
+/// same clock, so this pane's rollout is always born after it. A minute of
+/// slack let the previous pane's rollout, last written 32 s before this spawn,
+/// bind while this pane's own rollout did not exist yet.
+pub const DISCOVER_SLACK_S: f64 = 0.0;
 pub const DISCOVER_FALLBACK_WINDOW_S: f64 = 24.0 * 60.0 * 60.0;
 pub const DISCOVER_MAX_DAYS: usize = 31;
 /// Only the expected-id search walks history (`codex resume <id>` attaches to a

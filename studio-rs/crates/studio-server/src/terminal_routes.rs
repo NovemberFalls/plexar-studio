@@ -491,7 +491,7 @@ async fn handle_socket(
                     }
                 }
                 if let Some(s) = mgr.get_terminal(&id) {
-                    s.stamp_user_input();
+                    s.stamp_user_input(text);
                 }
                 mgr.write_pty_async(&id, text).await;
             }
@@ -500,7 +500,7 @@ async fn handle_socket(
                     continue;
                 }
                 if let Some(s) = mgr.get_terminal(&id) {
-                    s.stamp_user_input();
+                    s.stamp_user_input(&String::from_utf8_lossy(&b));
                 }
                 mgr.write_pty_async(&id, &String::from_utf8_lossy(&b)).await;
             }

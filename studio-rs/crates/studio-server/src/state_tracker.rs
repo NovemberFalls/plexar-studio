@@ -36,7 +36,12 @@ pub fn normalize_cli_title(raw: Option<&str>) -> Option<String> {
     }
     let value: String = value.chars().take(120).collect();
     let folded = value.to_lowercase();
-    if folded == "claude" || folded == "codex" {
+    // The bare binary name, or the console's default title: the launched
+    // executable's path (`...\codex.exe`), which conhost shows before the CLI
+    // sets its own. Both name the program, not the conversation.
+    let base = folded.rsplit(['\\', '/']).next().unwrap_or(&folded);
+    let base = base.strip_suffix(".exe").unwrap_or(base);
+    if base == "claude" || base == "codex" {
         return None;
     }
     Some(value)
@@ -280,5 +285,11 @@ mod tests {
         assert_eq!(normalize_cli_title(None), None);
         assert_eq!(normalize_cli_title(Some(&"x".repeat(200))).unwrap().len(), 120);
         assert_eq!(normalize_cli_title(Some("a ✳ b")), Some("a ✳ b".into()));
+        // QA M8 suspect: conhost's first title is the launched exe's PATH. It is
+        // the binary name too; seeding it made Codex's default title (the cwd
+        // basename) look like a rename.
+        assert_eq!(normalize_cli_title(Some(r"C:\Users\x\AppData\Local\OpenAI\Codex\bin\9ba\codex.exe")), None);
+        assert_eq!(normalize_cli_title(Some(r"C:\Users\x\.local\bin\claude.exe")), None);
+        assert_eq!(normalize_cli_title(Some("/usr/local/bin/codex")), None);
     }
 }

@@ -31,6 +31,9 @@ struct Binding {
 
 pub struct CodexBinder {
     states: Mutex<HashMap<String, Arc<Mutex<Binding>>>>,
+    /// Every rollout a pane in this process was ever bound to, by pane id.
+    /// Survives `prune`: a deleted pane's rollout is still not the next pane's.
+    ever_bound: Mutex<HashMap<PathBuf, String>>,
     pricing: usage::ReferencePricing,
     sessions_root: Option<PathBuf>,
 }
@@ -55,6 +58,7 @@ impl CodexBinder {
     pub fn new(sessions_root: Option<PathBuf>) -> Self {
         CodexBinder {
             states: Mutex::new(HashMap::new()),
+            ever_bound: Mutex::new(HashMap::new()),
             pricing: usage::ReferencePricing::from_json_str(include_str!("../data/codex_pricing.json")),
             sessions_root,
         }
@@ -68,6 +72,30 @@ impl CodexBinder {
         let st = lock(&self.states).get(id).cloned()?;
         let p = lock(&st).path.clone();
         p
+    }
+
+    /// Rollouts discovery must skip for pane `id`: every live other pane's
+    /// binding (QA M8 F3 adds: plus every rollout a pane that has since ended
+    /// in this process was bound to, unless an exact expected id is searched).
+    fn claimed_for(&self, mgr: &PtyManager, id: &str, expected: bool) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = mgr
+            .all()
+            .into_iter()
+            .filter(|o| o.id != id && o.is_alive())
+            .filter_map(|o| self.bound_path(&o.id))
+            .collect();
+        if !expected {
+            for (p, owner) in lock(&self.ever_bound).iter() {
+                if owner != id && !out.contains(p) {
+                    out.push(p.clone());
+                }
+            }
+        }
+        out
+    }
+
+    fn remember(&self, id: &str, path: &std::path::Path) {
+        lock(&self.ever_bound).entry(path.to_path_buf()).or_insert_with(|| id.to_string());
     }
 
     /// Drop state for panes that no longer exist.
@@ -101,13 +129,8 @@ impl CodexBinder {
             b.discover_checked = Some(now);
             let pid = s.pty.as_ref().and_then(|p| p.pid()).map(i64::from).unwrap_or(0);
             if pid > 0 {
-                let claimed: Vec<PathBuf> = mgr
-                    .all()
-                    .into_iter()
-                    .filter(|o| o.id != s.id && o.is_alive())
-                    .filter_map(|o| self.bound_path(&o.id))
-                    .collect();
                 let expected = if previous.is_some() { None } else { codex_sid.as_deref() };
+                let claimed = self.claimed_for(mgr, &s.id, expected.is_some());
                 match usage::discover_rollout(
                     pid,
                     &s.working_dir,
@@ -162,6 +185,7 @@ impl CodexBinder {
             return json!({"usage_available": false, "est_cost_usd": null});
         }
         b.path = Some(cand.clone());
+        self.remember(&s.id, &cand);
         if let Some(sid) = sid {
             lock(&s.meta).codex_session_id = Some(sid);
         }
@@ -201,5 +225,25 @@ impl CodexBinder {
             m.insert("binding_status".into(), status);
         }
         page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// QA M8 F3: the previous (deleted) codex pane's rollout stays claimed.
+    #[test]
+    fn f3_an_ended_panes_rollout_stays_claimed() {
+        let data = tempfile::tempdir().unwrap();
+        let mgr = PtyManager::new(data.path(), 8598);
+        let b = CodexBinder::default();
+        let old = PathBuf::from("C:/x/rollout-old.jsonl");
+        lock(&b.state("old-pane")).path = Some(old.clone());
+        b.remember("old-pane", &old);
+        b.prune(&HashSet::new()); // the old pane was DELETEd
+        assert_eq!(b.claimed_for(&mgr, "new-pane", false), vec![old.clone()]);
+        assert!(b.claimed_for(&mgr, "new-pane", true).is_empty(), "an exact expected id may still bind it");
+        assert!(b.claimed_for(&mgr, "old-pane", false).is_empty(), "never claimed against itself");
     }
 }
