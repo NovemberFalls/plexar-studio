@@ -321,7 +321,9 @@ def resolve_plexar_harness_cli(search_path: str) -> tuple[str, str]:
 
 
 # Regex to strip ANSI escape sequences
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\].*?\x1b\\")
+# CSI per ECMA-48: parameter bytes 0x30-0x3F (incl. "?"), intermediates 0x20-0x2F, final 0x40-0x7E.
+# The old [0-9;]*[a-zA-Z] left private-mode codes such as ESC[?25h in the text (2026-12-06).
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b\].*?\x1b\\")
 # Patterns for state detection
 _IDLE_PATTERNS = ["❯", "$ "]
 # The last three are Claude Code's selection dialogs (folder trust, and any picker
