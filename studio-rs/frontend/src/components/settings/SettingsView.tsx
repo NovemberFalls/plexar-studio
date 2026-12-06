@@ -98,7 +98,7 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   },
   theme: {
     title: "Theme & glow",
-    description: "Palette, dark/light variant, and the activity glow intensity.",
+    description: "Palette and the activity glow intensity.",
   },
   tokens: {
     title: "Design tokens",

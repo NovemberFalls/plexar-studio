@@ -104,7 +104,10 @@ const PERMISSION_OPTIONS = PERMISSION_MODES as ChoiceOption[];
  *  pill). It is a PTY harness like codex: creation goes through the same
  *  /api/terminals POST with harness "plexar-harness"; see App.jsx's createSession. */
 const PLEXAR_HARNESS_ID = "plexar-harness";
-const HARNESS_OPTIONS = HARNESSES as ChoiceOption[];
+const SHELL_HARNESS_ID = "shell";
+/** A plain shell has no model, permission or effort, so those controls are not
+ *  rendered when it is selected. */
+const HARNESS_OPTIONS = [...HARNESSES, { id: SHELL_HARNESS_ID, label: "Shell" }] as ChoiceOption[];
 
 /** Shown beside Model / Effort when Plexar Harness is selected — those two
  *  selects carry the Claude Code / Codex vocabulary; the harness takes its model
@@ -502,11 +505,12 @@ export default function NewSessionDialog({
     // reconcileModelForHarness only knows claude-code/codex/any, so skip it
     // rather than have it "fix" the model to something meaningless for a
     // harness that does not use this dialog's model select at all.
-    if (next === PLEXAR_HARNESS_ID) return;
+    if (next === PLEXAR_HARNESS_ID || next === SHELL_HARNESS_ID) return;
     const { model: fixed, changed } = reconcileModelForHarness(modelSel, next);
     if (changed) setModelSel(fixed);
   };
   const isPlexarHarness = harnessSel === PLEXAR_HARNESS_ID && !machine;
+  const isShell = harnessSel === SHELL_HARNESS_ID && !machine;
   const [validation, setValidation] = useState({ state: "unknown", error: "" });
   const [peerSubmitError, setPeerSubmitError] = useState("");
   useEffect(() => { setPeerSubmitError(""); }, [machineSel, harnessSel, modelSel, permissionSel, effortSel]);
@@ -915,6 +919,8 @@ export default function NewSessionDialog({
                 options={peerChoices ? peerChoices.harnessOptions : HARNESS_OPTIONS}
                 onChange={changeHarness}
               />
+              {!isShell && (
+              <>
               <ConfigSelect
                 label="Model"
                 value={modelSel}
@@ -937,6 +943,8 @@ export default function NewSessionDialog({
                 disabled={isPlexarHarness}
                 disabledReason={PLEXAR_HARNESS_CONFIG_REASON}
               />
+              </>
+              )}
             </div>
             {machine && (peerSubmitError || peerBlockReason || peerInfo.error) && (
               <span role="note" data-testid="peer-dialog-note" style={{ fontSize: 10, color: peerSubmitError ? "var(--cc-error)" : "var(--cc-muted)", lineHeight: 1.4 }}>

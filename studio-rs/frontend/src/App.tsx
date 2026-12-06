@@ -209,6 +209,11 @@ const CHAT_URL_FALLBACK = "https://chat.plexar.tech";
 
 /** Command-bar title per rail destination. "projects" is absent by design — it
  *  opens the drawer over Workspace rather than replacing the content area. */
+/** Sections that own the whole content width and hide the Projects drawer
+ *  (the drawer would otherwise overlap Settings' own nav). `sidebarOpen` is
+ *  never cleared, so leaving the section restores the drawer. */
+export const DRAWER_HIDDEN_SECTIONS: string[] = ["chat", "settings"];
+
 const SECTION_TITLES = {
   work: "Workspace",
   chat: "Plexar Chat",
@@ -947,8 +952,10 @@ export default function App() {
       } catch { /* per-viewer convenience only */ }
     }
     const isPlexarHarness = useHarness === "plexar-harness";
-    const spawnModel = isPlexarHarness ? harnessModel : useModel;
-    const spawnEffort = isPlexarHarness ? harnessEffort : useEffort;
+    // A shell runs no model: no model, effort, fast or provider ever rides the spawn.
+    const isShellHarness = useHarness === "shell";
+    const spawnModel = isShellHarness ? "" : isPlexarHarness ? harnessModel : useModel;
+    const spawnEffort = isShellHarness ? "" : isPlexarHarness ? harnessEffort : useEffort;
 
     addLocations([dir]);
 
@@ -998,11 +1005,11 @@ export default function App() {
         effort: spawnEffort,
         // Which CLI to spawn ("claude-code" | "codex" | "plexar-harness"); the backend validates it.
         harness: useHarness,
-        fast: !isPlexarHarness && isOpus && useFast,
-        ...(!isPlexarHarness && getModelProvider(useModel) === "openrouter"
+        fast: !isPlexarHarness && !isShellHarness && isOpus && useFast,
+        ...(!isPlexarHarness && !isShellHarness && getModelProvider(useModel) === "openrouter"
           ? { provider: "openrouter", providerModel: useModel }
           : {}),
-        ...(!isPlexarHarness && getModelProvider(useModel) === "local"
+        ...(!isPlexarHarness && !isShellHarness && getModelProvider(useModel) === "local"
           ? (() => {
               const parsed = parseLocalModelId(useModel);
               return parsed
@@ -3212,7 +3219,7 @@ export default function App() {
                 section that does. `sidebarOpen` is NOT cleared, so leaving Chat
                 restores the drawer exactly as the user had it; forcing it shut
                 would silently discard their layout. */}
-            {sidebarOpen && activeSection !== "chat" && (
+            {sidebarOpen && !DRAWER_HIDDEN_SECTIONS.includes(activeSection) && (
               <div
                 className="flex flex-shrink-0"
                 style={{
@@ -3223,6 +3230,7 @@ export default function App() {
                 }}
               >
                 <Sidebar
+                  welcomeDismissed={!showOnboarding}
                   sessions={sessions}
                   subagentsByTerminal={subagentsByTerminal}
                   activeIds={(scrollMode ? activeIds : activeIds.slice(pageStart, pageStart + layout)).filter((id) => id != null)}

@@ -91,7 +91,8 @@ describe("App wires chat as a section", () => {
   });
 
   it("the Projects drawer is hidden while in chat", () => {
-    expect(/sidebarOpen && activeSection !== "chat"/.test(app())).toBe(true);
+    expect(app()).toContain("sidebarOpen && !DRAWER_HIDDEN_SECTIONS.includes(activeSection)");
+    expect(app()).toMatch(/DRAWER_HIDDEN_SECTIONS: string\[\] = \["chat"/);
   });
 
   it("leaving chat RESTORES the drawer — sidebarOpen is never cleared for it", () => {

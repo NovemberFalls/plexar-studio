@@ -860,6 +860,8 @@ export interface SidebarProps {
   activeIds: (string | number)[];
   onSelect: (id: string | number) => void;
   onNew?: () => void;
+  /** True once first-run onboarding was dismissed: the Welcome card stays hidden. */
+  welcomeDismissed?: boolean;
   onNewAt: (path: string) => void;
   onDelete: (id: string | number) => void;
   onFocusFolder?: (path: string) => boolean;
@@ -892,6 +894,7 @@ export default function Sidebar({
   activeIds,
   onSelect,
   onNew,
+  welcomeDismissed = false,
   onNewAt,
   onDelete,
   // (workdir) => boolean. Scrolls the pane area to that folder's panes and
@@ -1129,7 +1132,7 @@ export default function Sidebar({
         </div>
 
         {/* Empty state / first-run card */}
-        {locationTree.length === 0 && sessions.length === 0 && (
+        {!welcomeDismissed && locationTree.length === 0 && sessions.length === 0 && (
           <div className="py-4" style={{ padding: "0 2px" }}>
             <div
               className="rounded-lg p-4"
