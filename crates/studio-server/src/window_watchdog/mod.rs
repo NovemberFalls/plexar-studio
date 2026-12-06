@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const WINDOW_EXE: &str = "plexar-studio-rust.exe";
+pub const WINDOW_EXE: &str = "plexar-studio.exe";
 pub const POLL_S: f64 = 5.0;
 pub const HUNG_AFTER_S: f64 = 30.0;
 pub const MAX_RESTARTS: usize = 3;

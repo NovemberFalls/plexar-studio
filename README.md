@@ -1,97 +1,53 @@
 # Plexar Studio
 
-A desktop workspace for Claude Code and Codex CLI sessions. Run terminals side by side or in a scrolling layout grouped by project, with saved conversation history, session state, token usage and API-equivalent cost estimates. Native desktop app for Windows; runs from source on macOS and Linux.
+A desktop workspace for Claude Code and Codex CLI sessions. Run terminals side by side or in a scrolling layout grouped by project, with saved conversation history, session state, token usage and API-equivalent cost estimates. Native desktop app for Windows, written in Rust and TypeScript; the sidecar builds and tests on Linux.
 
 **AGPL-3.0** · [Latest release](https://github.com/NovemberFalls/plexar-studio/releases/latest)
 
-**2.1.29:** Codex conversation history shows the commands Codex ran and their output, and a busy or stalled server no longer disconnects your terminals. See the [release notes](CHANGELOG.md#2129---2026-09-13).
+**3.0.0:** Plexar Studio is rewritten in Rust and TypeScript: same features, a sidecar that uses about a tenth of the memory, and much faster history loading. See the [release notes](CHANGELOG.md). The Python app (2.x) lives on the [`python` branch](https://github.com/NovemberFalls/plexar-studio/tree/python).
 
 > **See it in action:** [watch the demo on X](https://x.com/Falls_November/status/2085765847985819687/video/1) for how Studio looks today and how to use it.
 
 ---
 
-## What Is This?
-
-Studio runs the `claude` and `codex` CLIs in terminal emulators (xterm.js), driven by a local FastAPI server that owns their pseudo-terminals. Each pane runs the selected CLI with its own session and working directory.
-
-Plexar Studio keeps multiple CLI sessions organized while preserving the tools and authentication each CLI already uses.
-
-- **Grid and scrolling layouts.** Choose 1–8 grid panes per page, or scroll through sessions grouped by folder. There is no session limit by default; an optional ceiling can be set (0 = no limit), subject to your machine's resources.
-- **Live per-pane state** — idle / busy / waiting-on-you, parsed off the terminal stream. The point is knowing at a glance which pane needs you.
-- **Sessions grouped by project folder**, with live git branch and dirty status.
-- **Agents that spawn visible workers.** An agent in a pane can start its own worker panes (Claude Code, Codex, Plexar Harness or a plain shell, optionally each on its own git worktree), prompt them, wait on them and read their answers. Workers appear nested under the session that started them, and you can open, watch or type into any of them.
-- **See Claude's own agents.** When a session dispatches agents with Claude Code's Agent tool, the sidebar lists them under that session with their task, model and a running/done dot.
-- **Session-to-session relay** — hand one session's reply to another, run an autonomous loop between two, or open a channel with one lead and N workers.
-- **Codex conversation history through normal scrolling**, backed by saved native messages rather than terminal redraws.
-- **Usage and context at a glance**, including Codex's context ring, observed effort, token totals, focused-session quota and API-equivalent estimates. Unknown data stays labelled as unknown.
-- **Reports and spend guardrails** for recorded usage, with per-session, model and tool breakdowns.
-- **Provider selection** — native Claude and Codex, configured OpenRouter models, and local engines through Claude Code.
-- Drag-and-drop file upload, clipboard image paste, pop-out terminals into their own windows, session resume, per-session permission bypass.
-
----
-
-## Download
-
-Grab the Windows installer from [the latest release](https://github.com/NovemberFalls/plexar-studio/releases/latest):
-
-1. Download **`Plexar-Studio_<version>_x64-setup.exe`**
-2. Run it — no admin required, installs to your user folder
-3. Launch **Plexar Studio** from the Start Menu
-
-The desktop app bundles the server and starts it automatically; no browser needed. It checks for updates on launch and offers **Install & Restart** when one is available.
-
-> **Antivirus:** PyInstaller executables are sometimes flagged heuristically. Add an exception for `Plexar Studio` if that happens.
-
-### Plexar Mobile (Android)
-
-Use your Studio sessions from your phone. Download the current Android app:
-
-- **[Plexar-Mobile_android-arm64.apk](https://downloads.plexar.tech/mobile/Plexar-Mobile_android-arm64.apk)** for almost every current Android phone
-- **[Plexar-Mobile_android-armv7.apk](https://downloads.plexar.tech/mobile/Plexar-Mobile_android-armv7.apk)** for older 32-bit phones
-
-These links always serve the latest release; it is not attached to Studio's GitHub releases.
-
-Install the APK (allow installs from your browser when Android asks), then turn on **Settings ▸ Remote** in Studio and scan the pairing code with the app. Remote access is off until you enable it.
-
-The same page connects one computer's Studio to another's, with or without a tunnel. The step-by-step is in the **[Remote access guide](REMOTE.md)**.
-
----
-
 ## Prerequisites
 
-Install and authenticate at least one supported CLI for both desktop and source use. The desktop installer bundles Python and the Studio server; source development also needs Python and Node.js.
+Install and authenticate at least one supported CLI. The desktop installer bundles the Studio server; building from source also needs the Rust toolchain and Node.js.
 
 | Requirement | Check with | Install from |
 |---|---|---|
 | **Claude CLI** | `claude --version` | [claude.com/download](https://claude.com/download) or `npm install -g @anthropic-ai/claude-code` |
 | **Codex CLI** | `codex --version` | [OpenAI Codex](https://github.com/openai/codex) |
-| **Python 3.11+** | `python --version` | [python.org](https://www.python.org/downloads/) |
-| **Node.js 20.19+ or 22.12+** | `node --version` | [nodejs.org](https://nodejs.org/) |
+| **Rust (stable)** | `cargo --version` | [rustup.rs](https://rustup.rs/) (source builds only) |
+| **Node.js 20+** | `node --version` | [nodejs.org](https://nodejs.org/) (source builds only) |
+| cmake + libclang | `cmake --version` | optional, only to build dictation (`--features studio-server/whisper`) |
 
-Run `claude` or `codex` in a terminal once to confirm authentication before starting Studio. Both CLIs run natively on Windows here; WSL is not required. Studio deliberately disables Claude's auto-updater inside sessions. Finish those sessions before updating the CLI separately, then use **Re-check** in CLI settings.
+Run `claude` or `codex` in a terminal once to confirm authentication before starting Studio. Both CLIs run natively on Windows here; WSL is not required. Studio deliberately disables Claude's auto-updater inside sessions.
+
+### Upgrading from 2.x
+
+3.0.0 listens on port **8520** and keeps its data in `~/.plexar-studio-rust`. On first start it imports your 2.x settings, history, usage and pricing from `~/.plexar-studio` (the old folder is not modified). API keys are not copied automatically: open **Settings > Keys** and press **Import**. If you use a Cloudflare tunnel for remote access, point its public hostname at `http://127.0.0.1:8520`.
 
 ---
 
 ## Quick Start (from source)
 
-Run these commands in PowerShell:
-
 ```powershell
 git clone https://github.com/NovemberFalls/plexar-studio.git
 cd plexar-studio
-
-python -m pip install -r web/requirements.txt
-npm --prefix web/frontend ci
-python web/server.py                       # API on http://localhost:8420
+npm --prefix frontend ci
+cargo run -p studio-server                 # API on http://127.0.0.1:8520
 ```
 
 In a second terminal, from the repository root:
 
 ```powershell
-npm --prefix web/frontend run dev          # Vite on http://localhost:5174
+npm --prefix frontend run dev              # Vite on http://localhost:5174, proxies to 8520
 ```
 
 Open **http://localhost:5174** and click **+** in the Projects drawer to create your first session.
+
+The Python 2.x version is on the `python` branch (`git checkout python`); it uses port 8420 and its own setup instructions.
 
 ---
 
@@ -212,182 +168,85 @@ Find servers via the [official registry](https://registry.modelcontextprotocol.i
 
 ## Configuration
 
-Most settings live in the app (**Settings**, gear icon) and persist to `~/.plexar-studio/settings.json`. The path is shown in the UI.
+Most settings live in the app (**Settings**, gear icon) and persist to `~/.plexar-studio-rust/settings.json`. The path is shown in the UI.
 
-A few are environment variables, set in `web/.env` (copy `web/.env.example`):
+A few are environment variables read by the sidecar at startup:
 
 | Variable | Default | Description |
 |---|---|---|
 | `HOST` | `127.0.0.1` | Bind address. See the security note below before changing this. |
-| `PORT` | `8420` | Server port |
-| `MAX_SESSIONS` | settings value, else `0` (no limit) | Overrides the concurrent-session limit at server startup |
-| `IDLE_TIMEOUT` | `0` | Kill idle sessions after N seconds (0 = disabled) |
-| `NO_BROWSER` | `0` | `1` suppresses auto-opening a browser |
-| `CLAUDE_CLI_PATH` | — | Full path to the `claude` executable, if it isn't discoverable |
-| `CODEX_CLI_PATH` | — | Full path to the `codex` executable, if it isn't discoverable |
-| `OPENROUTER_API_KEY` | — | Enables OpenRouter models |
+| `PORT` | `8520` | Server port |
+| `CLAUDE_CLI_PATH` | none | Full path to the `claude` executable, if it isn't discoverable |
+| `CODEX_CLI_PATH` | none | Full path to the `codex` executable, if it isn't discoverable |
+| `OPENROUTER_API_KEY` | none | Enables OpenRouter models |
 | `COCKPIT_PRICING_REFRESH_HOURS` | `24` | How often to poll for model prices |
 
-Provider and local-engine variables (`COCKPIT_PLEXAR_*`, `COCKPIT_VLLM_*`, `COCKPIT_LMSTUDIO_URL`, …) are read at startup in `web/server.py`, each with a default.
+Provider and local-engine variables (`COCKPIT_PLEXAR_*`, `COCKPIT_VLLM_*`, `COCKPIT_LMSTUDIO_URL`, ...) are read at startup, each with a default.
 
 ### Security note on `HOST`
 
-The server has **no authentication**. It binds loopback only, and every route plus the terminal WebSocket is protected by a browser-origin guard — an origin allowlist *and* a loopback `Host` check, because loopback alone is not a trust boundary against a browser you happen to be using.
+The server has **no authentication**. It binds loopback only, and every route plus the terminal WebSocket is protected by a browser-origin guard: an origin allowlist *and* a loopback `Host` check, because loopback alone is not a trust boundary against a browser you happen to be using.
 
 Setting `HOST=0.0.0.0` exposes it to your network and stands the `Host` check down deliberately (a loud warning is logged at startup). Do that only on a network you control.
 
 ---
 
-## HTTP API (FastAPI)
+## HTTP API
 
-The desktop app is a window over a local [FastAPI](https://fastapi.tiangolo.com/) server, so
-everything the UI does can also be scripted. While Studio is running, open
-**<http://127.0.0.1:8420/docs>** for interactive docs of every route, grouped by area
-(Terminals, Agent workers, History, Bridges, Settings, Usage and cost, and so on). The raw schema is at
-`/openapi.json`, which you can feed to any OpenAPI client generator.
+The desktop app is a window over a local Rust (axum) server, so everything the UI does can also be scripted. While Studio is running, the route reference is at **<http://127.0.0.1:8520/docs>**.
 
 ```bash
 # List sessions
-curl http://127.0.0.1:8420/api/terminals
+curl http://127.0.0.1:8520/api/terminals
 
 # Start a Claude Code session in a folder
-curl -X POST http://127.0.0.1:8420/api/terminals   -H "Content-Type: application/json"   -d '{"name": "api-demo", "workdir": "C:/Code/my-project", "harness": "claude-code"}'
+curl -X POST http://127.0.0.1:8520/api/terminals -H "Content-Type: application/json" -d '{"name": "api-demo", "workdir": "C:/Code/my-project", "harness": "claude-code"}'
 
 # Run a slash command in a session
-curl -X POST http://127.0.0.1:8420/api/terminals/<id>/command   -H "Content-Type: application/json" -d '{"command": "/status"}'
+curl -X POST http://127.0.0.1:8520/api/terminals/<id>/command -H "Content-Type: application/json" -d '{"command": "/status"}'
 ```
 
 Terminal I/O streams over `WS /ws/terminal/{id}`: raw keystrokes in, terminal output out.
-
-### Agent workers (`/api/agent/*`)
-
-An agent running inside a Studio pane can start **visible worker panes** of its own: Claude
-Code, Codex, Plexar Harness or a plain shell, optionally each on its own git worktree. Workers
-appear in the sidebar nested under the pane that started them, and you can open any of them
-and type into it. Every pane gets `PLEXAR_STUDIO_URL`, `PLEXAR_STUDIO_TOKEN` and
-`PLEXAR_STUDIO_CLI` in its environment; the bundled CLI is the easy way in:
-
-```bash
-ps() { python "$PLEXAR_STUDIO_CLI" "$@"; }
-ps spawn --name reviewer --prompt "Review the diff on this branch"   # Claude Code worker
-ps spawn --harness shell --name tests                                # a shell for commands
-ps run tests "npm test"                                              # -> {"after": <mark>}
-ps wait-output tests --regex "passed|failed" --after <mark>
-ps wait reviewer && ps read reviewer                                 # its latest answer
-ps keys reviewer esc                                                 # esc, ctrl+c, enter, ...
-ps close reviewer
-```
-
-The rules are enforced by the server, not by the agent's good manners:
-
-- **The token is the boundary.** Each route acts only on the calling pane's own workers;
-  anything else answers 404. A browser cannot learn the token, and the origin guard applies.
-- **Depth 1, at most 8 workers per pane**, and a worker never gets more permission than its parent.
-- **A worker waiting on a question or approval is yours.** Prompting it is refused (409); the
-  agent is expected to tell you which worker needs you.
-
-The full agent guide is [`skills/plexar-studio-workers/SKILL.md`](skills/plexar-studio-workers/SKILL.md),
-and every route is in `/docs` under **Agent workers**.
-
-### Claude's own agents (`GET /api/subagents`)
-
-When a Claude Code session runs agents with its built-in Agent tool, Studio reads them from
-Claude Code's transcripts and lists them per session (type, model, description,
-running/done). The sidebar shows them under their session. They are read-only: they run
-inside that session's process and have no terminal of their own.
-`GET /api/terminals/{id}/subagents/{agent_id}` returns one agent's latest text.
-
-The same security rules apply as for the app: the API has **no authentication**, it answers
-only on loopback, and a browser-origin guard refuses cross-origin and DNS-rebinding requests
-(a WebSocket handshake must carry this server's `Origin`). Scripts on the same machine are
-trusted. Do not expose the port to a network. Plexar Mobile uses a separate, token-protected
-surface under `/remote/v1`, which is off unless you enable Remote in Settings.
 
 ---
 
 ## Building the Desktop App Yourself
 
-Requires [Rust](https://rustup.rs/).
-
-Build the frontend before the server executable. The desktop window loads the UI embedded in `plexar-studio-server.exe`, so compiling the server first can package an older interface. The verification step checks the embedded UI against the current frontend build.
-
-From the repository root in PowerShell:
+From the repository root, in PowerShell:
 
 ```powershell
-# 1. Build the React frontend — FIRST
-npm --prefix web/frontend run build
-
-# 2. Build the PyInstaller sidecar
-Push-Location web
-python -m PyInstaller --clean --noconfirm cockpit-server.spec
-
-# 3. Verify the sidecar carries the CURRENT frontend — stop-ship if this fails
-python verify_sidecar_bundle.py
-
-# 4. Stage the sidecar and build the desktop app
-Copy-Item -LiteralPath dist/plexar-studio-server.exe -Destination frontend/src-tauri/binaries/cockpit-server-x86_64-pc-windows-msvc.exe
-Pop-Location
-Push-Location web/frontend
-npx tauri build
-Pop-Location
+./scripts/build-installer.ps1
 ```
 
-Output: `web/frontend/src-tauri/target/release/bundle/nsis/Plexar-Studio_<version>_x64-setup.exe`
-
-Step 3 compares bytes, not timestamps — rebuilding the sidecar makes it *newer* than `dist/` while still carrying stale contents, so an mtime check goes green on exactly the broken build.
-
-The application executable is `plexar-studio.exe`; PyInstaller produces `plexar-studio-server.exe`. The internal sidecar bundle name `cockpit-server` and application identifier `com.claude-cockpit.app` remain unchanged for upgrade compatibility, as do existing storage and environment-variable keys. This preserves installed-app identity and saved preferences. Release updater archives use Tauri update signatures; those signatures are separate from Windows Authenticode signing of executables.
-
-Maintainers: see [Releasing Plexar Studio](RELEASING.md) for signing, manifest verification and publishing.
+This builds the frontend, then the release sidecar and `plexar-studio-cli` (the sidecar embeds the frontend, so the order matters), copies them into `app/binaries/`, and runs the Tauri NSIS build. The result is an **unsigned** local installer. Signed releases use `scripts/release.ps1`; see [RELEASING.md](RELEASING.md).
 
 ---
 
 ## Project Structure
 
 ```
-plexar-studio/
-├── web/
-│   ├── server.py                 # FastAPI backend (REST + WebSocket)
-│   ├── pty_manager.py            # PTY session manager
-│   ├── pty_backend.py            # Backend abstraction + platform factory
-│   ├── conpty.py / unix_pty.py   # Windows ConPTY / POSIX PTY backends
-│   ├── origin_guard.py           # Browser-origin + loopback Host guard
-│   ├── bridge_manager.py         # Session-to-session relay, auto loop, channel
-│   ├── usage_tracker.py          # Token + tool-call ingest (SQLite)
-│   ├── pricing_store.py          # Append-only price snapshots
-│   ├── spend_guard.py            # Spend caps and enforcement
-│   ├── jsonl_watcher.py          # Reads Claude Code session transcripts
-│   ├── verify_sidecar_bundle.py  # Build guard (see above)
-│   ├── cockpit-server.spec       # PyInstaller config
-│   ├── tests/                    # pytest suite
-│   └── frontend/
-│       ├── src/
-│       │   ├── App.jsx           # Root component, session + layout state
-│       │   ├── components/       # Panes, shell, engine, reports, settings
-│       │   ├── hooks/ utils/     # Theme, settings, local models, keybindings
-│       │   ├── themes/           # Palette + design-token definitions
-│       │   └── __tests__/        # vitest suite
-│       └── src-tauri/            # Tauri desktop wrapper (Rust, NSIS)
-└── .github/workflows/            # CI
+Cargo.toml            workspace
+crates/studio-server/ the sidecar: routes, PTYs, state tracking, stores
+crates/studio-cli/    plexar-studio-cli, the agent CLI used by worker sessions
+app/                  Tauri desktop shell
+frontend/             React + TypeScript UI (vite, vitest)
+scripts/              installer and release scripts
+skills/               agent skill for spawning workers
 ```
-
-Many modules carry a long docstring explaining *why* they are shaped the way they are — usually because the obvious alternative was tried and broke something. `origin_guard.py`, `verify_sidecar_bundle.py`, `pricing_store.py` and `utils/keybindings.js` are good places to start before changing anything near them.
 
 ---
 
 ## Testing
 
-From the repository root:
-
 ```powershell
-Push-Location web
-python -m pytest tests/ -v
-Pop-Location
-npm --prefix web/frontend test
-npm --prefix web/frontend run lint
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+npm --prefix frontend test
+npx --prefix frontend tsc --noEmit -p frontend
+npm --prefix frontend run lint
 ```
 
-Both suites run on push and PR via GitHub Actions.
+All of it runs on push and PR via GitHub Actions (Windows and Linux).
 
 ---
 
@@ -403,7 +262,7 @@ The error message lists every directory that was searched — read it before gue
 
 **"[Session ended]" immediately** — inspect Diagnostics and run the selected `claude` or `codex` CLI manually in the same working directory to see its startup error. Confirm authentication and executable selection.
 
-**Port 8420 already in use** — stop the conflicting development server, or set `$env:PORT="9000"` before `python web/server.py`. If using Vite, update its development proxy to the same port.
+**Port 8520 already in use** — if it is another Plexar Studio, the new one attaches to it. If something else holds the port, Studio names it and refuses to touch it; stop it or set `$env:PORT="9000"` before `cargo run -p studio-server` (and update Vite's development proxy).
 
 **A pane says the backend is down and never recovers** — if it instead says the origin was refused, that is the origin guard, and reloading the app fixes it. The two are distinguished deliberately, because waiting fixes one and never fixes the other.
 
@@ -411,7 +270,7 @@ The error message lists every directory that was searched — read it before gue
 
 ## Privacy
 
-Studio stores its own settings and records locally (`~/.plexar-studio/`) and reads native CLI conversation records from their local storage. The selected CLI sends prompts and code to its configured provider as part of normal operation. Studio does not operate a hosted session service.
+Studio stores its own settings and records locally (`~/.plexar-studio-rust/`) and reads native CLI conversation records from their local storage. The selected CLI sends prompts and code to its configured provider as part of normal operation. Studio does not operate a hosted session service.
 
 For accuracy, Studio does make a small number of outbound requests, all of which you can see in the source:
 
@@ -428,11 +287,11 @@ No telemetry, no analytics, no account.
 
 | Layer | Technology |
 |---|---|
-| Backend | Python 3.11+, FastAPI, Uvicorn, pywinpty / ptyprocess |
-| Frontend | React 19, Vite 8, xterm.js, Tailwind CSS |
+| Backend | Rust (axum, tokio), ConPTY on Windows / Unix PTY |
+| Frontend | React, strict TypeScript, Vite, xterm.js, Tailwind CSS |
 | Desktop | Tauri 2 (Rust + WebView2) |
 | Storage | SQLite (usage, pricing) |
-| Packaging | PyInstaller (server), NSIS (installer) |
+| Packaging | NSIS installer |
 
 ---
 

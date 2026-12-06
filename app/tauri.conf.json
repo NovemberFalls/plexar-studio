@@ -1,9 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-config-schema/schema.json",
-  "productName": "Plexar Studio Rust",
-  "version": "0.1.0",
-  "identifier": "com.plexar.studio-rust",
-  "mainBinaryName": "plexar-studio-rust",
+  "productName": "Plexar-Studio",
+  "version": "3.0.0",
+  "identifier": "com.claude-cockpit.app",
+  "mainBinaryName": "plexar-studio",
   "build": {
     "devUrl": "http://localhost:5175",
     "frontendDist": "../frontend/dist",
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Plexar Studio Rust",
+        "title": "Plexar Studio",
         "width": 1600,
         "height": 1000,
         "minWidth": 900,
@@ -48,6 +48,15 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/NovemberFalls/plexar-studio/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFGOTI0NDRBOUIxRTJBNDYKUldSR0toNmJTa1NTcnpaUUFwOGZTZHNNamhGSkNyQXluT014dHJObGZmcml5L2xDSGZCeExXdXkK"
     }
   }
 }

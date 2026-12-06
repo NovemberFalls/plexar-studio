@@ -102,7 +102,7 @@ fn foreign_holder_is_never_touched_even_if_silent() {
 
 #[test]
 fn the_python_studio_sidecar_is_foreign_to_us() {
-    for name in ["plexar-studio-server.exe", "cockpit-server.exe", "claude-cockpit.exe", "plexar-studio-rust.exe"] {
+    for name in ["plexar-studio-server.exe", "cockpit-server.exe", "claude-cockpit.exe", "plexar-studio-rust.exe", "plexar-studio.exe"] {
         let f = Fake::new(Some((10, name)), false);
         let v = resolve_port(&f, "127.0.0.1", 8520);
         assert_eq!(v.state, PortState::Foreign, "{name}");
@@ -132,4 +132,16 @@ fn unreadable_connection_table_is_foreign() {
 fn sidecar_names_are_ours_only() {
     assert!(is_sidecar_name("plexar-studio-rust-server.exe"));
     assert!(!is_sidecar_name("plexar-studio-server.exe"));
+}
+
+/// After the 3.0.0 update an orphaned PYTHON sidecar (it outlives its window by
+/// design) may still be running as plexar-studio-server.exe. It must never be
+/// mistaken for ours, so it may never appear in SIDECAR_NAMES in any spelling.
+#[test]
+fn sidecar_names_never_include_the_python_sidecar() {
+    for n in studio_server::instance_guard::SIDECAR_NAMES {
+        let l = n.to_ascii_lowercase();
+        assert!(!l.starts_with("plexar-studio-server"), "{n}");
+    }
+    assert!(!studio_server::instance_guard::SIDECAR_NAMES.contains(&"plexar-studio-server.exe"));
 }

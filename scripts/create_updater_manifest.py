@@ -13,10 +13,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release-dir", type=Path, default=ROOT / "releases")
     parser.add_argument("--notes-file", type=Path, required=True)
+    parser.add_argument("--artifact", type=Path,
+                        help="signed setup .exe (default: <release-dir>/Plexar-Studio_<version>_x64-setup.exe)")
     args = parser.parse_args()
-    version = json.loads((ROOT / "frontend/package.json").read_text(encoding="utf-8"))["version"]
-    filename = f"Plexar-Studio_{version}_x64-setup.nsis.zip"
-    archive = args.release_dir / filename
+    version = json.loads((ROOT / "app/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+    # Tauri v2 (createUpdaterArtifacts: true) signs the NSIS setup .exe itself; no .nsis.zip.
+    archive = args.artifact or (args.release_dir / f"Plexar-Studio_{version}_x64-setup.exe")
+    filename = archive.name
     signature = Path(str(archive) + ".sig")
     verify(ROOT / "app/tauri.conf.json", archive, signature)
     manifest = {

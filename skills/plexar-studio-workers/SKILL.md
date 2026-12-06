@@ -16,10 +16,10 @@ Check first, and stop if it fails:
 test -n "${PLEXAR_STUDIO_TOKEN:-}" && test -n "${PLEXAR_STUDIO_CLI:-}"
 ```
 
-Every command below is `python "$PLEXAR_STUDIO_CLI" <command>`, written here as `ps`:
+Every command below is `plexar-studio-cli <command>` (`$PLEXAR_STUDIO_CLI` holds its full path; the default URL is `http://127.0.0.1:8520`), written here as `ps`:
 
 ```bash
-ps() { python "$PLEXAR_STUDIO_CLI" "$@"; }
+ps() { "$PLEXAR_STUDIO_CLI" "$@"; }
 ```
 
 Each prints JSON. Exit codes: `0` ok · `1` refused (the error is printed) · `2` not in a
@@ -80,7 +80,7 @@ ps read tests --lines 200
 
 `run` sends one command line plus Enter. `wait-output` searches output already there
 first; pass `--after` from `run` to see only what the command produced. `--match` is a
-literal substring, `--regex` a Python regex.
+literal substring, `--regex` a regular expression.
 
 ## Keys, list, close
 

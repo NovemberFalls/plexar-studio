@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-06
+
+Plexar Studio is rewritten in Rust and TypeScript. It has the same features and the same wire
+contract as 2.x; the Python app continues as 2.x on the `python` branch.
+
+### Changed
+- **Rewritten in Rust + TypeScript.** The server (sidecar) is Rust, the frontend is strict
+  TypeScript. The Python 2.x app is preserved on branch `python`.
+- **Measured:** the sidecar uses about 45 MB of memory (working set) instead of about 430 MB,
+  and `/api/version` answers in 0.22 ms (p50) instead of 13 ms. The first history load, which
+  took 26 s on a large history, now takes under a second.
+- **The sidecar listens on port 8520** (it was 8420). **If you use a Cloudflare tunnel for
+  remote access, point the tunnel's public hostname at `http://127.0.0.1:8520` (path
+  `^/remote/v1/`).** Studio's own connector (Settings > Remote) now targets 8520 for you.
+- **Your 2.x data is imported on first start** (settings, history, usage, pricing) from
+  `~/.plexar-studio` into `~/.plexar-studio-rust`; the old folder is left untouched. API keys
+  and tokens are not copied silently: open Settings > Keys and press Import.
+
+### Fixed
+- **Bridge mailbox direct mail** is delivered to the handle it was addressed to.
+- **vLLM shim streaming** responses are translated correctly for the `claude` CLI.
+- **Transcript binding:** a session now binds only its own transcript. No re-lock to the most
+  recently written file without a typed `/resume` and positive evidence; Codex binding is exact
+  and ended panes' rollouts stay claimed, so one pane can no longer take over another's
+  conversation, name or usage.
+- **Focus-stealing console windows** when Plexar-Framework tools ran are gone: every child
+  process Studio starts is hidden.
+
 ## [2.3.2] - 2026-11-26
 
 ### Fixed

@@ -44,9 +44,10 @@ fn enabled_flags() {
 }
 
 #[test]
-fn window_exe_is_the_rust_app_never_the_sidecar_or_the_python_app() {
-    assert_eq!(WINDOW_EXE, "plexar-studio-rust.exe");
-    assert_ne!(WINDOW_EXE, "plexar-studio.exe");
+fn window_exe_is_the_3_0_main_exe_never_a_sidecar() {
+    // 3.0.0: the Rust app installs as plexar-studio.exe (the name the Python app used).
+    assert_eq!(WINDOW_EXE, "plexar-studio.exe");
+    assert!(!crate::instance_guard::SIDECAR_NAMES.contains(&WINDOW_EXE));
     assert!(!WINDOW_EXE.contains("server"));
 }
 
@@ -99,7 +100,7 @@ impl WindowOps for Fake {
 
 #[test]
 fn replace_refuses_anything_but_the_window() {
-    for other in ["plexar-studio-rust-server.exe", "plexar-studio.exe", "plexar-studio-server.exe", "notepad.exe"] {
+    for other in ["plexar-studio-rust-server.exe", "plexar-studio-rust.exe", "plexar-studio-server.exe", "notepad.exe"] {
         let f = Fake::new(other);
         assert!(!replace(&f, 1, Path::new("dumps")));
         assert!(f.order.lock().unwrap().is_empty(), "{other}: dumped or killed a non-window: {:?}", f.order.lock().unwrap());
@@ -149,7 +150,7 @@ fn dumps_keep_only_the_newest_three() {
 #[test]
 fn window_probe_runs_on_this_machine() {
     let r = SystemOps.window_pids();
-    // Only plexar-studio-rust.exe windows are reported; none is fine.
+    // Only plexar-studio.exe windows are reported; none is fine.
     assert!(r.keys().all(|p| *p > 0));
 }
 

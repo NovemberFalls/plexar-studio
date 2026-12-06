@@ -53,7 +53,7 @@ it stops. You do not need a Windows service or a scheduled task.
 1. Install `cloudflared` on this computer: `winget install --id Cloudflare.cloudflared`.
 2. In the Cloudflare dashboard, open **Zero Trust ▸ Networks ▸ Tunnels** and create a tunnel.
 3. Add a public hostname to the tunnel, for example `studio.example.com`:
-   - Service: `http://localhost:8420`
+   - Service: `http://127.0.0.1:8520`
    - Path: `^/remote/v1/`
 
    **The path is the important part.** Without it the tunnel publishes every route Studio
@@ -76,7 +76,7 @@ required in front of this tunnel**. The phone then signs in to Access as well as
 For a tunnel, VPN address or reverse proxy you run yourself. Enter the address and save.
 
 Studio itself listens only on this computer, so your tunnel or proxy must run here and
-forward to `http://127.0.0.1:8420`. Forward only paths that start with `/remote/v1/`.
+forward to `http://127.0.0.1:8520`. Forward only paths that start with `/remote/v1/`.
 
 ### 3 · Pair a device
 
@@ -112,7 +112,7 @@ The machine then appears in your sidebar under **Other machines**, named after t
 **One terminal, one size.** A session open on both computers is one terminal, so it can only
 have one size. The pane you are using sets it. On the other computer the same session shows
 at that size with a small **Sized for another screen. Click to fit here.** chip; click or
-type there to take the size back. Both computers need version 2.2.1 or later for this.
+type there to take the size back. Both computers need version 2.2.1 or later (3.0.0 or later for the Rust app) for this.
 
 ## What a paired device can do
 

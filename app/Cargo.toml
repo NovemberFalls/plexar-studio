@@ -1,6 +1,6 @@
 [package]
 name = "app"
-description = "Plexar Studio Rust desktop shell"
+description = "Plexar Studio desktop shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ name = "plexar_studio_rust_app"
 path = "src/lib.rs"
 
 [[bin]]
-name = "plexar-studio-rust"
+name = "plexar-studio"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -22,6 +22,7 @@ tauri-plugin-shell = "2"
 tauri-plugin-process = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

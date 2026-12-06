@@ -18,6 +18,7 @@
     "core:event:default",
     "shell:allow-open",
     "process:allow-restart",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "updater:default"
   ]
 }

@@ -9,7 +9,7 @@
 //!   sidecar at http://127.0.0.1:8520 (see frontend/src/apiBase.ts).
 //! * Sidecar `plexar-studio-rust-server`, port 8520, data/log dir
 //!   `~/.plexar-studio-rust` (or `PLEXAR_STUDIO_RUST_DATA_DIR`).
-//! * No updater plugin: nothing is signed or published yet.
+//! * Updater plugin: signed releases on GitHub (see scripts/release.ps1).
 //!
 //! Kept as-is: single-instance plugin registered FIRST; the sidecar outlives
 //! the window on purpose; exit 3 = attach (do not restart); exit 4 = stopped
@@ -271,6 +271,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let sup = Supervisor {
                 restart_count: Arc::new(AtomicU32::new(0)),

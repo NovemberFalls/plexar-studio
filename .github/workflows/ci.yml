@@ -6,22 +6,40 @@ on:
     branches: [master]
 jobs:
   rust:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: cd frontend && npm ci && npm run build
-      - run: cargo test --workspace -q
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The sidecar embeds frontend/dist, so build the frontend first.
+      - run: npm ci && npm run build
+        working-directory: frontend
+      # Dictation (the whisper feature) stays off in CI: it needs cmake and libclang.
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
   frontend:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: cd frontend && npm ci
-      - run: cd frontend && npx tsc --noEmit -p .
-      - run: cd frontend && npm run lint
-      - run: cd frontend && npm test
+      - run: npm ci
+        working-directory: frontend
+      - run: npx tsc --noEmit -p .
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
