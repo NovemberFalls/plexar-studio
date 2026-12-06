@@ -122,9 +122,16 @@ describe("Tauri capabilities grant what ChatView calls", () => {
     "core:webview:allow-webview-close",
   ];
   const caps = (f) =>
-    JSON.parse(fs.readFileSync(`src-tauri/capabilities/${f}`, "utf8"));
+    JSON.parse(fs.readFileSync(`../app/capabilities/${f}`, "utf8"));
 
-  it.each(["default.json", "main.json"])("%s grants every child-webview permission", (f) => {
+  // The Rust app ships one capability file covering the main and popout
+  // windows; enumerate the directory so any capability file added later is
+  // held to the same grant rather than silently going unchecked.
+  const capFiles = fs
+    .readdirSync("../app/capabilities")
+    .filter((f) => f.endsWith(".json"));
+
+  it.each(capFiles)("%s grants every child-webview permission", (f) => {
     const perms = caps(f).permissions;
     for (const n of NEEDED) expect(perms).toContain(n);
   });
@@ -132,8 +139,11 @@ describe("Tauri capabilities grant what ChatView calls", () => {
   it("does NOT hand Chat's origin the Tauri command surface", () => {
     // `remote.urls` is who may CALL Tauri commands. Adding a third-party page
     // there would give it the app's own API, which Chat neither needs nor
-    // should have.
-    const urls = caps("default.json").remote?.urls ?? [];
+    // should have. The Rust layout's capability file carries no remote
+    // section at all (its own description: "embedded frontend; no remote
+    // URLs") — pin that nothing in it hands Chat's origin the command surface.
+    const cap = caps("main.json");
+    const urls = cap.remote?.urls ?? [];
     expect(urls.join(" ")).not.toMatch(/plexar-chat/);
   });
 });
@@ -163,12 +173,14 @@ describe("ChatView degrades honestly in a browser", () => {
 // ── the drift guard ───────────────────────────────────────
 
 describe("the default address is written once", () => {
-  it("App.tsx's fallback equals settings_store's default", () => {
+  it("App.tsx's fallback equals the settings store's default", () => {
     // Two spellings of one default is the drift DEFAULT_MODEL_ID exists to
-    // prevent. Read BOTH files and require them equal.
+    // prevent. Read BOTH files and require them equal. The settings store is
+    // Rust now: crates/studio-server/src/settings.rs.
     const fromApp = fs.readFileSync("src/App.tsx", "utf8")
       .match(/const CHAT_URL_FALLBACK = "([^"]+)"/)?.[1];
-    const fromStore = fs.readFileSync("../settings_store.py", "utf8")
+    const fromStore = fs
+      .readFileSync("../crates/studio-server/src/settings.rs", "utf8")
       .match(/"chat":\s*\{"url":\s*"([^"]+)"\}/)?.[1];
     expect(fromApp).toBeTruthy();
     expect(fromStore).toBeTruthy();
@@ -186,7 +198,7 @@ describe("regressions from the first trial build", () => {
     // Webview::new is gated behind it. Without it the JS API, the capability
     // grant and every test are all correct and the constructor still refuses:
     // "this feature requires the `unstable` flag on Cargo.toml".
-    const cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+    const cargo = fs.readFileSync("../app/Cargo.toml", "utf8");
     expect(/^tauri = \{[^}]*features = \[[^\]]*"unstable"/m.test(cargo)).toBe(true);
   });
 
