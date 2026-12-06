@@ -120,6 +120,18 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
         .await;
     }
 
+    // /api/history: load the persisted per-file scan cache, then warm it in the
+    // background so the first call after start is stats only (it took 26 s
+    // cold on a 15 GB ~/.claude/projects).
+    {
+        let (file, home) = (data_dir.join("history-scan-cache.json"), dirs::home_dir().unwrap_or_default());
+        tokio::task::spawn_blocking(move || {
+            let t0 = std::time::Instant::now();
+            studio_server::transcripts::init_history_cache(file);
+            studio_server::transcripts::warm_history(&home);
+            tracing::info!("history scan cache warm in {:?}", t0.elapsed());
+        });
+    }
     let ticker = terminals.start_state_ticker();
     let mut background = vec![ticker];
     start_m3_loops(&svc, &mut background);

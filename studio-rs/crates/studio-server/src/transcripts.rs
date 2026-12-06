@@ -560,16 +560,34 @@ pub fn subagent_latest_text(jsonl: Option<&Path>, agent_id: &str) -> Option<Stri
 
 // ------------------------------------------------------------------ history
 
-static HISTORY_CACHE: Mutex<Vec<(String, SystemTime, Vec<Value>)>> = Mutex::new(Vec::new());
-
+/// The last non-empty line, read from the TAIL. The whole-file read this
+/// replaced cost ~26 s on a 15 GB history (every transcript read in full just
+/// to look at its final record). Reads backwards in growing windows until a
+/// line break precedes the last line, so an arbitrarily long final record is
+/// still returned whole.
 fn read_last_line(path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(path) else { return String::new() };
-    let mut end = bytes.len();
-    while end > 0 && (bytes[end - 1] == b'\n' || bytes[end - 1] == b'\r') {
-        end -= 1;
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let Ok(len) = f.metadata().map(|m| m.len()) else { return String::new() };
+    let mut window: u64 = 64 * 1024;
+    loop {
+        let start = len.saturating_sub(window);
+        if f.seek(SeekFrom::Start(start)).is_err() {
+            return String::new();
+        }
+        let mut bytes = Vec::with_capacity((len - start) as usize);
+        if f.by_ref().take(len - start).read_to_end(&mut bytes).is_err() {
+            return String::new();
+        }
+        let mut end = bytes.len();
+        while end > 0 && (bytes[end - 1] == b'\n' || bytes[end - 1] == b'\r') {
+            end -= 1;
+        }
+        match bytes[..end].iter().rposition(|b| *b == b'\n') {
+            Some(i) => return String::from_utf8_lossy(&bytes[i + 1..end]).trim().to_string(),
+            None if start == 0 => return String::from_utf8_lossy(&bytes[..end]).trim().to_string(),
+            None => window = window.saturating_mul(4),
+        }
     }
-    let start = bytes[..end].iter().rposition(|b| *b == b'\n').map(|i| i + 1).unwrap_or(0);
-    String::from_utf8_lossy(&bytes[start..end]).trim().to_string()
 }
 
 /// `_clean_first_message`.
@@ -700,18 +718,97 @@ fn sort_sessions(v: &mut [Value]) {
     v.sort_by(|a, b| sort_ts(b).partial_cmp(&sort_ts(a)).unwrap_or(std::cmp::Ordering::Equal));
 }
 
-fn cached(key: &str, mtime: SystemTime, build: impl FnOnce() -> Vec<Value>) -> Vec<Value> {
-    if let Some(hit) = lock(&HISTORY_CACHE).iter().find(|c| c.0 == key && c.1 == mtime) {
-        return hit.2.clone();
+/// Per-file scan cache keyed by path + mtime + size, persisted to the data
+/// dir so the FIRST `/api/history` after a restart only rescans files that
+/// changed. `None` results are cached too (empty / id-less transcripts).
+type ScanKey = (u64, u64); // (mtime nanos since epoch, size)
+type ScanMap = HashMap<PathBuf, (ScanKey, Option<Value>)>;
+static SCAN_CACHE: Mutex<Option<ScanMap>> = Mutex::new(None);
+static SCAN_CACHE_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static SCAN_CACHE_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const SCAN_CACHE_VERSION: u64 = 1;
+
+fn scan_key(path: &Path) -> Option<ScanKey> {
+    let md = std::fs::metadata(path).ok()?;
+    let mt = md.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    Some((mt, md.len()))
+}
+
+/// Point the persisted cache at `file` and load it (best-effort: a missing or
+/// corrupt file just means a cold scan).
+pub fn init_history_cache(file: PathBuf) {
+    let mut map = HashMap::new();
+    if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+        if v.get("version").and_then(Value::as_u64) == Some(SCAN_CACHE_VERSION) {
+            if let Some(Value::Array(rows)) = v.get("files") {
+                for r in rows {
+                    let (Some(p), Some(mt), Some(sz)) = (r.get("path").and_then(Value::as_str), r.get("mtime").and_then(Value::as_u64), r.get("size").and_then(Value::as_u64)) else { continue };
+                    let scan = r.get("scan").cloned().filter(|s| !s.is_null());
+                    map.insert(PathBuf::from(p), ((mt, sz), scan));
+                }
+            }
+        }
     }
-    let v = build();
-    let mut c = lock(&HISTORY_CACHE);
-    c.retain(|e| e.0 != key);
-    c.push((key.to_string(), mtime, v.clone()));
-    if c.len() > 256 {
-        c.remove(0);
+    // Entries a request already scanned this process are fresher; keep them.
+    let mut g = lock(&SCAN_CACHE);
+    if let Some(cur) = g.take() {
+        map.extend(cur);
     }
+    *g = Some(map);
+    drop(g);
+    *lock(&SCAN_CACHE_FILE) = Some(file);
+}
+
+/// Write the cache if anything changed since the last save.
+pub fn save_history_cache() {
+    if !SCAN_CACHE_DIRTY.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Some(file) = lock(&SCAN_CACHE_FILE).clone() else { return };
+    let rows: Vec<Value> = match lock(&SCAN_CACHE).as_ref() {
+        Some(m) => m.iter().map(|(p, ((mt, sz), scan))| json!({"path": p.to_string_lossy(), "mtime": mt, "size": sz, "scan": scan})).collect(),
+        None => return,
+    };
+    let body = json!({"version": SCAN_CACHE_VERSION, "files": rows});
+    let tmp = file.with_extension("json.tmp");
+    let res = serde_json::to_vec(&body).map_err(std::io::Error::other).and_then(|b| std::fs::write(&tmp, b)).and_then(|_| std::fs::rename(&tmp, &file));
+    if let Err(e) = res {
+        tracing::warn!("history cache could not be saved: {e}");
+    }
+}
+
+fn scan_cached(path: &Path) -> Option<Value> {
+    let key = scan_key(path)?;
+    if let Some(hit) = lock(&SCAN_CACHE).get_or_insert_with(HashMap::new).get(path).filter(|e| e.0 == key) {
+        return hit.1.clone();
+    }
+    let v = scan_session_file(path);
+    lock(&SCAN_CACHE).get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (key, v.clone()));
+    SCAN_CACHE_DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
     v
+}
+
+/// Startup warm-up: scan every transcript once (cache hits are a stat), drop
+/// entries for files that no longer exist, and persist.
+pub fn warm_history(home: &Path) {
+    let projects = home.join(".claude").join("projects");
+    let mut live = std::collections::HashSet::new();
+    if let Ok(rd) = std::fs::read_dir(&projects) {
+        for d in rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()) {
+            for f in jsonl_files(&d) {
+                scan_cached(&f);
+                live.insert(f);
+            }
+        }
+    }
+    if let Some(m) = lock(&SCAN_CACHE).as_mut() {
+        let before = m.len();
+        m.retain(|p, _| live.contains(p));
+        if m.len() != before {
+            SCAN_CACHE_DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    save_history_cache();
 }
 
 fn jsonl_files(dir: &Path) -> Vec<PathBuf> {
@@ -725,29 +822,26 @@ fn jsonl_files(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// `GET /api/history` body (`sessions` list).
+/// `GET /api/history` body (`sessions` list). Each file is scanned through the
+/// path+mtime+size cache, so a call after the startup warm-up is stats only,
+/// and an appended transcript is rescanned (the old directory-mtime key went
+/// stale when a file grew without the directory changing).
 pub fn history_sessions(home: &Path, workdir: &str) -> Vec<Value> {
     let projects = home.join(".claude").join("projects");
-    if workdir.is_empty() {
-        let Ok(mt) = std::fs::metadata(&projects).and_then(|m| m.modified()) else { return Vec::new() };
-        return cached("__all__", mt, || {
-            let mut all = Vec::new();
-            if let Ok(rd) = std::fs::read_dir(&projects) {
-                for d in rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()) {
-                    all.extend(jsonl_files(&d).iter().filter_map(|f| scan_session_file(f)));
-                }
+    let out = if workdir.is_empty() {
+        let mut all = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&projects) {
+            for d in rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()) {
+                all.extend(jsonl_files(&d).iter().filter_map(|f| scan_cached(f)));
             }
-            sort_sessions(&mut all);
-            all
-        });
-    }
-    let pid = crate::jsonl_discovery::claude_project_id(workdir);
-    let dir = projects.join(&pid);
-    let Ok(mt) = std::fs::metadata(&dir).and_then(|m| m.modified()) else { return Vec::new() };
-    cached(&pid, mt, || {
+        }
+        sort_sessions(&mut all);
+        all
+    } else {
+        let dir = projects.join(crate::jsonl_discovery::claude_project_id(workdir));
         let mut v: Vec<Value> = jsonl_files(&dir)
             .iter()
-            .filter_map(|f| scan_session_file(f))
+            .filter_map(|f| scan_cached(f))
             .map(|mut m| {
                 if !truthy(m.get("workdir")) {
                     m["workdir"] = json!(workdir);
@@ -757,7 +851,9 @@ pub fn history_sessions(home: &Path, workdir: &str) -> Vec<Value> {
             .collect();
         sort_sessions(&mut v);
         v
-    })
+    };
+    save_history_cache();
+    out
 }
 
 /// A history session id must be a bare file stem (contract 6: Python only

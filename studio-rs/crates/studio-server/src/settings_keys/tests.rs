@@ -310,3 +310,97 @@ async fn every_route_is_origin_guarded() {
         }
     }
 }
+
+// ----- import-keys --------------------------------------------------------
+
+const SECRETS: [&str; 5] = ["sk-or-SECRETVALUE-1", "sk-ant-SECRETVALUE-2", "plx_SECRETVALUE-3", "hk-SECRETVALUE-4", "cf-SECRETVALUE-5"];
+
+fn import_rig(source: Option<&Path>) -> Rig {
+    let mut r = rig_with(None);
+    let api = KeysApi::new(Arc::new(SettingsStore::new(r.dir.path()))).with_import_source(source.map(Path::to_path_buf));
+    r.app = router(Arc::new(api));
+    r
+}
+
+fn write_source(dir: &Path) {
+    std::fs::write(
+        dir.join("config.json"),
+        serde_json::to_string(&json!({
+            "openrouter_api_key": SECRETS[0], "anthropic_api_key": SECRETS[1], "plexar_api_key": SECRETS[2],
+            "plexar_harness_key": SECRETS[3], "cloudflare_tunnel_token": SECRETS[4],
+            "peer_tokens": {"x": "NOT-A-PROVIDER-SECRET"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn import_keys_copies_only_provider_secrets_and_never_echoes_them() {
+    let src = tempfile::tempdir().unwrap();
+    write_source(src.path());
+    let before = std::fs::read(src.path().join("config.json")).unwrap();
+    let r = import_rig(Some(src.path()));
+    let (st, body) = call(&r, "POST", "/api/settings/import-keys", Some("{}")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["imported"], json!(["openrouter", "anthropic", "plexar", "harness", "cloudflare_tunnel"]));
+    let text = body.to_string();
+    // The log line is built from the same names the body carries.
+    let names: Vec<&str> = body["imported"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    let log = import_log_line(&names, &[], false);
+    assert!(log.contains("openrouter"));
+    for s in SECRETS {
+        assert!(!text.contains(s), "value in response");
+        assert!(!log.contains(s), "value in log");
+    }
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(r.dir.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(cfg["openrouter_api_key"], SECRETS[0]);
+    assert_eq!(cfg["cloudflare_tunnel_token"], SECRETS[4]);
+    assert!(cfg.get("peer_tokens").is_none(), "only the listed provider secrets are copied");
+    assert_eq!(std::fs::read(src.path().join("config.json")).unwrap(), before, "source is read-only");
+    assert!(!r.dir.path().join("settings.json").exists() || !std::fs::read_to_string(r.dir.path().join("settings.json")).unwrap().contains("SECRETVALUE"));
+}
+
+#[tokio::test]
+async fn import_keys_keeps_existing_unless_overwrite() {
+    let src = tempfile::tempdir().unwrap();
+    write_source(src.path());
+    let r = import_rig(Some(src.path()));
+    std::fs::write(r.dir.path().join("config.json"), r#"{"openrouter_api_key":"mine","plexar_api_key":""}"#).unwrap();
+    let (st, body) = call(&r, "POST", "/api/settings/import-keys", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["skipped_existing"], json!(["openrouter"]));
+    assert!(body["imported"].as_array().unwrap().contains(&json!("plexar")), "an empty key is not 'set'");
+    let cfg = |r: &Rig| -> Value { serde_json::from_str(&std::fs::read_to_string(r.dir.path().join("config.json")).unwrap()).unwrap() };
+    assert_eq!(cfg(&r)["openrouter_api_key"], "mine");
+    let (_, body) = call(&r, "POST", "/api/settings/import-keys", Some(r#"{"overwrite": true}"#)).await;
+    assert!(body["imported"].as_array().unwrap().contains(&json!("openrouter")));
+    assert_eq!(cfg(&r)["openrouter_api_key"], SECRETS[0]);
+    assert!(!body.to_string().contains("SECRETVALUE"));
+    assert_eq!(call(&r, "POST", "/api/settings/import-keys", Some(r#"{"overwrite":"yes"}"#)).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn import_keys_missing_source_is_a_clean_answer() {
+    let src = tempfile::tempdir().unwrap();
+    for r in [import_rig(None), import_rig(Some(src.path())), import_rig(Some(&src.path().join("nope")))] {
+        let (st, body) = call(&r, "POST", "/api/settings/import-keys", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body["source_found"], false);
+        assert_eq!(body["imported"], json!([]));
+        assert!(!r.dir.path().join("config.json").exists());
+    }
+    std::fs::write(src.path().join("config.json"), "not json").unwrap();
+    let (st, body) = call(&import_rig(Some(src.path())), "POST", "/api/settings/import-keys", None).await;
+    assert_eq!((st, body["source_found"].clone()), (StatusCode::OK, json!(false)));
+}
+
+#[tokio::test]
+async fn import_keys_is_origin_guarded() {
+    let src = tempfile::tempdir().unwrap();
+    write_source(src.path());
+    let r = import_rig(Some(src.path()));
+    let (st, _) = call_h(&r, "POST", "/api/settings/import-keys", None, &[("origin", "http://evil.example")]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(!r.dir.path().join("config.json").exists());
+}

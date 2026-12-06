@@ -198,6 +198,8 @@ pub struct KeysApi {
     pub keys: KeyResolver,
     pub http: reqwest::Client,
     pub credits_url: String,
+    /// Python Studio's data dir, the READ-ONLY source of `import-keys`.
+    pub import_source: Option<std::path::PathBuf>,
 }
 
 impl KeysApi {
@@ -206,7 +208,13 @@ impl KeysApi {
             keys: KeyResolver::new(store),
             http: reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default(),
             credits_url: OPENROUTER_CREDITS_URL.to_string(),
+            import_source: crate::importer::resolve_python_data_dir(&|k| std::env::var(k).ok(), dirs::home_dir().as_deref()),
         }
+    }
+
+    pub fn with_import_source(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.import_source = dir;
+        self
     }
 
     pub fn with_env(mut self, env: EnvFn) -> Self {
@@ -226,6 +234,7 @@ pub fn router(api: Arc<KeysApi>) -> Router {
         .route("/api/settings/anthropic", get(get_anthropic).post(post_anthropic).delete(delete_anthropic))
         .route("/api/settings/plexar", get(get_plexar).post(post_plexar).delete(delete_plexar))
         .route("/api/settings/reveal", post(reveal_settings))
+        .route("/api/settings/import-keys", post(import_keys))
         .layer(middleware::from_fn(crate::api_guard::origin_guard_mw))
         .with_state(api)
 }
@@ -281,6 +290,84 @@ fn object_body(bytes: &Bytes) -> Result<Map<String, Value>, Response> {
         Err(_) => Err(jr(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "body must be valid JSON"}))),
         Ok(Value::Object(m)) => Ok(m),
         Ok(_) => Err(jr(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "body must be a JSON object"}))),
+    }
+}
+
+// ----- import-keys --------------------------------------------------------
+
+/// The ONLY `config.json` fields `POST /api/settings/import-keys` copies:
+/// `(response name, config.json field)`. Field names are identical in both apps.
+pub const IMPORTABLE_KEYS: &[(&str, &str)] = &[
+    ("openrouter", OPENROUTER_FIELD),
+    ("anthropic", ANTHROPIC_FIELD),
+    ("plexar", PLEXAR_FIELD),
+    ("harness", crate::harness::KEY_FIELD),
+    ("cloudflare_tunnel", crate::remote::tunnel::TOKEN_FIELD),
+];
+
+/// Copy the provider secrets from `<source>/config.json` (read-only) into ours.
+/// Returns the body. Never puts a value in the body or a log line.
+pub fn import_keys_from(store: &SettingsStore, source: Option<&Path>, overwrite: bool) -> std::io::Result<Value> {
+    let empty = |reason: &str| json!({"ok": true, "source_found": false, "imported": [], "skipped_existing": [], "reason": reason});
+    let Some(dir) = source else { return Ok(empty("no Python Studio data directory found")) };
+    let src = dir.join("config.json");
+    let ours = config_path(store);
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&src), std::fs::canonicalize(&ours)) {
+        if a == b {
+            return Ok(empty("the source is this app's own config.json"));
+        }
+    }
+    let Ok(text) = std::fs::read_to_string(&src) else { return Ok(empty("no config.json in the Python Studio data directory")) };
+    let Ok(Value::Object(theirs)) = serde_json::from_str::<Value>(&text) else {
+        return Ok(empty("the Python Studio config.json is not a JSON object"));
+    };
+    let (mut imported, mut skipped) = (Vec::new(), Vec::new());
+    store.update_config(|d| {
+        for (name, field) in IMPORTABLE_KEYS {
+            let Some(v) = theirs.get(*field).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
+            let have = d.get(*field).and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+            if have && !overwrite {
+                skipped.push(*name);
+                continue;
+            }
+            d.insert(field.to_string(), Value::String(v.to_string()));
+            imported.push(*name);
+        }
+    })?;
+    if !imported.is_empty() {
+        restrict_permissions(&ours);
+    }
+    tracing::info!(target: "studio.settings", "{}", import_log_line(&imported, &skipped, overwrite));
+    Ok(json!({"ok": true, "source_found": true, "imported": imported, "skipped_existing": skipped}))
+}
+
+/// The one log line an import writes. Built from key NAMES only: no value is
+/// in scope here, so none can reach the log.
+pub fn import_log_line(imported: &[&str], skipped: &[&str], overwrite: bool) -> String {
+    format!("import-keys: imported {imported:?}, kept existing {skipped:?} (overwrite={overwrite})")
+}
+
+async fn import_keys(State(api): Api, body: Bytes) -> Response {
+    let overwrite = if body.iter().all(u8::is_ascii_whitespace) {
+        false
+    } else {
+        match object_body(&body) {
+            Ok(m) => match m.get("overwrite") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return jr(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "overwrite must be a boolean"})),
+            },
+            Err(r) => return r,
+        }
+    };
+    let (store, src) = (api.keys.store.clone(), api.import_source.clone());
+    match blocking(move || import_keys_from(&store, src.as_deref(), overwrite)).await {
+        Some(Ok(b)) => jr(StatusCode::OK, b),
+        Some(Err(e)) => {
+            tracing::error!(target: "studio.settings", "import-keys could not write config.json: {e}");
+            server_error()
+        }
+        None => server_error(),
     }
 }
 

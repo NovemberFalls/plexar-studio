@@ -191,3 +191,34 @@ fn awareness_reads_commands_memory_and_claude_md() {
     assert_eq!(v["memory"], json!({"index": null, "files": []}));
     assert!(v["claude_md"].as_str().unwrap().ends_with("\n...(truncated)"));
 }
+
+#[test]
+fn read_last_line_reads_a_final_record_longer_than_the_tail_window() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("a.jsonl");
+    let long = format!("{{\"timestamp\":\"2026-01-01T00:00:00Z\",\"pad\":\"{}\"}}", "x".repeat(300_000));
+    std::fs::write(&p, format!("{{\"a\":1}}\n{long}\n\n")).unwrap();
+    assert_eq!(read_last_line(&p), long);
+    std::fs::write(&p, "only\r\n").unwrap();
+    assert_eq!(read_last_line(&p), "only");
+}
+
+#[test]
+fn history_scan_cache_rescans_a_grown_file_and_persists() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".claude").join("projects").join("C--hc-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("s1.jsonl");
+    std::fs::write(&f, "{\"sessionId\":\"s1\",\"type\":\"user\",\"message\":{\"content\":\"hi\"},\"timestamp\":\"2026-01-01T00:00:00Z\"}\n").unwrap();
+    let cache = home.path().join("cache.json");
+    init_history_cache(cache.clone());
+    warm_history(home.path());
+    assert!(std::fs::read_to_string(&cache).unwrap().contains("s1.jsonl"));
+    let a = history_sessions(home.path(), "C:/hc/test");
+    assert_eq!(a[0]["last_modified"], "2026-01-01T00:00:00Z");
+    let mut fh = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+    std::io::Write::write_all(&mut fh, b"{\"timestamp\":\"2026-02-02T00:00:00Z\"}\n").unwrap();
+    drop(fh);
+    let b = history_sessions(home.path(), "C:/hc/test");
+    assert_eq!(b[0]["last_modified"], "2026-02-02T00:00:00Z", "size change invalidates the entry");
+}
