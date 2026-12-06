@@ -49,6 +49,7 @@ impl Uploads {
     /// A fresh per-process temp dir, removed when this value drops.
     pub fn new_temp() -> std::io::Result<Uploads> {
         let t = tempfile::Builder::new().prefix("plexar_studio_rust_uploads_").tempdir()?;
+        crate::temp_sweep::mark_owner(t.path());
         Ok(Uploads { dir: t.path().to_path_buf(), size: Mutex::new(0), _temp: Some(t) })
     }
 
@@ -146,6 +147,8 @@ fn files_by_mtime(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
     let mut v: Vec<_> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
+                // The ownership marker is not an upload (never counted or cleared).
+                .filter(|e| e.file_name() != crate::temp_sweep::OWNER_MARKER)
                 .filter_map(|e| {
                     let md = e.metadata().ok()?;
                     md.is_file().then(|| (e.path(), md.modified().unwrap_or(std::time::UNIX_EPOCH), md.len()))

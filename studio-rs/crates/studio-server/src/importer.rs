@@ -101,21 +101,42 @@ pub fn backup_sqlite_readonly(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
-/// Run the one-time import into `dst`. Never fails the startup: every problem
-/// is recorded in the report and logged.
-pub fn run(dst: &Path, src: Option<PathBuf>) -> ImportReport {
-    let mut rep = ImportReport::default();
+/// Files one import considers (each counts once toward `done`).
+pub const TOTAL_STEPS: usize = SQLITE_FILES.len() + PLAIN_FILES.len();
+
+/// The source to import from when this IS a first start, else None. Cheap
+/// (a few stats): decide this BEFORE opening the stores, then import in the
+/// background after bind.
+pub fn pending(dst: &Path, src: Option<PathBuf>) -> Option<PathBuf> {
     if dst.join("usage.sqlite3").exists() {
-        return rep; // not a first start
+        return None; // not a first start
     }
-    let Some(src) = src else { return rep };
+    let src = src?;
     if !src.join("usage.sqlite3").is_file() {
-        return rep;
+        return None;
     }
     if same_dir(&src, dst) {
         tracing::error!("Importer: the Python data dir {} IS this app's data dir; refusing (two writers on one SQLite file)", src.display());
-        return rep;
+        return None;
     }
+    Some(src)
+}
+
+/// Run the one-time import into `dst`. Never fails the startup: every problem
+/// is recorded in the report and logged.
+pub fn run(dst: &Path, src: Option<PathBuf>) -> ImportReport {
+    run_with_progress(dst, src, &|_| {})
+}
+
+/// `run`, reporting how many of `TOTAL_STEPS` files are finished.
+pub fn run_with_progress(dst: &Path, src: Option<PathBuf>, progress: &dyn Fn(usize)) -> ImportReport {
+    let mut rep = ImportReport::default();
+    let Some(src) = pending(dst, src) else { return rep };
+    let mut done = 0usize;
+    let mut step = || {
+        done += 1;
+        progress(done);
+    };
     rep.source = Some(src.clone());
     if let Err(e) = std::fs::create_dir_all(dst) {
         tracing::error!("Importer: cannot create {}: {e}", dst.display());
@@ -133,15 +154,18 @@ pub fn run(dst: &Path, src: Option<PathBuf>) -> ImportReport {
                 Err(e) => rep.skipped.push((name.into(), format!("copy failed: {e}"))),
             }
         }
+        step();
     }
     for name in PLAIN_FILES {
         let (s, d) = (src.join(name), dst.join(name));
         if !s.is_file() {
             rep.skipped.push((name.into(), "absent in source".into()));
+            step();
             continue;
         }
         if d.exists() {
             rep.skipped.push((name.into(), "already present".into()));
+            step();
             continue;
         }
         // Validate it is JSON before adopting it: a torn write must not become our settings.
@@ -152,6 +176,7 @@ pub fn run(dst: &Path, src: Option<PathBuf>) -> ImportReport {
             Ok(()) => rep.imported.push(name.into()),
             Err(e) => rep.skipped.push((name.into(), format!("copy failed: {e}"))),
         }
+        step();
     }
     tracing::info!(
         "Importer: first start; imported {:?} READ-ONLY from {} into {} (skipped: {:?}). config.json secrets were NOT imported.",

@@ -82,7 +82,11 @@ async fn same_origin_fetch_without_origin_header_still_works() {
 #[tokio::test]
 async fn handshake_reachable_from_a_tunnel_host_while_api_is_not() {
     let d = tempfile::tempdir().unwrap();
-    let (s, body) = send(app(d.path()), get("/.well-known/plexar", "studio.example.com", None)).await;
+    // The handshake is Studio Remote's router, so it needs the whole app.
+    let core = Arc::new(routes::AppState::new(SettingsStore::new(d.path())));
+    let mgr = Arc::new(studio_server::pty_manager::PtyManager::new(d.path(), 8520));
+    let full = studio_server::app(&studio_server::Services::basic(core, mgr));
+    let (s, body) = send(full, get("/.well-known/plexar", "studio.example.com", None)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(body["plexar"], 1);
     assert_eq!(body["authenticated"], false);

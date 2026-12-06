@@ -88,7 +88,9 @@ pub struct TerminalSession {
     pub provider: String,
     pub harness: String,
     pub working_dir: String,
-    pub parent_id: Option<String>,
+    /// Lineage. Mutable: an approved adoption re-parents a live session.
+    /// Read with `parent_id()`, write with `set_parent_id()`.
+    pub parent_id: std::sync::RwLock<Option<String>>,
     /// Proves "I am this pane" to /api/agent/*. Never serialized.
     pub spawn_token: String,
     pub bypass_permissions: bool,
@@ -120,7 +122,7 @@ impl TerminalSession {
             provider: "anthropic".into(),
             harness: harness.into(),
             working_dir: working_dir.into(),
-            parent_id: None,
+            parent_id: std::sync::RwLock::new(None),
             spawn_token: String::new(),
             bypass_permissions: false,
             permission_mode: "default".into(),
@@ -138,6 +140,14 @@ impl TerminalSession {
             output_queue: Mutex::new(VecDeque::new()),
             output_notify: Notify::new(),
         }
+    }
+
+    pub fn parent_id(&self) -> Option<String> {
+        self.parent_id.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    pub fn set_parent_id(&self, parent: Option<String>) {
+        *self.parent_id.write().unwrap_or_else(|p| p.into_inner()) = parent;
     }
 
     pub fn is_alive(&self) -> bool {
@@ -374,7 +384,7 @@ impl PtyManager {
 
     // ------------------------------------------------------------- create
 
-    fn base_ctx(&self, terminal_id: &str, spawn_token: &str) -> LaunchCtx {
+    fn base_ctx(&self, terminal_id: &str, spawn_token: &str, orch: std::collections::BTreeMap<String, String>) -> LaunchCtx {
         let settings = self.settings.read();
         let config = self.settings.read_config();
         let cfg_str = |k: &str| config.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
@@ -415,7 +425,7 @@ impl PtyManager {
             session_count: self.len(),
             max_sessions: self.max_sessions,
             cwd: std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
-            orch: Default::default(),
+            orch,
             write_fast_settings: true,
         }
     }
@@ -429,9 +439,23 @@ impl PtyManager {
         rows: u16,
         parent_id: Option<String>,
     ) -> Result<Arc<TerminalSession>, CreateError> {
+        self.create_terminal_with(req, cols, rows, parent_id, Default::default())
+    }
+
+    /// `create_terminal` plus the orchestration identity (`PLEXAR_ORCH_RUN`,
+    /// `PLEXAR_ORCH_NODE`, `PLEXAR_BRIEF_SHA256`, env name -> value, already
+    /// validated by the caller) stamped into the child env. BLOCKING.
+    pub fn create_terminal_with(
+        self: &Arc<Self>,
+        req: &LaunchRequest,
+        cols: u16,
+        rows: u16,
+        parent_id: Option<String>,
+        orch: std::collections::BTreeMap<String, String>,
+    ) -> Result<Arc<TerminalSession>, CreateError> {
         let terminal_id = new_terminal_id();
         let spawn_token = token_urlsafe(24);
-        let ctx = self.base_ctx(&terminal_id, &spawn_token);
+        let ctx = self.base_ctx(&terminal_id, &spawn_token, orch);
         let mut plan = launch::build_plan(req, &ctx)?;
         let cleanup_fast = |p: &Option<String>| {
             if let Some(path) = p {
@@ -486,7 +510,7 @@ impl PtyManager {
         let child_pid = pty.pid();
         let mut s = TerminalSession::bare(&terminal_id, &req.harness, &plan.workdir);
         s.provider = req.provider.clone();
-        s.parent_id = parent_id;
+        s.parent_id = std::sync::RwLock::new(parent_id);
         s.spawn_token = spawn_token;
         s.bypass_permissions = plan.effective_bypass;
         s.permission_mode = req.permission_mode.clone();
@@ -812,7 +836,7 @@ impl PtyManager {
             "harness": s.harness,
             "created_at": s.created_at,
             "working_dir": s.working_dir,
-            "parent_id": s.parent_id,
+            "parent_id": s.parent_id(),
             "codex_session_id": m.codex_session_id,
             "jsonl_path": jsonl.as_ref().map(|p| p.to_string_lossy().to_string()),
             "claude_session_id": if jsonl.is_some() { m.claude_session_id.clone() } else { None },

@@ -41,7 +41,8 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/plexar-studio-rust-server"
+      "binaries/plexar-studio-rust-server",
+      "binaries/plexar-studio-cli"
     ],
     "windows": {
       "nsis": {

@@ -25,7 +25,7 @@ struct World {
 
 pub(super) fn session(id: &str, parent: Option<&str>, token: &str, name: &str, harness: &str, state: &'static str, bypass: bool) -> Arc<TerminalSession> {
     let mut s = TerminalSession::bare(id, harness, "C:/repo");
-    s.parent_id = parent.map(str::to_string);
+    s.parent_id = std::sync::RwLock::new(parent.map(str::to_string));
     s.spawn_token = token.to_string();
     s.bypass_permissions = bypass;
     {

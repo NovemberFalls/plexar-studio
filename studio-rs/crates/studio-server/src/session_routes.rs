@@ -41,8 +41,6 @@ pub fn router(api: St) -> Router {
         .route("/api/terminals/{id}/workflows", get(workflows))
         .route("/api/terminals/{id}/usage", get(usage))
         .route("/api/terminals/{id}/transcript", get(codex_transcript))
-        .route("/api/terminals/{id}/subagents/{agent_id}", get(subagent_report))
-        .route("/api/subagents", get(subagents))
         .route("/api/awareness", get(awareness))
         .route("/api/history", get(history))
         .route("/api/history/{session_id}/messages", get(history_messages))
@@ -245,33 +243,8 @@ async fn codex_transcript(State(api): State<St>, UrlPath(id): UrlPath<String>, Q
     Json(json!({"messages": [], "before": null, "has_more": false, "available": false})).into_response()
 }
 
-async fn subagents(State(api): State<St>) -> Response {
-    let mgr = api.mgr.clone();
-    let out = blocking(move || {
-        let mut out = serde_json::Map::new();
-        for s in mgr.all() {
-            if !s.is_alive() || s.harness != "claude-code" {
-                continue;
-            }
-            let rows = transcripts::list_subagents(mgr.get_jsonl_path(&s).as_deref(), None);
-            if !rows.is_empty() {
-                out.insert(s.id.clone(), Value::Array(rows));
-            }
-        }
-        Value::Object(out)
-    })
-    .await
-    .unwrap_or_else(|| json!({}));
-    Json(json!({"subagents": out})).into_response()
-}
-
-async fn subagent_report(State(api): State<St>, UrlPath((id, agent_id)): UrlPath<(String, String)>) -> Response {
-    let Some(s) = api.mgr.get_terminal(&id) else { return not_found() };
-    let path = jsonl_of(&api, &s).await;
-    let a2 = agent_id.clone();
-    let text = blocking(move || transcripts::subagent_latest_text(path.as_deref(), &a2)).await.flatten();
-    Json(json!({"id": agent_id, "text": text})).into_response()
-}
+// /api/subagents and /api/terminals/{id}/subagents/{agent_id} are served by
+// `crate::subagents::router` (one owner per path).
 
 async fn awareness(State(api): State<St>, Query(q): Query<HashMap<String, String>>) -> Response {
     let workdir = q.get("workdir").cloned().unwrap_or_default();

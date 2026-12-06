@@ -290,19 +290,27 @@ async fn fetch_models(creds: PathBuf) -> Option<Value> {
 }
 
 async fn models(State(api): State<St>) -> Json<Value> {
-    let cached = lock(&api.models_cache).clone();
-    if let Some((at, data)) = &cached {
-        if at.elapsed() < MODELS_TTL {
-            return Json(json!({"models": data, "source": "live"}));
+    Json(api.models_body().await)
+}
+
+impl SystemApi {
+    /// The `GET /api/models` body (live, stale cache or fallback). Shared with
+    /// Studio Remote's catalog.
+    pub async fn models_body(&self) -> Value {
+        let cached = lock(&self.models_cache).clone();
+        if let Some((at, data)) = &cached {
+            if at.elapsed() < MODELS_TTL {
+                return json!({"models": data, "source": "live"});
+            }
         }
-    }
-    if let Some(live) = (api.models_fetch)().await {
-        *lock(&api.models_cache) = Some((Instant::now(), live.clone()));
-        return Json(json!({"models": live, "source": "live"}));
-    }
-    match cached {
-        Some((_, data)) => Json(json!({"models": data, "source": "stale"})),
-        None => Json(json!({"models": fallback_models(), "source": "fallback"})),
+        if let Some(live) = (self.models_fetch)().await {
+            *lock(&self.models_cache) = Some((Instant::now(), live.clone()));
+            return json!({"models": live, "source": "live"});
+        }
+        match cached {
+            Some((_, data)) => json!({"models": data, "source": "stale"}),
+            None => json!({"models": fallback_models(), "source": "fallback"}),
+        }
     }
 }
 

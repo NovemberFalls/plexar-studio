@@ -42,8 +42,24 @@ type Mgr = Arc<PtyManager>;
 /// None = no usage store (tests, or the store failed to open): allow.
 pub type SpendGate = Option<Arc<crate::spend::SpendGuard>>;
 
+/// What `GET /api/terminals` adds beyond the session records: the pending
+/// agent approvals (`agent_api.pending_approvals`) and the `origin: "remote"`
+/// tag for phone-made sessions. Both default to "none".
+pub type ApprovalsFn = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
+pub type RemoteOriginFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct ListDecor {
+    pub approvals: Option<ApprovalsFn>,
+    pub remote_origin: Option<RemoteOriginFn>,
+}
+
 /// HTTP routes carry the origin-guard layer; the WS route checks its own rule.
 pub fn router(mgr: Mgr, spend: SpendGate) -> Router {
+    router_with(mgr, spend, ListDecor::default())
+}
+
+pub fn router_with(mgr: Mgr, spend: SpendGate, decor: ListDecor) -> Router {
     let http = Router::new()
         .route("/api/terminals", get(list_terminals).post(create_terminal))
         .route("/api/terminals/{id}", axum::routing::delete(delete_terminal).patch(rename_terminal))
@@ -54,6 +70,7 @@ pub fn router(mgr: Mgr, spend: SpendGate) -> Router {
         .route("/api/terminals/{id}/latest-assistant", get(latest_assistant))
         .route("/api/browse", get(browse))
         .layer(axum::Extension(spend))
+        .layer(axum::Extension(decor))
         .layer(middleware::from_fn(crate::api_guard::origin_guard_mw))
         .with_state(mgr.clone());
     let ws = Router::new().route("/ws/terminal/{id}", get(ws_terminal)).with_state(mgr);
@@ -95,47 +112,79 @@ fn str_field(m: &Map<String, Value>, k: &str, default: &str) -> String {
 
 // ------------------------------------------------------------------ create/list/delete
 
-async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::Extension<SpendGate>, body: Bytes) -> Response {
-    let b = match parse_object(&body) {
-        Ok(b) => b,
-        Err(r) => return r,
-    };
+/// A refusal from the one spawn path, already shaped as an HTTP answer.
+#[derive(Debug, Clone)]
+pub enum SpawnFailure {
+    /// The spend guardrail (`enforce_on.new_sessions`): 409 `{"error", "spend"}`.
+    Spend(Value),
+    /// Input the launcher rejected (Python's ValueError). The desktop route
+    /// flattens it to 500 "Failed to spawn terminal: ..."; agent and Remote say 400.
+    Refused(String),
+    /// Everything else, with the message the desktop route returns as `error`.
+    Failed(String),
+}
+
+impl SpawnFailure {
+    pub fn payload(&self) -> Value {
+        match self {
+            SpawnFailure::Spend(p) => json!({"error": crate::spend::spend_error_text(p), "spend": p}),
+            SpawnFailure::Refused(m) => json!({"error": format!("Failed to spawn terminal: {m}")}),
+            SpawnFailure::Failed(m) => json!({"error": m}),
+        }
+    }
+}
+
+/// Body fields -> launch request and size (`_create_terminal_from_body`'s reads).
+pub fn launch_request_from_body(b: &Map<String, Value>) -> (LaunchRequest, u16, u16) {
     let req = LaunchRequest {
-        name: str_field(&b, "name", ""),
-        workdir: str_field(&b, "workdir", ""),
-        model: str_field(&b, "model", "sonnet"),
-        provider: str_field(&b, "provider", "anthropic"),
-        harness: str_field(&b, "harness", "claude-code"),
-        provider_model: str_field(&b, "providerModel", ""),
-        resume_session_id: str_field(&b, "resume_session_id", ""),
+        name: str_field(b, "name", ""),
+        workdir: str_field(b, "workdir", ""),
+        model: str_field(b, "model", "sonnet"),
+        provider: str_field(b, "provider", "anthropic"),
+        harness: str_field(b, "harness", "claude-code"),
+        provider_model: str_field(b, "providerModel", ""),
+        resume_session_id: str_field(b, "resume_session_id", ""),
         continue_last: truthy(b.get("continue")),
         bypass_permissions: truthy(b.get("bypassPermissions")),
-        permission_mode: str_field(&b, "permissionMode", "default"),
-        effort: str_field(&b, "effort", ""),
+        permission_mode: str_field(b, "permissionMode", "default"),
+        effort: str_field(b, "effort", ""),
         fast: truthy(b.get("fast")),
     };
     let dim = |k: &str, d: u16| b.get(k).and_then(Value::as_u64).map(|n| n.clamp(1, u16::MAX as u64) as u16).unwrap_or(d);
-    let (cols, rows) = (dim("cols", 120), dim("rows", 30));
-    // Spend guard FIRST, before the spawn (contract s3). Best-effort: a failed
-    // evaluation allows (check_start never fails closed).
+    (req, dim("cols", 120), dim("rows", 30))
+}
+
+/// THE single spawn path (`server._create_terminal_from_body`), shared by
+/// `POST /api/terminals`, `POST /api/agent/spawn` and `POST /remote/v1/sessions`.
+///
+/// Spend guard first (before anything is spawned), then the spawn with the
+/// caller-authenticated lineage (`parent_id`, never read from a body) and the
+/// validated orchestration env, then the 1.5 s post-spawn health check and the
+/// fast-mode temp-file cleanup.
+pub async fn spawn_session(
+    mgr: &Mgr,
+    spend: SpendGate,
+    req: LaunchRequest,
+    cols: u16,
+    rows: u16,
+    parent_id: Option<String>,
+    orch: std::collections::BTreeMap<String, String>,
+) -> Result<Arc<TerminalSession>, SpawnFailure> {
     if let Some(guard) = spend {
         if let Ok(Some(payload)) = tokio::task::spawn_blocking(move || guard.check_start("new_sessions")).await {
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({"error": crate::spend::spend_error_text(&payload), "spend": payload})),
-            )
-                .into_response();
+            return Err(SpawnFailure::Spend(payload));
         }
     }
     let m2 = mgr.clone();
-    let res = tokio::task::spawn_blocking(move || m2.create_terminal(&req, cols, rows, None)).await;
+    let res = tokio::task::spawn_blocking(move || m2.create_terminal_with(&req, cols, rows, parent_id, orch)).await;
     let session = match res {
         Ok(Ok(s)) => s,
+        Ok(Err(crate::pty_manager::CreateError::Refused(m))) => return Err(SpawnFailure::Refused(m)),
         Ok(Err(e)) => {
             tracing::error!(target: LOG, "spawn failed: {}", e.body());
-            return err(StatusCode::INTERNAL_SERVER_ERROR, &e.body());
+            return Err(SpawnFailure::Failed(e.body()));
         }
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &format!("Failed to spawn terminal: {e}")),
+        Err(e) => return Err(SpawnFailure::Failed(format!("Failed to spawn terminal: {e}"))),
     };
     tokio::time::sleep(POST_SPAWN_CHECK).await;
     if !session.process_alive() {
@@ -148,31 +197,63 @@ async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::E
         tracing::error!(target: LOG, "Session {} died on spawn (exit: {:?})", session.id, code);
         let (m3, id) = (mgr.clone(), session.id.clone());
         let _ = tokio::task::spawn_blocking(move || m3.kill_terminal(&id)).await;
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("{cli} process exited immediately after spawn. Ensure '{cli}' CLI is installed and authenticated."),
-        );
+        return Err(SpawnFailure::Failed(format!(
+            "{cli} process exited immediately after spawn. Ensure '{cli}' CLI is installed and authenticated."
+        )));
     }
     mgr.cleanup_fast_settings(&session);
     tracing::info!(target: LOG, "Session {} alive after spawn", session.id);
+    Ok(session)
+}
+
+/// `{id, name, model, provider, created_at}`: what a create answers.
+pub fn create_record(session: &TerminalSession) -> Value {
     let (name, model) = {
         let m = session.meta.lock().unwrap_or_else(|p| p.into_inner());
         (m.name.clone(), m.model.clone())
     };
-    Json(json!({
+    json!({
         "id": session.id,
         "name": name,
         "model": model,
         "provider": session.provider,
         "created_at": session.created_at,
-    }))
-    .into_response()
+    })
 }
 
-async fn list_terminals(State(mgr): State<Mgr>) -> Response {
-    match tokio::task::spawn_blocking(move || mgr.list_terminals()).await {
-        // TODO(M4/M5): agent_approvals from agent_api; `origin: "remote"` tagging.
-        Ok(t) => Json(json!({"terminals": t, "agent_approvals": []})).into_response(),
+async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::Extension<SpendGate>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let (req, cols, rows) = launch_request_from_body(&b);
+    match spawn_session(&mgr, spend, req, cols, rows, None, Default::default()).await {
+        Ok(session) => Json(create_record(&session)).into_response(),
+        Err(f @ SpawnFailure::Spend(_)) => (StatusCode::CONFLICT, Json(f.payload())).into_response(),
+        Err(f) => (StatusCode::INTERNAL_SERVER_ERROR, Json(f.payload())).into_response(),
+    }
+}
+
+async fn list_terminals(State(mgr): State<Mgr>, axum::Extension(decor): axum::Extension<ListDecor>) -> Response {
+    let d2 = decor.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut t = mgr.list_terminals();
+        if let Some(is_remote) = &d2.remote_origin {
+            for row in t.iter_mut() {
+                let remote = row.get("id").and_then(Value::as_str).is_some_and(|id| is_remote(id));
+                if remote {
+                    if let Some(o) = row.as_object_mut() {
+                        o.insert("origin".into(), json!("remote"));
+                    }
+                }
+            }
+        }
+        let approvals = d2.approvals.as_ref().map(|f| f()).unwrap_or_default();
+        (t, approvals)
+    })
+    .await;
+    match res {
+        Ok((t, approvals)) => Json(json!({"terminals": t, "agent_approvals": approvals})).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

@@ -32,6 +32,12 @@ rand = "0.9"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tower = { version = "0.5", features = ["util"] }
+fancy-regex = "0.14"
+
+# M5 Studio Remote (device token hashes, connector argv fingerprint; peer WS bridge)
+sha2 = "0.10"
+tokio-tungstenite = { version = "0.28", features = ["connect", "native-tls"] }
 
 # M3 stores (usage / pricing / spend / anthropic_usage)
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
@@ -40,7 +46,5 @@ indexmap = "2"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 
 [dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-tokio-tungstenite = "0.28"
 proptest = "1"

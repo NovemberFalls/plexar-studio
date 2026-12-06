@@ -8,7 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::Arc;
-use studio_server::{app_paths, importer, instance_guard, logging, origin_guard, pty_manager::PtyManager, routes, settings, uploads, Services, M3};
+use studio_server::{app_paths, importer, instance_guard, logging, origin_guard, pty_manager::PtyManager, routes, settings, temp_sweep, uploads, Services, SwapRouter, M3};
 
 fn main() {
     let data_dir = app_paths::data_dir().to_path_buf();
@@ -48,23 +48,35 @@ fn main() {
         }
     };
     // First start only: a READ-ONLY copy of Python Studio's history and
-    // settings (never its secrets). Blocking, before the stores open.
+    // settings (never its secrets). Deciding is cheap; the copy itself runs in
+    // the BACKGROUND after bind, and the stores open once it is done.
     let src = importer::resolve_python_data_dir(&|k| std::env::var(k).ok(), dirs::home_dir().as_deref());
-    importer::run(&data_dir, src);
-    let m3 = match M3::open(&data_dir, settings::SettingsStore::new(&data_dir)) {
-        Ok(m) => Some(m),
-        Err(e) => {
-            tracing::error!("usage/pricing stores could not be opened ({e}); reports, spend and pricing routes are disabled");
-            None
-        }
-    };
-    let code = rt.block_on(serve(host, port, data_dir, m3));
+    let pending_import = importer::pending(&data_dir, src);
+    let m3 = if pending_import.is_none() { open_m3(&data_dir) } else { None };
+    let code = rt.block_on(serve(host, port, data_dir, m3, pending_import));
     tracing::info!("Shutdown complete");
     drop(_log_guard);
     std::process::exit(code);
 }
 
-async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option<M3>) -> i32 {
+fn open_m3(data_dir: &std::path::Path) -> Option<M3> {
+    match M3::open(data_dir, settings::SettingsStore::new(data_dir)) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            tracing::error!("usage/pricing stores could not be opened ({e}); reports, spend and pricing routes are disabled");
+            None
+        }
+    }
+}
+
+fn start_m3_loops(svc: &Services, background: &mut Vec<tokio::task::JoinHandle<()>>) {
+    if let Some(m) = svc.m3.get() {
+        background.push(tokio::spawn(studio_server::pricing::refresh_loop(m.pricing.clone())));
+        background.push(usage_ingest_loop(svc.terminals.clone(), m.tracker.clone()));
+    }
+}
+
+async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option<M3>, pending_import: Option<std::path::PathBuf>) -> i32 {
     let core = Arc::new(routes::AppState::new(settings::SettingsStore::new(&data_dir)));
     let terminals = Arc::new(PtyManager::new(&data_dir, port));
 
@@ -78,12 +90,6 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
     }
     let pid_file = data_dir.join(format!(".plexar-studio-rust-{port}.pid"));
     record_pid_file(&pid_file);
-    let ticker = terminals.start_state_ticker();
-    let mut background = vec![ticker];
-    if let Some(m) = &m3 {
-        background.push(tokio::spawn(studio_server::pricing::refresh_loop(m.pricing.clone())));
-        background.push(usage_ingest_loop(terminals.clone(), m.tracker.clone()));
-    }
     let uploads = match uploads::Uploads::new_temp() {
         Ok(u) => Arc::new(u),
         Err(e) => {
@@ -91,14 +97,26 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
             return 1;
         }
     };
+    let svc = Arc::new(Services::new(core.clone(), terminals.clone(), uploads.clone(), m3, dirs::home_dir().unwrap_or_default(), data_dir.clone()));
 
-    let app = studio_server::app(&Services {
-        core,
-        terminals: terminals.clone(),
-        uploads: uploads.clone(),
-        m3,
-        home: dirs::home_dir().unwrap_or_default(),
-    });
+    // Scratch dirs a dead previous process left behind (our own now exist and
+    // are excluded by path and by their live owner marker).
+    {
+        let ours = vec![uploads.dir().to_path_buf()];
+        let _ = tokio::task::spawn_blocking(move || {
+            temp_sweep::sweep_stale(None, &ours, std::time::SystemTime::now(), temp_sweep::DEFAULT_BUDGET, &temp_sweep::system_proc_name)
+        })
+        .await;
+    }
+
+    let ticker = terminals.start_state_ticker();
+    let mut background = vec![ticker];
+    start_m3_loops(&svc, &mut background);
+    svc.mailbox.start_background();
+    core.prime_cli_version();
+
+    let swap = SwapRouter::new(studio_server::app(&svc));
+    let served = swap.router();
     let listener = match tokio::net::TcpListener::bind((host.as_str(), port)).await {
         Ok(l) => l,
         Err(e) => {
@@ -109,22 +127,60 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
         }
     };
     tracing::info!("Startup complete; listening on http://{host}:{port}");
+    svc.remote.start(served.clone()).await;
+
+    // First-start import AFTER bind: /api/version reports its progress, and the
+    // usage routes appear (router swap) once the stores open on the copy.
+    let import_task = pending_import.map(|src| {
+        let (svc2, swap2, dd) = (svc.clone(), swap.clone(), data_dir.clone());
+        tokio::spawn(async move {
+            let dd2 = dd.clone();
+            let job = studio_server::spawn_import(svc2.core.clone(), importer::TOTAL_STEPS, move |progress| {
+                importer::run_with_progress(&dd2, Some(src), progress);
+                open_m3(&dd2)
+            });
+            if let Ok(Some(Some(m))) = job.await {
+                if svc2.m3.set(m).is_ok() {
+                    swap2.replace(studio_server::app(&svc2));
+                    let mut loops = Vec::new();
+                    start_m3_loops(&svc2, &mut loops);
+                    tracing::info!("Usage stores open after the first-start import; reports, spend and pricing routes enabled");
+                    return loops;
+                }
+            }
+            Vec::new()
+        })
+    });
+
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("Ctrl+C received; shutting down");
     };
-    let code = match axum::serve(listener, app).with_graceful_shutdown(shutdown).await {
+    let code = match axum::serve(listener, served).with_graceful_shutdown(shutdown).await {
         Ok(()) => 0,
         Err(e) => {
             tracing::error!("server error: {e}");
             1
         }
     };
-    // Graceful shutdown: terminate sessions, clean uploads, delete the PID file.
+    // Graceful shutdown: remote, sessions, bridges, uploads, the PID file.
+    if let Some(t) = import_task {
+        if t.is_finished() {
+            if let Ok(loops) = t.await {
+                background.extend(loops);
+            }
+        } else {
+            t.abort();
+        }
+    }
     background.iter().for_each(|t| t.abort());
+    svc.remote.shutdown().await;
+    svc.mailbox.manager().shutdown_cleanup();
+    studio_server::mailbox::relay::cleanup_relay_dir();
     let t = terminals.clone();
     let _ = tokio::task::spawn_blocking(move || t.shutdown()).await;
-    drop(uploads); // removes the per-process upload temp dir
+    drop(svc);
+    drop(uploads); // removes the per-process upload temp dir once the last holder drops
     let _ = std::fs::remove_file(&pid_file);
     code
 }

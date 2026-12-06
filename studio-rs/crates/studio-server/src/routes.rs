@@ -1,5 +1,6 @@
 //! HTTP surface for M1: the origin-guard middleware, `/api/version`,
-//! `/api/settings`, `/.well-known/plexar`, and the embedded frontend.
+//! `/api/settings` and the embedded frontend (`/.well-known/plexar` is
+//! Studio Remote's handshake router).
 
 use axum::{
     body::Body,
@@ -18,16 +19,63 @@ use crate::settings::{SettingsStore, UpdateError};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Progress of the first-start import (`/api/version`'s `import` field).
+/// `state`: "none" (not a first start / nothing to import), "running", "done".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportProgress {
+    pub state: &'static str,
+    pub done: usize,
+    pub total: usize,
+}
+
+impl Default for ImportProgress {
+    fn default() -> Self {
+        ImportProgress { state: "none", done: 0, total: 0 }
+    }
+}
+
+/// Called after a successful `PUT /api/settings` with the patch.
+pub type SettingsHook = Arc<dyn Fn(Value) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
 pub struct AppState {
     pub settings: SettingsStore,
     cli_version: tokio::sync::OnceCell<Option<String>>,
+    pub import: std::sync::Mutex<ImportProgress>,
+    /// Set once by the app wiring (Studio Remote re-reconciles on a write).
+    pub on_settings_changed: std::sync::OnceLock<SettingsHook>,
 }
 
 impl AppState {
     pub fn new(settings: SettingsStore) -> Self {
-        AppState { settings, cli_version: tokio::sync::OnceCell::new() }
+        AppState {
+            settings,
+            cli_version: tokio::sync::OnceCell::new(),
+            import: std::sync::Mutex::new(ImportProgress::default()),
+            on_settings_changed: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub fn set_import(&self, p: ImportProgress) {
+        *self.import.lock().unwrap_or_else(|e| e.into_inner()) = p;
+    }
+
+    pub fn import_progress(&self) -> ImportProgress {
+        self.import.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Resolve `claude --version` in the background so `/api/version` never
+    /// waits on a process spawn at startup.
+    pub fn prime_cli_version(self: &Arc<Self>) {
+        let st = self.clone();
+        tokio::spawn(async move {
+            st.cli_version.get_or_init(detect_cli_version).await;
+        });
     }
 }
+
+/// How long `/api/version` waits for an unresolved CLI version before
+/// answering `cli: null` (it fills in on a later call).
+const CLI_VERSION_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../frontend/dist"]
@@ -38,7 +86,6 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/version", get(version))
         .route("/api/settings", get(get_settings).put(put_settings))
-        .route("/.well-known/plexar", get(handshake))
         .fallback(frontend)
         .layer(middleware::from_fn(origin_guard_mw))
         .with_state(state)
@@ -116,13 +163,18 @@ async fn detect_cli_version() -> Option<String> {
 }
 
 async fn version(State(st): State<Arc<AppState>>) -> Json<Value> {
-    let cli = st.cli_version.get_or_init(detect_cli_version).await.clone();
+    let cli = match st.cli_version.get() {
+        Some(v) => v.clone(),
+        None => tokio::time::timeout(CLI_VERSION_WAIT, st.cli_version.get_or_init(detect_cli_version)).await.ok().cloned().flatten(),
+    };
+    let imp = st.import_progress();
     Json(json!({
         "app": APP_VERSION,
         "cli": cli,
         "python": Value::Null,
         "runtime": "rust",
         "platform": platform(),
+        "import": {"state": imp.state, "done": imp.done, "total": imp.total},
     }))
 }
 
@@ -139,10 +191,15 @@ async fn put_settings(State(st): State<Arc<AppState>>, body: axum::body::Bytes) 
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "body must be valid JSON"}))).into_response();
     };
     let sections: Vec<String> = patch.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-    let res = tokio::task::spawn_blocking(move || st.settings.update(&patch)).await;
+    let st2 = st.clone();
+    let patch2 = patch.clone();
+    let res = tokio::task::spawn_blocking(move || st2.settings.update(&patch2)).await;
     match res {
         Ok(Ok(effective)) => {
             tracing::info!(target: "studio.server", "Settings updated (sections: {})", sections.join(", "));
+            if let Some(hook) = st.on_settings_changed.get() {
+                hook(patch).await;
+            }
             Json(effective).into_response()
         }
         Ok(Err(UpdateError::Invalid(msg))) => (StatusCode::BAD_REQUEST, Json(json!({"error": msg}))).into_response(),
@@ -154,27 +211,6 @@ async fn put_settings(State(st): State<Arc<AppState>>, body: axum::body::Bytes) 
 fn internal(msg: String) -> Response {
     tracing::error!(target: "studio.server", "{msg}");
     (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": msg}))).into_response()
-}
-
-/// The estate-wide handshake. Always 200, no secret, no path, no hostname.
-/// The remote surface is not built yet, so capabilities are always empty and
-/// `authenticated` is always false; `detail.remote_enabled` reflects the setting.
-async fn handshake(State(st): State<Arc<AppState>>) -> Json<Value> {
-    let enabled = tokio::task::spawn_blocking(move || {
-        st.settings.read().pointer("/remote/enabled").and_then(Value::as_bool).unwrap_or(false)
-    })
-    .await
-    .unwrap_or(false);
-    Json(json!({
-        "plexar": 1,
-        "product": "studio",
-        "name": "Plexar Studio Rust",
-        "version": APP_VERSION,
-        "authenticated": false,
-        "auth": "device-token",
-        "capabilities": [],
-        "detail": {"remote_enabled": enabled},
-    }))
 }
 
 const SIDECAR_PREFIXES: [&str; 6] = ["/api/", "/ws/", "/remote/", "/shim/", "/v1/", "/.well-known/"];

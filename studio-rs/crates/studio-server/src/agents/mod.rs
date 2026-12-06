@@ -197,11 +197,15 @@ impl AgentApi {
         if let Some(p) = self.parents.read().unwrap_or_else(|p| p.into_inner()).get(&s.id) {
             return Some(p.clone());
         }
-        s.parent_id.clone()
+        s.parent_id()
     }
 
     pub(crate) fn set_parent(&self, child_id: &str, parent_id: &str) {
         self.parents.write().unwrap_or_else(|p| p.into_inner()).insert(child_id.to_string(), parent_id.to_string());
+        // The session record is the lineage GET /api/terminals and Remote read.
+        if let Some(s) = self.mgr.get_terminal(child_id) {
+            s.set_parent_id(Some(parent_id.to_string()));
+        }
     }
 
     pub(crate) fn caller(&self, headers: &HeaderMap) -> Option<Arc<TerminalSession>> {

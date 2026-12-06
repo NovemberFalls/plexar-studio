@@ -109,6 +109,9 @@ pub type TranscriptCodexFn = Arc<dyn Fn(&TerminalSession, Option<i64>, usize) ->
 pub type SaveUploadFn = Arc<dyn Fn(&str, &[u8]) -> Result<String, String> + Send + Sync>;
 pub type SubagentReportFn = Arc<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
 pub type LatestPreviewFn = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
+/// The app's one shared spawn path (`server._create_terminal_from_body`):
+/// `Err((status, body))` is an already-shaped refusal.
+pub type SpawnSessionFn = Arc<dyn Fn(LaunchRequest) -> BoxFuture<'static, Result<Arc<TerminalSession>, (u16, Value)>> + Send + Sync>;
 
 /// Everything beyond the PTY manager the gateway reads from the rest of the app.
 /// All hooks are BLOCKING (the gateway runs them in `spawn_blocking`).
@@ -135,6 +138,9 @@ pub struct Hooks {
     pub latest_preview: Option<LatestPreviewFn>,
     /// The new-session spend guardrail: `Some(body)` refuses with 409.
     pub new_session_guard: H0<Option<Value>>,
+    /// When set, `POST /remote/v1/sessions` spawns through it (spend gate and
+    /// post-spawn check included) instead of calling the manager directly.
+    pub spawn_session: Option<SpawnSessionFn>,
 }
 
 // ---------------------------------------------------------------- registry
@@ -704,6 +710,15 @@ async fn create_session(State(gw): Gw, headers: HeaderMap, body: Bytes) -> Respo
         Some(Value::Bool(v)) => req.bypass_permissions = *v,
         Some(_) => return error(400, "bypass must be a boolean"),
     }
+    if let Some(spawn) = gw.hooks.spawn_session.clone() {
+        let session = match spawn(req).await {
+            Ok(s) => s,
+            Err((status, body)) => {
+                return (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(body)).into_response()
+            }
+        };
+        return finish_remote_create(&gw, session).await;
+    }
     if let Some(guard) = &gw.hooks.new_session_guard {
         let g = guard.clone();
         if let Ok(Some(body)) = tokio::task::spawn_blocking(move || g()).await {
@@ -734,6 +749,11 @@ async fn create_session(State(gw): Gw, headers: HeaderMap, body: Bytes) -> Respo
         return error(500, &format!("{cli} process exited immediately after spawn. Ensure '{cli}' CLI is installed and authenticated."));
     }
     gw.terminals.cleanup_fast_settings(&session);
+    finish_remote_create(&gw, session).await
+}
+
+/// Tag the new id as phone-made and answer 201 with its view.
+async fn finish_remote_create(gw: &Arc<RemoteGateway>, session: Arc<TerminalSession>) -> Response {
     lock(&gw.origin_ids).insert(session.id.clone());
     let (name, model) = {
         let m = lock(&session.meta);
