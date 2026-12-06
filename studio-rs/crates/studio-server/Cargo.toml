@@ -45,6 +45,15 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 indexmap = "2"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 
+# M6 dictation (runtime wheel extraction; whisper.cpp behind a feature)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+whisper-rs = { version = "0.16", optional = true }
+
+[features]
+default = []
+whisper = ["dep:whisper-rs"]
+cuda = ["whisper", "whisper-rs/cuda"]
+
 [dev-dependencies]
 http-body-util = "0.1"
 proptest = "1"

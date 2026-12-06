@@ -253,7 +253,15 @@ pub struct PtyManager {
     home: PathBuf,
     settings: SettingsStore,
     max_sessions: usize,
+    /// The local-provider registry, installed once at startup.
+    local: std::sync::OnceLock<Arc<dyn launch::LocalProviders>>,
+    responses_check: std::sync::OnceLock<ResponsesCheck>,
 }
+
+/// Can this local provider serve the Codex harness? True / False / None
+/// (UNKNOWN, never a refusal).
+pub type ResponsesCheck =
+    Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>> + Send>> + Send + Sync>;
 
 fn new_terminal_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..8].to_string()
@@ -266,6 +274,28 @@ fn token_urlsafe(n: usize) -> String {
 }
 
 impl PtyManager {
+    /// Install the Responses-API probe (first call wins).
+    pub fn set_responses_check(&self, f: ResponsesCheck) {
+        let _ = self.responses_check.set(f);
+    }
+
+    /// Python create_terminal's codex+local refusal: only a MEASURED false refuses.
+    pub async fn codex_local_refusal(&self, req: &LaunchRequest) -> Option<String> {
+        if req.harness != "codex" || req.provider != "local" || req.provider_model.is_empty() {
+            return None;
+        }
+        let pid = req.provider_model.split("::").next().unwrap_or("").to_string();
+        let f = self.responses_check.get()?.clone();
+        (f(pid.clone()).await == Some(false)).then(|| {
+            format!("{pid} does not serve the Responses API, which is the only wire protocol the Codex CLI speaks. Switch the harness to Claude Code to use this engine.")
+        })
+    }
+
+    /// Install the local-provider registry (first call wins).
+    pub fn set_local_providers(&self, local: Arc<dyn launch::LocalProviders>) {
+        let _ = self.local.set(local);
+    }
+
     pub fn new(data_dir: &Path, port: u16) -> PtyManager {
         let settings = SettingsStore::new(data_dir);
         let max_sessions = resolve_max_sessions(&settings);
@@ -277,6 +307,8 @@ impl PtyManager {
             home: dirs::home_dir().unwrap_or_default(),
             settings,
             max_sessions,
+            local: std::sync::OnceLock::new(),
+            responses_check: std::sync::OnceLock::new(),
         }
     }
 
@@ -409,6 +441,7 @@ impl PtyManager {
         let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
         let cli_name = if cfg!(windows) { "plexar-studio-cli.exe" } else { "plexar-studio-cli" };
         LaunchCtx {
+            local: self.local.get().cloned(),
             terminal_id: terminal_id.into(),
             spawn_token: spawn_token.into(),
             port: self.port,
@@ -418,7 +451,7 @@ impl PtyManager {
             home: self.home.to_string_lossy().to_string(),
             no_color: settings.pointer("/terminal/no_color").and_then(Value::as_bool).unwrap_or(false),
             openrouter_key: cfg_str("openrouter_api_key").or_else(|| std::env::var("OPENROUTER_API_KEY").ok().filter(|s| !s.is_empty())),
-            plexar_harness_key: cfg_str("plexar_harness_key"),
+            plexar_harness_key: cfg_str("plexar_harness_key").or_else(|| std::env::var("PLEXAR_HARNESS_KEY").ok().filter(|s| !s.is_empty())),
             plexar_rig_url: rig,
             shell_cmd: launch::shell_command(),
             assigned_session_id: uuid::Uuid::new_v4().to_string(),

@@ -28,6 +28,8 @@ pub struct SessionApi {
     pub mgr: Arc<PtyManager>,
     pub tracker: Option<Arc<UsageTracker>>,
     pub home: PathBuf,
+    /// Codex rollout binding (usage + native transcript).
+    pub codex: Arc<crate::codex_bind::CodexBinder>,
 }
 
 type St = Arc<SessionApi>;
@@ -210,7 +212,9 @@ pub fn codex_usage_unavailable() -> Value {
 async fn usage(State(api): State<St>, UrlPath(id): UrlPath<String>) -> Response {
     let Some(s) = api.mgr.get_terminal(&id) else { return not_found() };
     if s.harness == "codex" {
-        return Json(codex_usage_unavailable()).into_response();
+        let (mgr, codex, tracker) = (api.mgr.clone(), api.codex.clone(), api.tracker.clone());
+        let body = blocking(move || codex.refresh(&mgr, &s, tracker.as_deref())).await.unwrap_or_else(codex_usage_unavailable);
+        return Json(body).into_response();
     }
     let Some(tracker) = api.tracker.clone() else {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"reachable": false}))).into_response();
@@ -235,12 +239,18 @@ async fn codex_transcript(State(api): State<St>, UrlPath(id): UrlPath<String>, Q
     if detail != "messages" && detail != "full" {
         return err(StatusCode::BAD_REQUEST, "detail must be messages or full");
     }
-    match api.mgr.get_terminal(&id) {
-        Some(s) if s.harness == "codex" => {}
+    let s = match api.mgr.get_terminal(&id) {
+        Some(s) if s.harness == "codex" => s,
         _ => return err(StatusCode::NOT_FOUND, "Codex terminal not found"),
-    }
-    // No rollout is bound until codex_usage is ported (M3 follow-up).
-    Json(json!({"messages": [], "before": null, "has_more": false, "available": false})).into_response()
+    };
+    let before = q.get("before").and_then(|v| v.trim().parse::<i64>().ok());
+    let limit = q.get("limit").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(50);
+    let detail = detail.to_string();
+    let (mgr, codex, tracker) = (api.mgr.clone(), api.codex.clone(), api.tracker.clone());
+    let body = blocking(move || codex.transcript(&mgr, &s, tracker.as_deref(), before, limit, &detail))
+        .await
+        .unwrap_or_else(|| json!({"messages": [], "before": null, "has_more": false, "available": false}));
+    Json(body).into_response()
 }
 
 // /api/subagents and /api/terminals/{id}/subagents/{agent_id} are served by

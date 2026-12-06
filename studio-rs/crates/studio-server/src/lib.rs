@@ -28,6 +28,20 @@ pub mod terminal_routes;
 pub mod transcripts;
 pub mod uploads;
 
+// M6 modules.
+pub mod background_image;
+pub mod codex;
+pub mod codex_bind;
+pub mod dictation;
+pub mod framework;
+pub mod harness;
+pub mod lmstudio_proxy;
+pub mod logs;
+pub mod providers;
+pub mod settings_keys;
+pub mod vllm_shim;
+pub mod window_watchdog;
+
 // M3 stores. They must sit at the crate root: they refer to each other as
 // `crate::pricing`, `crate::usage`, `crate::m3_support` (see m3_modules.rs).
 // The two lint allowances are pre-existing style findings in those modules
@@ -96,6 +110,66 @@ pub struct Services {
     pub agents: Arc<agents::AgentApi>,
     pub mailbox: Arc<mailbox::MailboxApi>,
     pub remote: Arc<remote::Remote>,
+    /// ONE settings/config store shared by keys, harness, providers, framework
+    /// (so the config-file lock is shared).
+    pub store: Arc<settings::SettingsStore>,
+    pub providers: Arc<providers::Providers>,
+    pub codex: Arc<codex_bind::CodexBinder>,
+    pub framework: Arc<framework::FrameworkApi>,
+    pub harness: Arc<harness::HarnessApi>,
+    pub dictation: Arc<dictation::DictationApi>,
+    pub logs: Arc<dyn logs::LogControl>,
+}
+
+/// The context windows local providers published (`context_window.set_local_model_windows`).
+/// model id -> (max_context_length, loaded_context_length).
+type ModelWindows = std::collections::HashMap<String, (Option<i64>, Option<i64>)>;
+
+#[derive(Default)]
+pub struct LocalWindows(std::sync::Mutex<std::collections::HashMap<String, ModelWindows>>);
+
+impl LocalWindows {
+    pub fn set(&self, provider_id: &str, models: &[serde_json::Value]) {
+        if provider_id.is_empty() {
+            return;
+        }
+        let pos = |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_i64).filter(|n| *n > 0);
+        let snap = models
+            .iter()
+            .filter_map(|m| {
+                let id = m.get("id")?.as_str().filter(|s| !s.is_empty())?;
+                Some((id.to_string(), (pos(m.get("max_context_length")), pos(m.get("loaded_context_length")))))
+            })
+            .collect();
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).insert(provider_id.to_string(), snap);
+    }
+
+    /// Loaded wins over max.
+    pub fn get(&self, model: &str) -> Option<i64> {
+        let g = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        g.values().find_map(|m| m.get(model)).and_then(|(max, loaded)| loaded.or(*max))
+    }
+}
+
+/// `launch::LocalProviders` over the provider registry.
+struct LocalAdapter {
+    providers: Arc<providers::Providers>,
+    windows: Arc<LocalWindows>,
+}
+
+impl launch::LocalProviders for LocalAdapter {
+    fn base_url(&self, provider_id: &str, terminal_id: &str) -> Option<String> {
+        self.providers.resolve_local_base_url(provider_id, Some(terminal_id))
+    }
+    fn openai_base_url(&self, provider_id: &str) -> Option<String> {
+        self.providers.resolve_local_openai_base_url(provider_id)
+    }
+    fn auth_token(&self, provider_id: &str) -> Option<String> {
+        self.providers.resolve_local_auth_token(provider_id)
+    }
+    fn context_window(&self, model_id: &str) -> Option<i64> {
+        self.windows.get(model_id)
+    }
 }
 
 /// The spend guard, when the stores are open.
@@ -112,6 +186,36 @@ impl Services {
         home: PathBuf,
         data_dir: PathBuf,
     ) -> Services {
+        // M6 services. BLOCKING construction (small file reads): `main` builds
+        // `Services` on the blocking pool.
+        let store = Arc::new(settings::SettingsStore::new(&data_dir));
+        let providers = providers::Providers::new(
+            settings_keys::KeyResolver::new(store.clone()),
+            data_dir.clone(),
+            which::which("lms").ok().map(|p| p.display().to_string()),
+        );
+        let windows = Arc::new(LocalWindows::default());
+        {
+            let w = windows.clone();
+            providers.set_context_window_hook(Arc::new(move |pid, models| w.set(pid, models)));
+        }
+        terminals.set_local_providers(Arc::new(LocalAdapter { providers: providers.clone(), windows }));
+        {
+            let p = providers.clone();
+            terminals.set_responses_check(Arc::new(move |pid: String| {
+                let p = p.clone();
+                Box::pin(async move { p.provider_speaks_responses(&pid).await })
+            }));
+        }
+        let codex = Arc::new(codex_bind::CodexBinder::default());
+        let framework = Arc::new(framework::FrameworkApi::new(store.clone()));
+        let harness = Arc::new(harness::HarnessApi::new(settings_keys::KeyResolver::new(store.clone()), data_dir.clone()));
+        let dictation = {
+            let st = store.clone();
+            Arc::new(dictation::DictationApi::standard(data_dir.clone(), Arc::new(move || st.read())))
+        };
+        let logs = logging::log_control(&app_paths::logs_dir());
+
         let cell: M3Cell = Arc::new(std::sync::OnceLock::new());
         if let Some(m) = m3 {
             let _ = cell.set(m);
@@ -147,7 +251,7 @@ impl Services {
             Arc::new(mailbox::MailboxApi::new(terminals.clone()).with_spend_hook(hook))
         };
 
-        let hooks = remote_hooks(&terminals, &uploads, &system, &cell);
+        let hooks = remote_hooks(&terminals, &uploads, &system, &cell, &codex, &framework);
         let remote = remote::Remote::new(core.clone(), terminals.clone(), &data_dir, hooks);
         {
             let r = remote.clone();
@@ -156,7 +260,25 @@ impl Services {
                 Box::pin(async move { r.on_settings_changed(&patch).await })
             }));
         }
-        Services { core, terminals, uploads, m3: cell, home, data_dir, system, agents, mailbox, remote }
+        Services {
+            core,
+            terminals,
+            uploads,
+            m3: cell,
+            home,
+            data_dir,
+            system,
+            agents,
+            mailbox,
+            remote,
+            store,
+            providers,
+            codex,
+            framework,
+            harness,
+            dictation,
+            logs,
+        }
     }
 
     /// Core + terminals only (no usage stores, uploads and data in fresh temp
@@ -180,14 +302,43 @@ fn remote_hooks(
     uploads: &Arc<uploads::Uploads>,
     system: &Arc<system_routes::SystemApi>,
     cell: &M3Cell,
+    codex: &Arc<codex_bind::CodexBinder>,
+    framework: &Arc<framework::FrameworkApi>,
 ) -> remote::Hooks {
     use serde_json::json;
     let mgr = terminals.clone();
     let messages_claude: remote::gateway::MessagesClaudeFn =
         Arc::new(move |s| mgr.get_jsonl_path(s).map(|p| transcripts::read_all_messages(&p)).unwrap_or_default());
-    // The desktop route's answer until the Codex rollout reader is ported.
-    let transcript_codex: remote::gateway::TranscriptCodexFn =
-        Arc::new(|_, _, _| json!({"messages": [], "before": null, "has_more": false, "available": false}));
+    // Runs on the blocking pool (the gateway calls hooks through `blocking`).
+    let (mgr, cx, c) = (terminals.clone(), codex.clone(), cell.clone());
+    let transcript_codex: remote::gateway::TranscriptCodexFn = Arc::new(move |s, before, limit| {
+        let tracker = c.get().map(|m| m.tracker.clone());
+        cx.transcript(&mgr, s, tracker.as_deref(), before, limit as i64, "messages")
+    });
+    // Framework reads are async; the hooks run on a blocking thread, which may
+    // block on the runtime handle.
+    let fw = framework.clone();
+    let orch_runs: Arc<dyn Fn() -> serde_json::Value + Send + Sync> = Arc::new(move || {
+        let fw = fw.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => h.block_on(async move {
+                let base = fw.base_url();
+                fw.fetch_orch_runs(&base).await
+            }),
+            Err(_) => json!({"up": false, "reason": "unavailable", "runs": []}),
+        }
+    });
+    let fw = framework.clone();
+    let orch_events: Arc<dyn Fn(Option<i64>) -> serde_json::Value + Send + Sync> = Arc::new(move |since| {
+        let fw = fw.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => h.block_on(async move {
+                let base = fw.base_url();
+                fw.fetch_orch_events(&base, since).await
+            }),
+            Err(_) => json!({"up": false, "reason": "unavailable", "events": []}),
+        }
+    });
     let up = uploads.clone();
     let upload_dir = Arc::new(move || up.dir().to_path_buf());
     let up = uploads.clone();
@@ -233,9 +384,8 @@ fn remote_hooks(
         recent_workdirs: Some(recent_workdirs),
         subagents: Some(subagents_fn),
         subagent_report: Some(subagent_report),
-        // framework_client is not ported: the orchestration board answers as absent.
-        orch_runs: None,
-        orch_events: None,
+        orch_runs: Some(orch_runs),
+        orch_events: Some(orch_events),
         latest_preview: Some(latest_preview),
         new_session_guard: Some(new_session_guard),
         spawn_session: Some(spawn_session),
@@ -271,6 +421,7 @@ pub fn app(svc: &Services) -> Router {
             mgr: svc.terminals.clone(),
             tracker: tracker.clone(),
             home: svc.home.clone(),
+            codex: svc.codex.clone(),
         })),
         system_routes::router(svc.system.clone()),
         agents::router(svc.agents.clone()),
@@ -278,7 +429,24 @@ pub fn app(svc: &Services) -> Router {
         subagents::router(svc.terminals.clone()),
         svc.remote.router(),
         svc.remote.handshake_router(),
+        providers::router(svc.providers.clone()),
+        harness::router(svc.harness.clone()),
+        framework::router(svc.framework.clone()),
+        settings_keys::router(Arc::new(settings_keys::KeysApi::new(svc.store.clone()))),
+        logs::router(svc.logs.clone()),
+        background_image::router(Arc::new(background_image::BackgroundApi::new(svc.data_dir.clone()))),
+        dictation::router(svc.dictation.clone()),
     ];
+    {
+        let mgr = svc.terminals.clone();
+        let shim = Arc::new(vllm_shim::ShimApi::new(
+            svc.providers.clone(),
+            tracker.clone(),
+            Arc::new(move |tid: &str| mgr.get_terminal(tid).map(|s| s.working_dir.clone()).filter(|w| !w.is_empty())),
+        ));
+        sub_routers.push(vllm_shim::router(shim.clone()));
+        sub_routers.push(lmstudio_proxy::router(shim));
+    }
     if let Some(m3) = m3 {
         let names: usage::NameLookup = Arc::new(move |tid: &str| mgr.all().into_iter().find(|s| s.id == tid).map(|s| s.name()));
         let usage_api = Arc::new(usage::UsageApi::new(m3.tracker.clone()).with_names(names));

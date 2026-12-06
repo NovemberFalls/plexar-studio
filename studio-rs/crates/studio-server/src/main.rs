@@ -72,7 +72,7 @@ fn open_m3(data_dir: &std::path::Path) -> Option<M3> {
 fn start_m3_loops(svc: &Services, background: &mut Vec<tokio::task::JoinHandle<()>>) {
     if let Some(m) = svc.m3.get() {
         background.push(tokio::spawn(studio_server::pricing::refresh_loop(m.pricing.clone())));
-        background.push(usage_ingest_loop(svc.terminals.clone(), m.tracker.clone()));
+        background.push(usage_ingest_loop(svc.terminals.clone(), m.tracker.clone(), svc.codex.clone()));
     }
 }
 
@@ -97,7 +97,18 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
             return 1;
         }
     };
-    let svc = Arc::new(Services::new(core.clone(), terminals.clone(), uploads.clone(), m3, dirs::home_dir().unwrap_or_default(), data_dir.clone()));
+    // Services::new reads small files (provider registry, persisted endpoints):
+    // build it on the blocking pool.
+    let svc = {
+        let (c, t, u, d) = (core.clone(), terminals.clone(), uploads.clone(), data_dir.clone());
+        match tokio::task::spawn_blocking(move || Services::new(c, t, u, m3, dirs::home_dir().unwrap_or_default(), d)).await {
+            Ok(s) => Arc::new(s),
+            Err(e) => {
+                tracing::error!("could not build the services: {e}");
+                return 1;
+            }
+        }
+    };
 
     // Scratch dirs a dead previous process left behind (our own now exist and
     // are excluded by path and by their live owner marker).
@@ -113,6 +124,24 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
     let mut background = vec![ticker];
     start_m3_loops(&svc, &mut background);
     svc.mailbox.start_background();
+    // Providers: managed vLLM (opt-in, best-effort) and the samplers.
+    svc.providers.startup().await;
+    background.extend(svc.providers.spawn_background());
+    // Studio publishes its own session names to the framework.
+    {
+        let mgr = terminals.clone();
+        let rows = Arc::new(move || {
+            mgr.all()
+                .into_iter()
+                .filter(|s| s.is_alive())
+                .map(|s| serde_json::json!({"id": s.id, "name": s.name(), "cwd": s.working_dir, "parent_id": s.parent_id()}))
+                .collect::<Vec<_>>()
+        });
+        background.push(tokio::spawn(svc.framework.clone().session_names_loop(rows)));
+    }
+    if let Some(w) = studio_server::window_watchdog::start(app_paths::logs_dir().join("dumps")) {
+        background.push(w);
+    }
     core.prime_cli_version();
 
     let swap = SwapRouter::new(studio_server::app(&svc));
@@ -175,6 +204,7 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
     }
     background.iter().for_each(|t| t.abort());
     svc.remote.shutdown().await;
+    svc.providers.shutdown().await;
     svc.mailbox.manager().shutdown_cleanup();
     studio_server::mailbox::relay::cleanup_relay_dir();
     let t = terminals.clone();
@@ -186,19 +216,29 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
 }
 
 /// Every 5 s, ingest each live Claude session's transcript into the usage
-/// store (survives transcript deletion). Codex usage awaits the codex_usage
-/// port. All SQLite/disk work runs on the blocking pool.
+/// store (survives transcript deletion), and each live Codex pane's rollout
+/// events. All SQLite/disk work runs on the blocking pool.
 fn usage_ingest_loop(
     mgr: Arc<PtyManager>,
     tracker: Arc<studio_server::usage::UsageTracker>,
+    codex: Arc<studio_server::codex_bind::CodexBinder>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let (m, t) = (mgr.clone(), tracker.clone());
+            let (m, t, cx) = (mgr.clone(), tracker.clone(), codex.clone());
             let res = tokio::task::spawn_blocking(move || {
-                for s in m.all() {
-                    if !s.is_alive() || s.harness != "claude-code" {
+                let all = m.all();
+                cx.prune(&all.iter().map(|s| s.id.clone()).collect());
+                for s in all {
+                    if !s.is_alive() {
+                        continue;
+                    }
+                    if s.harness == "codex" {
+                        cx.refresh(&m, &s, Some(&t));
+                        continue;
+                    }
+                    if s.harness != "claude-code" {
                         continue;
                     }
                     if let Some(path) = m.get_jsonl_path(&s) {

@@ -1839,6 +1839,10 @@ mod tests {
         std::env::set_var("HTTP_PROXY", "http://127.0.0.1:1");
         std::env::set_var("http_proxy", "http://127.0.0.1:1");
         let client = ReqwestPeerHttp::new();
+        // The environment is read when a client is BUILT; restore it at once so
+        // concurrently running tests' clients never see the dead proxy.
+        std::env::remove_var("HTTP_PROXY");
+        std::env::remove_var("http_proxy");
         let r = client.call("GET", &format!("http://127.0.0.1:{port}/redir"), vec![], None).await;
         assert_eq!(r.status, Some(302), "a 3xx is reported, never followed");
         assert_eq!(classify(&r, false), Some("unexpected"));
@@ -1853,8 +1857,6 @@ mod tests {
         let r = client.call("GET", &format!("http://127.0.0.1:{dead}/x"), vec![], None).await;
         assert_eq!(r.status, None);
         assert_eq!(classify(&r, false), Some("unreachable"));
-        std::env::remove_var("HTTP_PROXY");
-        std::env::remove_var("http_proxy");
     }
 
     fn free_port_unused() -> u16 {

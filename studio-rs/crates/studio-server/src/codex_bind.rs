@@ -1,0 +1,205 @@
+//! Per-pane Codex rollout binding (port of `pty_manager.refresh_codex_usage`
+//! and `server._get_codex_transcript_blocking`).
+//!
+//! A Codex pane is bound to the rollout its OWN process writes; an unknown
+//! identity stays unknown. Every function here is BLOCKING (directory listing,
+//! file reads, SQLite): call from `spawn_blocking`.
+
+use crate::codex::{transcript, usage};
+use crate::pty_manager::{PtyManager, TerminalSession};
+use crate::usage::UsageTracker;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const REFRESH_MIN: Duration = Duration::from_secs(2);
+const REDISCOVER_BOUND: Duration = Duration::from_secs(30);
+const REDISCOVER_UNBOUND: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct Binding {
+    path: Option<PathBuf>,
+    checked: Option<Instant>,
+    discover_checked: Option<Instant>,
+    status: String,
+    usage: Value,
+    reader: usage::CodexUsageReader,
+    pending: HashSet<PathBuf>,
+}
+
+pub struct CodexBinder {
+    states: Mutex<HashMap<String, Arc<Mutex<Binding>>>>,
+    pricing: usage::ReferencePricing,
+    sessions_root: Option<PathBuf>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub fn unavailable() -> Value {
+    json!({"usage_available": false, "total_tokens": null, "est_cost_usd": null,
+        "context_percent": null, "context_tokens": null, "context_window": null})
+}
+
+impl Default for CodexBinder {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl CodexBinder {
+    /// `sessions_root` None = `$CODEX_HOME/sessions` or `~/.codex/sessions`.
+    pub fn new(sessions_root: Option<PathBuf>) -> Self {
+        CodexBinder {
+            states: Mutex::new(HashMap::new()),
+            pricing: usage::ReferencePricing::from_json_str(include_str!("../data/codex_pricing.json")),
+            sessions_root,
+        }
+    }
+
+    fn state(&self, id: &str) -> Arc<Mutex<Binding>> {
+        lock(&self.states).entry(id.to_string()).or_default().clone()
+    }
+
+    fn bound_path(&self, id: &str) -> Option<PathBuf> {
+        let st = lock(&self.states).get(id).cloned()?;
+        let p = lock(&st).path.clone();
+        p
+    }
+
+    /// Drop state for panes that no longer exist.
+    pub fn prune(&self, live: &HashSet<String>) {
+        lock(&self.states).retain(|k, _| live.contains(k));
+    }
+
+    /// The usage body for a Codex pane; flushes observed events into `tracker`.
+    pub fn refresh(&self, mgr: &PtyManager, s: &TerminalSession, tracker: Option<&UsageTracker>) -> Value {
+        let st = self.state(&s.id);
+        let mut b = lock(&st);
+        let now = Instant::now();
+        let prior = b.checked;
+        if let Some(p) = prior {
+            if now.duration_since(p) < REFRESH_MIN && b.usage.is_object() {
+                return b.usage.clone();
+            }
+        }
+        b.checked = Some(now);
+        let previous = b.path.clone();
+        let mut candidate = previous.clone();
+        let mut status = "retained".to_string();
+        let live = s.is_alive();
+        let interval = if previous.is_some() { REDISCOVER_BOUND } else { REDISCOVER_UNBOUND };
+        let due = prior.is_none() || b.discover_checked.is_none_or(|t| now.duration_since(t) >= interval);
+        if live && !due && !b.status.is_empty() {
+            status = b.status.clone();
+        }
+        let codex_sid = lock(&s.meta).codex_session_id.clone();
+        if live && due {
+            b.discover_checked = Some(now);
+            let pid = s.pty.as_ref().and_then(|p| p.pid()).map(i64::from).unwrap_or(0);
+            if pid > 0 {
+                let claimed: Vec<PathBuf> = mgr
+                    .all()
+                    .into_iter()
+                    .filter(|o| o.id != s.id && o.is_alive())
+                    .filter_map(|o| self.bound_path(&o.id))
+                    .collect();
+                let expected = if previous.is_some() { None } else { codex_sid.as_deref() };
+                match usage::discover_rollout(
+                    pid,
+                    &s.working_dir,
+                    &claimed,
+                    self.sessions_root.as_deref(),
+                    expected,
+                    usage::spawn_epoch_str(&s.created_at),
+                ) {
+                    Some(p) => {
+                        candidate = Some(p);
+                        status = "verified".into();
+                    }
+                    None => status = "last_known".into(),
+                }
+            }
+        }
+        let Some(cand) = candidate else { return unavailable() };
+
+        let flush = |b: &mut Binding, path: &PathBuf| {
+            let Some(t) = tracker else {
+                b.pending.insert(path.clone());
+                return;
+            };
+            let events = b.reader.take_events(path);
+            if !events.is_empty() {
+                if let Err(e) = t.ingest_codex_events(&s.id, &path.to_string_lossy(), &events, Some(&s.working_dir)) {
+                    tracing::warn!(target: "studio.codex_usage", "Codex usage ingest failed for {}: {e}", s.id);
+                    b.reader.restore_events(path, events);
+                    return;
+                }
+            }
+            b.pending.remove(path);
+        };
+
+        let switching = previous.as_ref().is_some_and(|p| *p != cand);
+        if switching {
+            let prev = previous.clone().unwrap_or_default();
+            let _ = b.reader.read(&prev, Some(&self.pricing));
+            flush(&mut b, &prev);
+        }
+        let mut data = b.reader.read(&cand, Some(&self.pricing));
+        let sid = data.get("session_id").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+        let mismatch = match (&sid, &codex_sid) {
+            (None, _) => true,
+            (Some(got), Some(want)) => !switching && got != want,
+            _ => false,
+        };
+        if mismatch {
+            b.path = None;
+            b.usage = Value::Null;
+            tracing::warn!(target: "studio.codex_usage", "Codex transcript identity mismatch for terminal {}", s.id);
+            return json!({"usage_available": false, "est_cost_usd": null});
+        }
+        b.path = Some(cand.clone());
+        if let Some(sid) = sid {
+            lock(&s.meta).codex_session_id = Some(sid);
+        }
+        if let Value::Object(m) = &mut data {
+            let cost = m.remove("estimated_cost_usd").unwrap_or(Value::Null);
+            m.insert("est_cost_usd".into(), cost);
+            let effort = lock(&s.meta).effort.clone();
+            m.insert("effort".into(), if effort.is_empty() { Value::Null } else { json!(effort) });
+            m.insert("binding_status".into(), json!(status));
+        }
+        b.status = status;
+        b.usage = data.clone();
+        flush(&mut b, &cand);
+        if tracker.is_some() {
+            for p in b.pending.clone() {
+                flush(&mut b, &p);
+            }
+        }
+        data
+    }
+
+    /// `/api/terminals/{id}/transcript` and the Remote v1 Codex messages.
+    pub fn transcript(&self, mgr: &PtyManager, s: &TerminalSession, tracker: Option<&UsageTracker>, before: Option<i64>, limit: i64, detail: &str) -> Value {
+        self.refresh(mgr, s, tracker);
+        let st = self.state(&s.id);
+        let (path, status) = {
+            let b = lock(&st);
+            (b.path.clone(), b.usage.get("binding_status").cloned().unwrap_or(Value::Null))
+        };
+        let sid = lock(&s.meta).codex_session_id.clone();
+        let Some(path) = path else {
+            return json!({"messages": [], "before": null, "has_more": false, "available": false});
+        };
+        let mut page = transcript::transcript_page(&path, before.map(|b| b.max(0) as u64), limit, detail);
+        if let Value::Object(m) = &mut page {
+            m.insert("session_id".into(), json!(sid));
+            m.insert("binding_status".into(), status);
+        }
+        page
+    }
+}

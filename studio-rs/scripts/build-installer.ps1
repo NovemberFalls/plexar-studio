@@ -2,12 +2,34 @@
 # Order matters: frontend -> release sidecar + CLI (the sidecar embeds frontend/dist) ->
 # copy both into app/binaries with the target triple -> tauri build (NSIS) -> copy to Downloads.
 # Native tools write progress to stderr; failures are caught by $LASTEXITCODE.
+# -SkipFrontend: embed the existing frontend/dist (when the frontend lane does not build).
+param([switch]$SkipFrontend)
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $triple = "x86_64-pc-windows-msvc"
-Push-Location "$root/frontend"; npm run build; if ($LASTEXITCODE) { throw "frontend build failed" }; Pop-Location
+if ($SkipFrontend) {
+    if (-not (Test-Path "$root/frontend/dist/index.html")) { throw "-SkipFrontend: frontend/dist/index.html is missing" }
+    Write-Host "Frontend: -SkipFrontend, embedding the existing frontend/dist as-is"
+} else {
+    Push-Location "$root/frontend"; npm run build; if ($LASTEXITCODE) { throw "frontend build failed" }; Pop-Location
+}
 Push-Location $root
-cargo build --release -p studio-server -p studio-cli; if ($LASTEXITCODE) { throw "sidecar build failed" }
+# Dictation: whisper.cpp needs cmake and libclang at build time. STUDIO_WHISPER_TOOLS may
+# name a Python venv holding the `cmake` and `libclang` pip packages; otherwise cmake on
+# PATH plus LIBCLANG_PATH are used. Without them the sidecar ships with dictation
+# reporting "not available in this build".
+$features = @()
+if ($env:STUDIO_WHISPER_TOOLS) {
+    $env:PATH = "$env:STUDIO_WHISPER_TOOLS\Scripts;$env:PATH"
+    $env:LIBCLANG_PATH = "$env:STUDIO_WHISPER_TOOLS\Lib\site-packages\clang\native"
+}
+if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -and (Test-Path "$env:LIBCLANG_PATH\libclang.dll")) {
+    $features = @("--features", "studio-server/whisper")
+    Write-Host "Dictation: building with whisper.cpp (CPU)"
+} else {
+    Write-Host "Dictation: cmake/libclang not found; the sidecar will report dictation unavailable"
+}
+cargo build --release -p studio-server -p studio-cli @features; if ($LASTEXITCODE) { throw "sidecar build failed" }
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null
 Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binaries/plexar-studio-rust-server-$triple.exe" -Force
 Copy-Item "$root/target/release/plexar-studio-cli.exe" "$root/app/binaries/plexar-studio-cli-$triple.exe" -Force

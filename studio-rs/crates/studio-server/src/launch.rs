@@ -133,8 +133,30 @@ impl Default for LaunchRequest {
     }
 }
 
+/// The local-provider registry seen from a launch (implemented by
+/// `providers::Providers`; BLOCKING calls, the build runs on the blocking pool).
+pub trait LocalProviders: Send + Sync {
+    /// `ANTHROPIC_BASE_URL` for the claude CLI (session-scoped shim URL), or None.
+    fn base_url(&self, provider_id: &str, terminal_id: &str) -> Option<String>;
+    /// The engine's own OpenAI surface (`.../v1`) for codex, or None.
+    fn openai_base_url(&self, provider_id: &str) -> Option<String>;
+    /// The credential; None = none needed.
+    fn auth_token(&self, provider_id: &str) -> Option<String>;
+    /// The window the provider published for this model (loaded wins over max).
+    fn context_window(&self, model_id: &str) -> Option<i64>;
+}
+
+/// Python `resolve_local_output_reservation`: a quarter of the window,
+/// floored at 1024, capped at 8000. None when the window is unknown.
+pub fn local_output_reservation(window: Option<i64>) -> Option<i64> {
+    window.filter(|w| *w > 0).map(|w| (w / 4).clamp(1024, 8000))
+}
+
+
 /// Everything the build reads from outside the request.
 pub struct LaunchCtx {
+    /// The local-provider registry (None: every local id is unknown).
+    pub local: Option<std::sync::Arc<dyn LocalProviders>>,
     pub terminal_id: String,
     pub spawn_token: String,
     pub port: u16,
@@ -201,8 +223,9 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
 
     let model = req.model.as_str();
     let mut openrouter_key: Option<String> = None;
-    // Filled by the local-provider branch once the registry exists (M6).
-    let local_model_id: Option<String> = None;
+    let mut local_model_id: Option<String> = None;
+    let mut local_provider_id: Option<String> = None;
+    let mut local_base_url: Option<String> = None;
     let mut plexar_model: Option<String> = None;
     match provider {
         "openrouter" => {
@@ -233,9 +256,15 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
             if !LOCAL_PROVIDER_ID_RE.is_match(pid) {
                 return r(format!("Invalid local provider id: {}", py_repr(pid)));
             }
-            // The local-provider registry is ported in M6; until then every id is unknown,
-            // which is the same refusal Python gives for an id it does not know.
-            return r(format!("Unknown or non-local provider id: {}", py_repr(pid)));
+            let url = ctx.local.as_ref().and_then(|l| {
+                if harness == "codex" { l.openai_base_url(pid) } else { l.base_url(pid, &ctx.terminal_id) }
+            });
+            let Some(url) = url else {
+                return r(format!("Unknown or non-local provider id: {}", py_repr(pid)));
+            };
+            local_base_url = Some(url);
+            local_provider_id = Some(pid.to_string());
+            local_model_id = Some(mid.to_string());
         }
         _ => match harness {
             "shell" => {}
@@ -384,6 +413,21 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
         }
     }
 
+    if let (Some(pid), Some(mid), Some(url)) = (&local_provider_id, &local_model_id, &local_base_url) {
+        let token = ctx.local.as_ref().and_then(|l| l.auth_token(pid)).unwrap_or_else(|| "local".into());
+        if harness == "codex" {
+            set(&mut env, CODEX_LOCAL_KEY_ENV, token);
+        } else {
+            let window = ctx.local.as_ref().and_then(|l| l.context_window(mid));
+            set(&mut env, "ANTHROPIC_BASE_URL", url.clone());
+            set(&mut env, "ANTHROPIC_AUTH_TOKEN", token);
+            set(&mut env, "ANTHROPIC_API_KEY", String::new());
+            set(&mut env, "ANTHROPIC_MODEL", mid.clone());
+            set(&mut env, "ANTHROPIC_SMALL_FAST_MODEL", mid.clone());
+            set(&mut env, "CLAUDE_CODE_MAX_OUTPUT_TOKENS", local_output_reservation(window).unwrap_or(8000).to_string());
+        }
+    }
+
     // ---- argv ----
     let mut argv: Vec<String> = match harness {
         "shell" => ctx.shell_cmd.clone(),
@@ -401,6 +445,24 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
                 ] {
                     a.push("-c".into());
                     a.push(c.into());
+                }
+            } else if let (Some(pid), Some(url)) = (&local_provider_id, &local_base_url) {
+                for c in [
+                    format!("model_provider={pid}"),
+                    format!("model_providers.{pid}.name={pid}"),
+                    format!("model_providers.{pid}.base_url={url}"),
+                    format!("model_providers.{pid}.env_key={CODEX_LOCAL_KEY_ENV}"),
+                    format!("model_providers.{pid}.wire_api=responses"),
+                ] {
+                    a.push("-c".into());
+                    a.push(c);
+                }
+                let window = local_model_id.as_deref().and_then(|m| ctx.local.as_ref().and_then(|l| l.context_window(m)));
+                if let Some(w) = window.filter(|w| *w > 0) {
+                    a.extend(["-c".into(), format!("model_context_window={w}")]);
+                    if let Some(o) = local_output_reservation(Some(w)) {
+                        a.extend(["-c".into(), format!("model_max_output_tokens={o}")]);
+                    }
                 }
             }
             a
@@ -496,6 +558,8 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
         "shell".to_string()
     } else if provider == "openrouter" {
         req.provider_model.clone()
+    } else if let Some(m) = &local_model_id {
+        m.clone()
     } else {
         model.to_string()
     };
@@ -605,6 +669,7 @@ mod tests {
 
     fn ctx() -> LaunchCtx {
         LaunchCtx {
+            local: None,
             terminal_id: "abcd1234".into(),
             spawn_token: "tok".into(),
             port: 8520,

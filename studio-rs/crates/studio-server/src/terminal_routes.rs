@@ -175,6 +175,9 @@ pub async fn spawn_session(
             return Err(SpawnFailure::Spend(payload));
         }
     }
+    if let Some(m) = mgr.codex_local_refusal(&req).await {
+        return Err(SpawnFailure::Refused(m));
+    }
     let m2 = mgr.clone();
     let res = tokio::task::spawn_blocking(move || m2.create_terminal_with(&req, cols, rows, parent_id, orch)).await;
     let session = match res {
