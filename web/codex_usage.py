@@ -119,7 +119,9 @@ def _same_directory(a, b):
 # and from the sync usage route, starving the event loop until the Tauri
 # watchdog gave up on /api/version and killed the sidecar with every session in
 # it. No periodic path may call it again.
-_DISCOVER_SLACK_S = 60.0            # clock skew between created_at and the CLI's first write
+# No slack (QA M8 F3): created_at is stamped BEFORE the CLI starts, on the same clock, so
+# the previous pane's rollout (last written 32 s earlier) must not fall inside the window.
+_DISCOVER_SLACK_S = 0.0
 _DISCOVER_FALLBACK_WINDOW_S = 24 * 60 * 60
 _DISCOVER_MAX_DAYS = 31
 # Only the expected-id search walks history: `codex resume <id>` attaches to a
@@ -191,7 +193,7 @@ def discover_rollout(pid: int, cwd: str, claimed_paths=(), sessions_root=None,
     A candidate is a ``rollout-*.jsonl`` whose first record is a ``session_meta``
     for a user (not subagent) CLI thread in ``cwd``, which no other live pane has
     claimed, and which was created or last written at or after ``spawned_at``
-    (epoch seconds) less a minute of slack. With no ``spawned_at`` the window is
+    (epoch seconds), with no slack. With no ``spawned_at`` the window is
     the last 24 hours.
 
     ``expected_session_id`` wins outright when given, **including outside that

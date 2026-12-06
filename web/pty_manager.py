@@ -378,6 +378,14 @@ def normalize_cli_title(raw: Optional[str]) -> Optional[str]:
     value = value[:120]
     if value.casefold() in ("claude", "codex"):
         return None
+    # Conhost's first title is the launched exe's PATH (QA M8): a title whose
+    # basename, minus .exe, names the CLI is the binary, not a label. Seeding it
+    # would make the CLI's real default title look like a rename.
+    base = re.split(r"[\\/]", value)[-1].casefold()
+    if base.endswith(".exe"):
+        base = base[:-4]
+    if base in ("claude", "codex"):
+        return None
     return value
 
 
@@ -622,10 +630,40 @@ class TerminalSession:
     # Every transcript id this pane has held. Other panes may not re-lock onto one
     # (see _rediscover_jsonl).
     jsonl_ids_held: set = field(default_factory=set)
+    # Wall-clock time a submitted `/resume` line was typed into this pane, the only
+    # evidence that the pane may leave its own transcript (QA M8 F1). Typed input
+    # alone never is: a prompt typed before the CLI writes its file is just a prompt.
+    resume_typed_at: Optional[float] = None
+    _input_line: str = ""
     cli_title: Optional[str] = None  # last CLI-side title observed, from either channel
     _cli_title_checked: float = 0.0  # monotonic throttle stamp for _refresh_cli_title
     _jsonl_title: Optional[str] = None  # last custom-title read from the transcript
     live_model: Optional[str] = None  # model adopted from the CLI's own transcript after a /model switch
+
+    def stamp_user_input(self, text) -> None:
+        """Track the line being typed; a submitted `/resume` records resume_typed_at.
+
+        Bracketed-paste markers and other CSI sequences are stripped. Only the
+        submitted line's first word counts, with a 4+ character prefix of
+        ``/resume`` (the CLI matches commands by prefix).
+        """
+        if isinstance(text, (bytes, bytearray)):
+            text = bytes(text).decode("utf-8", errors="replace")
+        text = _CSI_RE.sub("", text)
+        for ch in text:
+            if ch in "\r\n":
+                words = self._input_line.split()
+                word = words[0] if words else ""
+                if len(word) >= 4 and "/resume".startswith(word):
+                    self.resume_typed_at = time.time()
+                self._input_line = ""
+            elif ch in "\x7f\x08":
+                self._input_line = self._input_line[:-1]
+            elif ch >= " ":
+                self._input_line = (self._input_line + ch)[-256:]
+
+
+_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def _resolve_max_sessions() -> int:
@@ -901,6 +939,9 @@ class PtyManager:
         self.sessions: dict[str, TerminalSession] = {}
         self._lock = threading.Lock()  # Protects sessions dict and PID file
         self._pty_executor = ThreadPoolExecutor(max_workers=64)
+        # Every codex rollout any pane in this process was bound to, path -> pane id.
+        # An ended pane's rollout stays claimed (QA M8 F3).
+        self._codex_ever_bound: dict[str, str] = {}
         self._state_ticker_task: Optional[asyncio.Task] = None
         # Resolved per instance, at construction, from the port this process will
         # serve. Read here rather than at class-definition time so a test (or the
@@ -2092,21 +2133,23 @@ class PtyManager:
         # leaving the locked file permanently stale (bug #15 family). Detect
         # that: session produced PTY output recently, yet the locked file
         # hasn't been written in a long stretch → unlock and re-discover.
+        # A known id is the pane's transcript. It is left ONLY on positive evidence
+        # of an in-terminal /resume (QA M8 F1): a typed `/resume` after which the
+        # file has not been written. Typed input alone, or another file being
+        # written more recently, is not evidence -- another app's live sessions in
+        # the same project are invisible to our claimed set.
+        resume_at = getattr(session, "resume_typed_at", None)
         if session.claude_session_id:
             self._note_jsonl_held(session)
             path = os.path.join(jsonl_dir, f"{session.claude_session_id}.jsonl")
-            if os.path.isfile(path):
-                if not self._jsonl_is_stale(session, path):
-                    return path
-                fresher = self._rediscover_jsonl(session, jsonl_dir)
+            exists = os.path.isfile(path)
+            if resume_at is not None and (not exists or self._jsonl_is_stale(session, path)):
+                fresher = self._follow_resume(session, jsonl_dir)
                 if fresher:
                     return fresher
-                return path  # stale but nothing better — keep it
-            elif getattr(session, "session_id_assigned", False) and \
-                    getattr(session, "last_user_input_time", 0.0) <= 0:
-                # Nothing written yet under the id we assigned. Only a user who has
-                # typed (an in-terminal /resume before chatting) is a reason to look
-                # for some other file; output alone never is.
+            if exists:
+                return path
+            if getattr(session, "session_id_assigned", False) or resume_at is None:
                 return None
 
         if not os.path.isdir(jsonl_dir):
@@ -2138,10 +2181,9 @@ class PtyManager:
         # in-terminal /resume). Output alone is not enough -- every fresh pane prints a
         # banner, and measured 2026-09-30 a fresh, never-prompted pane claimed the
         # transcript of a Claude Code session running OUTSIDE Studio in the same repo.
-        resumed = getattr(session, "resumed_at_spawn", False) or \
-            getattr(session, "last_user_input_time", 0.0) > 0
+        resumed = getattr(session, "resumed_at_spawn", False) or resume_at is not None
         if session.last_output_time > 0 and resumed:
-            found = self._rediscover_jsonl(session, jsonl_dir)
+            found = self._follow_resume(session, jsonl_dir)
             if found:
                 logger.info(
                     "Discovered JSONL (resume fallback): %s for terminal %s",
@@ -2156,25 +2198,49 @@ class PtyManager:
     _JSONL_STALE_SECONDS = 180.0
 
     def _jsonl_is_stale(self, session, path: str) -> bool:
-        if session.last_output_time <= 0:
-            return False  # no output activity recorded — nothing to compare against
+        """True when a `/resume` was typed and the pane's file was not written since.
+
+        Output without a transcript write is NOT evidence (a --resume banner, a
+        long tool call's spinner), and neither is typed input that is not a
+        `/resume`: both re-locked two panes onto each other's transcripts
+        (measured 2026-10-04, and again in QA M8).
+        """
+        typed = getattr(session, "resume_typed_at", None)
+        if typed is None:
+            return False
         try:
-            file_age = time.time() - os.path.getmtime(path)
+            return os.path.getmtime(path) <= typed
         except OSError:
             return True
-        output_age = time.monotonic() - session.last_output_time
-        if not (output_age < self._JSONL_STALE_SECONDS and file_age > self._JSONL_STALE_SECONDS):
-            return False
-        # Output without a transcript write is NOT evidence of an in-terminal /resume
-        # on its own: a pane spawned with --resume prints its banner over a file last
-        # written days ago, and a long tool call animates a spinner for minutes.
-        # Measured 2026-10-04: both shapes re-locked, and two panes in one repo ended
-        # up holding each other's transcript (names, tokens and cost swapped). A
-        # /resume is typed, so require input NEWER than the file's last write.
-        typed = getattr(session, "last_user_input_time", 0.0)
-        return typed > 0 and (time.monotonic() - typed) < file_age
 
-    def _rediscover_jsonl(self, session, jsonl_dir: str) -> str | None:
+    def _follow_resume(self, session, jsonl_dir: str) -> str | None:
+        """Re-lock after a /resume. With a typed `/resume`, a candidate needs positive
+        evidence: it was CREATED after the /resume, or its custom-title equals the
+        pane's current terminal title. Recency alone never qualifies. Spawned with
+        --continue (no typed /resume), the most recently written unclaimed file."""
+        at = getattr(session, "resume_typed_at", None)
+        if at is None:
+            return self._rediscover_jsonl(session, jsonl_dir)
+        osc = normalize_cli_title(getattr(getattr(session, "tracker", None), "osc_title", None))
+
+        def evidence(full: str, _mtime: float) -> bool:
+            try:
+                info = os.stat(full)
+                birth = getattr(info, "st_birthtime", None)
+                if birth is None and os.name == "nt":
+                    birth = info.st_ctime
+                if birth is not None and birth >= at:
+                    return True
+            except OSError:
+                return False
+            if osc:
+                from jsonl_watcher import latest_custom_title
+                return latest_custom_title(full) == osc
+            return False
+
+        return self._rediscover_jsonl(session, jsonl_dir, evidence)
+
+    def _rediscover_jsonl(self, session, jsonl_dir: str, evidence=None) -> str | None:
         """Find the JSONL the session is actually writing to after a /resume.
 
         Candidates: recently-modified files in the project dir NOT claimed by any
@@ -2210,7 +2276,8 @@ class PtyManager:
                 continue
             # Only files written very recently qualify — the live conversation
             # file is updated continuously while the session produces output.
-            if time.time() - mtime < self._JSONL_STALE_SECONDS and mtime > best_mtime:
+            if time.time() - mtime < self._JSONL_STALE_SECONDS and mtime > best_mtime \
+                    and (evidence is None or evidence(full, mtime)):
                 best, best_mtime = full, mtime
         if best:
             new_id = os.path.basename(best)[:-6]
@@ -2315,12 +2382,19 @@ class PtyManager:
                 if not isinstance(pid, int):
                     pid = getattr(getattr(session.pty, "_pi", None), "dwProcessId", None)
                 if isinstance(pid, int) and pid > 0:
-                    claimed = [other.codex_rollout_path for other in self.sessions.values()
-                               if other.id != session.id and other.alive and other.codex_rollout_path]
+                    expected = None if previous_path else session.codex_session_id
+                    ever = self.__dict__.setdefault("_codex_ever_bound", {})
+                    for other in self.sessions.values():
+                        if other.codex_rollout_path:
+                            ever[other.codex_rollout_path] = other.id
+                    # An ended pane's rollout stays claimed against every other pane
+                    # (QA M8 F3), unless an exact `codex resume <id>` is being searched.
+                    claimed = [] if expected is not None else [
+                        p for p, owner in ever.items() if owner != session.id]
                     # created_at is an ISO-8601 UTC string; discovery wants epoch
                     # seconds, and None there means "search the last 24 h".
                     path = discover_rollout(pid, session.working_dir, claimed,
-                                            expected_session_id=None if previous_path else session.codex_session_id,
+                                            expected_session_id=expected,
                                             spawned_at=spawn_epoch(getattr(session, "created_at", None)))
                     if path:
                         candidate_path = str(path)
@@ -2625,6 +2699,7 @@ class PtyManager:
         session = self.sessions.get(terminal_id)
         if not session or not session.alive:
             return False
+        session.stamp_user_input(data)
         async with session.write_lock:
             loop = asyncio.get_event_loop()
 

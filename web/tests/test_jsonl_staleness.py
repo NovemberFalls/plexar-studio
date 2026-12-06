@@ -43,7 +43,7 @@ def test_fresh_file_not_stale(tmp_path):
 def test_stale_file_with_recent_output_detected(tmp_path):
     mgr = _manager_with_sessions({})
     s = _fake_session("t1", "aaa", last_output_offset=2.0)
-    s.last_user_input_time = time.monotonic() - 30.0  # typed after the last write
+    s.resume_typed_at = time.time() - 30.0  # a /resume typed after the last write
     f = tmp_path / "aaa.jsonl"
     _touch(f, age_seconds=600)
     assert mgr._jsonl_is_stale(s, str(f)) is True
@@ -58,9 +58,13 @@ def test_output_without_typing_is_never_stale(tmp_path):
     never_typed = _fake_session("t1", "aaa", last_output_offset=2.0)
     never_typed.last_user_input_time = 0.0
     assert mgr._jsonl_is_stale(never_typed, str(f)) is False
-    # Typed, but BEFORE the file's last write: a long tool call, not a /resume.
+    # Typed (not a /resume): a prompt is never evidence.
+    prompted = _fake_session("t1", "aaa", last_output_offset=2.0)
+    prompted.last_user_input_time = time.monotonic() - 30.0
+    assert mgr._jsonl_is_stale(prompted, str(f)) is False
+    # A /resume typed BEFORE the file's last write: the file moved since.
     typed_earlier = _fake_session("t1", "aaa", last_output_offset=2.0)
-    typed_earlier.last_user_input_time = time.monotonic() - 900.0
+    typed_earlier.resume_typed_at = time.time() - 900.0
     assert mgr._jsonl_is_stale(typed_earlier, str(f)) is False
 
 
@@ -193,6 +197,12 @@ def test_in_terminal_resume_after_typing_still_claims(tmp_path, monkeypatch):
     s.resumed_at_spawn = False
     s.last_user_input_time = time.monotonic()
     mgr = _manager_with_sessions({"t1": s})
+    # A typed prompt is no longer evidence (QA M8 F1); only a typed /resume is,
+    # and then the candidate needs positive evidence (see test_transcript_binding).
+    assert mgr._get_jsonl_path(s) is None
+    s.resume_typed_at = time.time() - 60
+    s.tracker = types.SimpleNamespace(osc_title="Resumed Chat")
+    (d / "resumed.jsonl").write_text('{"type":"custom-title","customTitle":"Resumed Chat"}' + chr(10))
     assert mgr._get_jsonl_path(s) == str(d / "resumed.jsonl")
 
 
