@@ -487,3 +487,15 @@ describe("RemoteSettings — device list hygiene", () => {
     expect(screen.getByTestId("revoke-dv_old")).toBeInTheDocument();
   });
 });
+
+describe("RemoteSettings — folded setup", () => {
+  it("drops the step number from the pairing title when steps 1 and 2 are folded away", async () => {
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
+    render(<RemoteSettings {...makeSettingsProps()} />);
+    await waitFor(() => expect(screen.queryByTestId("remote-loading")).toBeNull());
+    if (!screen.queryByTestId("card-reach")) {
+      expect(screen.queryByText("3 · Pair a device")).toBeNull();
+      expect(screen.getByText("Pair a device", { selector: "span,div,h2,h3" })).toBeTruthy();
+    }
+  });
+});

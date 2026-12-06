@@ -346,7 +346,7 @@ const UNAVAILABLE_ACTIONS: Record<string, string> = {
     "Local-engine reporting comes from Plexar. If it is running, check COCKPIT_PLEXAR_URL.",
   forbidden:
     "Engine and gateway totals cover the whole rig, so they cannot be narrowed to one guest identity. An owner key on this machine would read them; the credential itself is fine.",
-  unauthorized: "Set or correct COCKPIT_PLEXAR_KEY, then reopen this tab.",
+  unauthorized: "Set or correct the Plexar key in Settings > Keys, then reopen this tab.",
   bad_response: "Something answered on Plexar's address but did not speak its protocol.",
 };
 

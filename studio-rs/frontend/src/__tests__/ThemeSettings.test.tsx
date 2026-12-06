@@ -284,3 +284,13 @@ describe("ThemeSettings", () => {
     expect(pointer).toHaveTextContent("Design tokens");
   });
 });
+
+describe("palette swatches", () => {
+  it("fill from the shipped palette when the theme list carries only id/label/group", () => {
+    themeApi = makeTheme();
+    themeApi.themes = [{ id: "va-night", label: "Visual Assist Night", group: "dark" }];
+    render(<ThemeSettings {...makeShell()} />);
+    const sw = screen.getByTestId("palette-swatch-va-night-bg");
+    expect(sw.style.background.replace(/\s/g, "")).toContain("rgb(26,26,26)");
+  });
+});

@@ -195,17 +195,37 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
         </button>
       </div>
       {src ? (
-        <iframe
-          ref={frameRef}
-          title="Orchestration run"
-          src={src}
-          sandbox="allow-scripts allow-same-origin"
-          onLoad={() => setReady(true)}
-          className="flex-1 min-h-0 w-full"
-          style={{ border: "none", background: "var(--cc-bg)", pointerEvents: dragging ? "none" : "auto" }}
-        />
+        <div className="flex-1 min-h-0 w-full" style={{ position: "relative", background: "var(--cc-bg)" }}>
+          {/* The frame is the framework's own page and paints white until it has
+              loaded (or when it fails to). Keep it invisible until then so the dock
+              never flashes an unthemed panel inside the themed UI. */}
+          {!ready && (
+            <div
+              data-testid="run-dock-loading"
+              className="flex items-center justify-center"
+              style={{ position: "absolute", inset: 0, fontSize: 12, color: "var(--cc-muted)", background: "var(--cc-bg)" }}
+            >
+              Loading the run view…
+            </div>
+          )}
+          <iframe
+            ref={frameRef}
+            title="Orchestration run"
+            src={src}
+            sandbox="allow-scripts allow-same-origin"
+            onLoad={() => setReady(true)}
+            className="w-full h-full"
+            style={{
+              border: "none",
+              background: "var(--cc-bg)",
+              colorScheme: "dark",
+              opacity: ready ? 1 : 0,
+              pointerEvents: dragging ? "none" : "auto",
+            }}
+          />
+        </div>
       ) : (
-        <div className="flex-1 flex items-center justify-center" style={{ fontSize: 12, color: "var(--cc-muted)" }}>
+        <div className="flex-1 flex items-center justify-center" data-testid="run-dock-empty" style={{ fontSize: 12, color: "var(--cc-muted)", background: "var(--cc-bg)" }}>
           {base ? "Focus a session to see its orchestration run." : "Plexar-Framework is not reachable."}
         </div>
       )}

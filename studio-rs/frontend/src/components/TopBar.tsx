@@ -466,8 +466,8 @@ export default function TopBar({
             color: localEnabled ? "var(--cc-accent, var(--accent))" : "var(--cc-dim, var(--text-secondary))",
             border: localEnabled ? "1px solid var(--border-color)" : "none",
           }}
-          title="Local model broker — queue & metrics"
-          aria-label="Local broker queue and metrics"
+          title="Local model engine — live activity"
+          aria-label="Local engine live activity"
           aria-expanded={localOpen}
           aria-haspopup="dialog"
         >
@@ -495,7 +495,7 @@ export default function TopBar({
             <div className="fixed inset-0 z-40" onClick={() => setLocalOpen(false)} aria-hidden="true" />
             <div
               role="dialog"
-              aria-label="Local broker"
+              aria-label="Local engine"
               className="absolute right-0 mt-1 rounded-lg z-50"
               style={{
                 width: 340,
@@ -514,7 +514,7 @@ export default function TopBar({
                 }}
               >
                 <span className="text-[11px] uppercase tracking-wider" style={{ color: "var(--text-secondary)", fontWeight: 600 }}>
-                  Local Broker
+                  Local Engine
                 </span>
                 <button
                   onClick={() => setLocalEnabled?.((v) => !v)}
@@ -550,7 +550,7 @@ export default function TopBar({
                     }}
                   />
                   {localStatus.compatible ? (
-                    <span>lane broker · {localStatus.url}</span>
+                    <span>connected · {localStatus.url}</span>
                   ) : localStatus.reachable ? (
                     <span>
                       {localStatus.service === "lmstudio" ? "LM Studio" :
@@ -558,7 +558,7 @@ export default function TopBar({
                        localStatus.service === "ollama" ? "Ollama" :
                        localStatus.service === "openai-compatible" ? "an OpenAI-compatible server" :
                        "an unknown service"}
-                      {" at "}{localStatus.url} — not the lane broker
+                      {" at "}{localStatus.url}
                     </span>
                   ) : (
                     <span>nothing answering at {localStatus.url}</span>
@@ -597,8 +597,8 @@ export default function TopBar({
               ) : localEnabled && localStatus && !localStatus.compatible ? (
                 <div className="text-xs" style={{ color: "var(--text-muted)", padding: "10px 12px", lineHeight: 1.5 }}>
                   {localStatus.reachable
-                    ? "The connected service is not the lane broker — open Local Broker for details."
-                    : "Nothing answering at the broker URL — open Local Broker for details."}
+                    ? "The connected service did not report live activity — open Engine for details."
+                    : "Nothing answering at the provider URL — open Engine for details."}
                 </div>
               ) : localEnabled ? (
                 <div className="text-xs" style={{ color: "var(--text-muted)", padding: "10px 12px" }}>
@@ -622,7 +622,7 @@ export default function TopBar({
                     fontWeight: 600,
                   }}
                 >
-                  Open Local Broker — config &amp; reporting →
+                  Open Engine — config &amp; reporting →
                 </button>
               )}
             </div>

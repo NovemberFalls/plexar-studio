@@ -414,4 +414,11 @@ describe("LocalEnginePanel — a refusal is not a crash", () => {
     await screen.findByText(/guest key/i);
     expect(screen.queryByText(/COCKPIT_PLEXAR_URL/)).not.toBeInTheDocument();
   });
+
+  it("points an unauthorized key at Settings > Keys, not an env var", async () => {
+    mockRoutes({ reports: { available: false, reason: "unauthorized" } });
+    render(<LocalEnginePanel range="7d" />);
+    expect(await screen.findByText(/Settings > Keys/)).toBeInTheDocument();
+    expect(screen.queryByText(/COCKPIT_PLEXAR_KEY/)).not.toBeInTheDocument();
+  });
 });

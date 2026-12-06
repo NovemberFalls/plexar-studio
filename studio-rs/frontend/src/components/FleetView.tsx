@@ -46,6 +46,10 @@ export interface FleetModelStats {
 
 export interface FleetDailyUsage {
   est_cost_usd?: number | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cache_creation_tokens?: number | null;
   by_model?: Record<string, FleetModelStats>;
 }
 
@@ -88,6 +92,22 @@ function fmtCost(n: unknown): string {
 function fmtTokensFull(n: unknown): string {
   const num = Number(n) || 0;
   return num.toLocaleString("en-US");
+}
+
+/** Today's total tokens from the /api/usage/daily rollup: input + output +
+ *  cache read + cache write, the same four columns `est_cost_usd` is priced
+ *  over. Null when no rollup has arrived (never a fabricated 0). This is the
+ *  ONE definition the status strip and the Fleet "Tokens" card share; Fleet
+ *  used to sum live sessions' lifetime totals beside "Spend today" (QA D4). */
+export function dailyTotalTokens(daily: FleetDailyUsage | null | undefined): number | null {
+  if (!daily) return null;
+  const parts = [
+    daily.input_tokens,
+    daily.output_tokens,
+    daily.cache_read_tokens,
+    daily.cache_creation_tokens,
+  ].filter((n): n is number => typeof n === "number" && isFinite(n));
+  return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
 }
 
 /** Map an activityState/status value to the shared focus-glow state vocabulary. */
@@ -461,10 +481,10 @@ export default function FleetView({
   const safeUsageByTerminal = usageByTerminal || {};
   const safeWorkflowsByTerminal = workflowsByTerminal || {};
   const todayCost = dailyUsage?.est_cost_usd;
+  const todayTokens = dailyTotalTokens(dailyUsage);
 
   // ---- summary metrics (derived, no new fetching) ----
   const usageEntries = Object.values(safeUsageByTerminal);
-  const totalTokens = usageEntries.reduce((sum, u) => sum + (Number(u?.total_tokens) || 0), 0);
   const totalThroughput = usageEntries.reduce((sum, u) => sum + (Number(u?.tokensPerSec) || 0), 0);
 
   const byModelEntries = Object.entries(dailyUsage?.by_model || {});
@@ -570,8 +590,8 @@ export default function FleetView({
         >
           <SummaryCard label="Spend today" value={fmtCost(todayCost)} />
           <SummaryCard
-            label="Tokens"
-            value={fmtTokensFull(totalTokens || totalInTokens + totalOutTokens)}
+            label="Tokens today"
+            value={todayTokens === null ? "—" : fmtTokensFull(todayTokens)}
             sub={
               totalInTokens || totalOutTokens
                 ? `${fmtTokens(totalInTokens)} in · ${fmtTokens(totalOutTokens)} out`

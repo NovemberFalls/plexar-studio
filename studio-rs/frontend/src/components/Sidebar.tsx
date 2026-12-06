@@ -1142,9 +1142,9 @@ export default function Sidebar({
                 Welcome to Plexar Studio
               </p>
               <ul className="space-y-2 text-xs" style={{ color: "var(--cc-dim)" }}>
-                <li>• Run multiple Claude Code sessions side-by-side</li>
+                <li>• Run Claude Code, Codex and Plexar Harness sessions side-by-side</li>
                 <li>• Organize by project folder with git status</li>
-                <li>• Up to 8 sessions, default layout of 4</li>
+                <li>• Up to 8 panes per page, as many sessions as you like</li>
               </ul>
               <button
                 onClick={onNew}

@@ -19,7 +19,7 @@ import { useToast, ToastContainer } from "./components/Toast";
 import { toggleDictation, cancelDictation, useDictationState } from "./hooks/useDictation";
 import OnboardingModal from "./components/OnboardingModal";
 import BridgeModal from "./components/BridgeModal";
-import FleetView from "./components/FleetView";
+import FleetView, { dailyTotalTokens } from "./components/FleetView";
 // One boundary PER full-area view. The root ErrorBoundary in main.jsx is
 // full-screen and never resets, so a fault in any one view took the whole
 // product AND then blamed every view visited afterwards. See ViewBoundary.
@@ -35,7 +35,8 @@ import { computeEndEvents, computePauseEvents, formatEndEventToast, buildBusyTer
 import MailboxOverlay from "./components/MailboxOverlay";
 // Redesigned shell chrome (design handoff "Workspace — the approved shell").
 import Rail from "./components/shell/Rail";
-import CommandBar from "./components/shell/CommandBar";
+import CommandBar, { CommandPalette } from "./components/shell/CommandBar";
+import type { PaletteCommand } from "./components/shell/CommandBar";
 import LaneStrip from "./components/shell/LaneStrip";
 import Inspector from "./components/shell/Inspector";
 import StatusStrip from "./components/shell/StatusStrip";
@@ -2174,15 +2175,12 @@ export default function App() {
 
   const zoomReset = useCallback(() => applyZoom(DEFAULT_ZOOM), [applyZoom]);
 
-  /** Ctrl+K command palette. The palette itself is a later phase; for now this
-   *  focuses the Projects filter, which is the searchable surface that exists. */
-  const openPalette = useCallback(() => {
-    setSidebarOpen(true);
-    requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>("[data-sidebar-filter]");
-      if (el) el.focus();
-    });
-  }, []);
+  /** Ctrl+K command palette: jump to a session, open a view, start a session.
+   *  It used to only focus the Projects filter, which is not rendered outside
+   *  the workspace and so visibly did nothing (QA D3). */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
 
   // Dictation: the pane focused NOW is the target, resolved at record start.
   const dictationDeps = useCallback(() => ({
@@ -2687,16 +2685,7 @@ export default function App() {
    *  cache_read_tokens / cache_creation_tokens and est_cost_usd — there is no
    *  `total_tokens` field, so the total is summed here. Stays null (rendered
    *  "—") when no rollup has arrived, rather than reporting a fabricated 0. */
-  const todayTokens = useMemo(() => {
-    if (!dailyUsage) return null;
-    const parts = [
-      dailyUsage.input_tokens,
-      dailyUsage.output_tokens,
-      dailyUsage.cache_read_tokens,
-      dailyUsage.cache_creation_tokens,
-    ].filter((n) => typeof n === "number" && isFinite(n));
-    return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
-  }, [dailyUsage]);
+  const todayTokens = useMemo(() => dailyTotalTokens(dailyUsage), [dailyUsage]);
 
   /**
    * Adapt the git payload for the Inspector, and normalize the LOOKUP KEY.
@@ -3123,9 +3112,27 @@ export default function App() {
               );
   };
 
+  const paletteCommands: PaletteCommand[] = [
+    ...sessions.map((s) => ({
+      id: `session:${s.id}`,
+      label: s.name || String(s.id),
+      hint: "session",
+      run: () => { setActiveSection("work"); selectSession(s.id); },
+    })),
+    { id: "new-session", label: "New session", hint: "Ctrl Shift N", run: () => setShowNewDialog(true) },
+    ...Object.entries(SECTION_TITLES).map(([key, title]) => ({
+      id: `view:${key}`,
+      label: `Go to ${title}`,
+      hint: "view",
+      run: () => setActiveSection(key),
+    })),
+    { id: "toggle-projects", label: "Toggle Projects drawer", hint: "Ctrl Shift E", run: () => setSidebarOpen((p) => !p) },
+  ];
+
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden relative" style={{ background: "var(--cc-bg)" }}>
         <AppBackground />
+        <CommandPalette open={paletteOpen} onClose={closePalette} commands={paletteCommands} />
         {/* The rail is now FULL HEIGHT and the command bar / status strip live
             inside the content column to its right — the redesigned shell. */}
         <div className="relative z-10 flex h-full min-h-0">

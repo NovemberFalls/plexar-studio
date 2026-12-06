@@ -1,3 +1,4 @@
+import { fmtCount, fmtCost } from "../reports/format";
 import { Minus, Plus, FlipHorizontal2, ChevronLeft, ChevronRight } from "lucide-react";
 
 function fmt(value: string | number | null | undefined, suffix = ""): string {
@@ -131,7 +132,7 @@ export default function StatusStrip({
       {/* Right cluster */}
       <div className="flex items-center" style={{ gap: 10 }}>
         <span>
-          {fmt(todayTokens)} tok · {todayCost === null || todayCost === undefined ? "—" : `$${todayCost.toFixed(2)}`}
+          {fmtCount(todayTokens, "—")} tok today · {fmtCost(todayCost, "—")}
         </span>
 
         {/* Zoom stepper */}

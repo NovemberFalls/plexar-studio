@@ -196,6 +196,7 @@ function Badge({
         background: tint(token, 8),
         border: `1px solid ${tint(token, 30)}`,
         flexShrink: 0,
+        whiteSpace: "nowrap",
       }}
     >
       {children}
@@ -550,7 +551,24 @@ export default function PricingSettings() {
             <strong>Refresh now</strong> above to fetch them from OpenRouter.
           </div>
         ) : (
-          <div style={{ overflowX: "auto", minWidth: 0 }}>
+          <div
+            data-testid="pricing-scroller"
+            role="region"
+            aria-label="Pricing table, scrolls sideways"
+            tabIndex={0}
+            style={{
+              overflowX: "auto",
+              minWidth: 0,
+              // Edge shadows that appear only where more columns are hidden.
+              background:
+                "linear-gradient(to right, var(--cc-bg) 30%, transparent) left center / 24px 100% no-repeat local, " +
+                "linear-gradient(to left, var(--cc-bg) 30%, transparent) right center / 24px 100% no-repeat local, " +
+                "linear-gradient(to right, rgba(0,0,0,.45), transparent) left center / 10px 100% no-repeat scroll, " +
+                "linear-gradient(to left, rgba(0,0,0,.45), transparent) right center / 10px 100% no-repeat scroll",
+              scrollbarWidth: "thin",
+              paddingBottom: 6,
+            }}
+          >
             <table
               data-testid="pricing-table"
               style={{ width: "100%", borderCollapse: "collapse", minWidth: 720 }}

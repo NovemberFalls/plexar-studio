@@ -59,6 +59,7 @@ interface CliInfo {
 interface VersionInfo {
   app?: string;
   python?: string;
+  runtime?: string;
   platform?: string;
 }
 
@@ -511,12 +512,12 @@ export default function ClaudeCliSettings() {
             {version?.app || NOT_REPORTED}
           </span>
         </ReadRow>
-        <ReadRow label="Python" hint="Runs Plexar Studio's server" testId="env-python-row">
+        <ReadRow label="Runtime" hint="Runs Plexar Studio's server" testId="env-python-row">
           <span
             data-testid="env-python"
             style={{ fontSize: 12, fontFamily: MONO, color: "var(--cc-fg)" }}
           >
-            {version?.python || NOT_REPORTED}
+            {version?.runtime || version?.python || NOT_REPORTED}
           </span>
         </ReadRow>
         <ReadRow label="Platform" testId="env-platform-row">

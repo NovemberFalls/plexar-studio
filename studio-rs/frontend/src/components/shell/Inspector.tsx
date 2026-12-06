@@ -433,6 +433,9 @@ export default function Inspector({
 }: InspectorProps) {
   const wf = Array.isArray(workflows) ? workflows : [];
   const isPlexarHarness = session?.harness === "plexar-harness";
+  // A shell pane runs no model: model/permission/effort/fast do not apply and
+  // there is no conversation to fork (QA D9).
+  const isShell = session?.harness === "shell";
   const safeOverrides: InspectorOverrides = overrides || {};
   const safeModelOptions = Array.isArray(modelOptions) && modelOptions.length > 0
     ? modelOptions
@@ -533,7 +536,12 @@ export default function Inspector({
               from the TopBar's harness pills at spawn, so the selects would be
               controls that silently do nothing. Say so instead (NOTE-170). */}
           <SectionLabel>This session</SectionLabel>
-          {isPlexarHarness ? (
+          {isShell ? (
+            <div role="note" data-testid="inspector-shell-overrides-note" className="text-[11px]"
+              style={{ color: "var(--cc-muted)", lineHeight: 1.5, marginBottom: 16 }}>
+              A shell session runs no model, so model, permission, effort and fast do not apply.
+            </div>
+          ) : isPlexarHarness ? (
             <div role="note" data-testid="inspector-harness-overrides-note" className="text-[11px]"
               style={{ color: "var(--cc-muted)", lineHeight: 1.5, marginBottom: 16 }}>
               Model and effort for Plexar Harness are set from the top bar when the session starts.
@@ -622,7 +630,7 @@ export default function Inspector({
           {/* Actions */}
           <div className="grid grid-cols-2 gap-1.5">
             <ActionButton icon={OctagonX} label="Interrupt" onClick={onInterrupt} danger />
-            {!isPlexarHarness && <ActionButton icon={GitFork} label="Fork" onClick={onFork} />}
+            {!isPlexarHarness && !isShell && <ActionButton icon={GitFork} label="Fork" onClick={onFork} />}
             <ActionButton icon={Merge} label="Bridge…" onClick={onBridge} />
             <ActionButton icon={ExternalLink} label="Pop out" onClick={onPopOut} />
           </div>

@@ -44,6 +44,7 @@ import { Palette, Sparkles } from "lucide-react";
 import type { SettingsPageProps } from "./SettingsNav.tsx";
 import { useTheme } from "../../hooks/useTheme.tsx";
 import { useBackgroundInfo } from "../../hooks/backgroundInfo.ts";
+import { THEMES } from "../../themes/themeData.ts";
 
 // ── tokens / shared style fragments ───────────────────────
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
@@ -156,6 +157,12 @@ function Callout({
 }
 
 /** One base-palette tile. Both palettes are dark; the tile says so. */
+/** useTheme's list carries only id/label/group, so read the colours from the shipped palette. */
+function swatchColor(palette: { id: string; [colorKey: string]: string | undefined }, key: string): string {
+  const shipped = (THEMES as unknown as Record<string, Record<string, string> | undefined>)[palette.id];
+  return shipped?.[key] || palette[key] || "transparent";
+}
+
 function PaletteTile({
   palette,
   active,
@@ -216,7 +223,7 @@ function PaletteTile({
               width: 18,
               height: 12,
               borderRadius: 4,
-              background: palette[key] || "transparent",
+              background: swatchColor(palette, key),
               border: "1px solid var(--cc-border)",
             }}
           />

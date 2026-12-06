@@ -303,7 +303,7 @@ describe("StatusStrip — systemStats null tolerance", () => {
 
   it("todayTokens/todayCost null render — not 0", () => {
     render(<StatusStrip connected todayTokens={null} todayCost={null} />);
-    expect(screen.getByText(/— tok · —/)).toBeInTheDocument();
+    expect(screen.getByText(/— tok today · —/)).toBeInTheDocument();
   });
 });
 

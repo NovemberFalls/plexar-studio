@@ -77,6 +77,13 @@ describe("UpdatesSettings — version facts", () => {
     expect(screen.getByTestId("fact-platform")).toHaveTextContent("Windows (win32)");
   });
 
+  it("shows the Rust runtime from /api/version, not a Python row", async () => {
+    mockFetch({ ...VERSION_PAYLOAD, python: undefined, runtime: "rust" } as never);
+    render(<UpdatesSettings />);
+    await waitFor(() => expect(screen.getByTestId("fact-python")).toHaveTextContent("rust"));
+    expect(screen.queryByText("Python")).not.toBeInTheDocument();
+  });
+
   it("reports a disagreeing server version separately", async () => {
     mockFetch({ ...VERSION_PAYLOAD, app: "1.9.0" } as never);
     render(<UpdatesSettings />);

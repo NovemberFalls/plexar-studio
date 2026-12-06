@@ -148,3 +148,103 @@ export default function CommandBar({
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Command palette (Ctrl K). The caller owns the command list; this component
+// owns only the query, the highlighted row and keyboard handling. Running a
+// command always closes the palette.
+
+export interface PaletteCommand {
+  id: string;
+  label: string;
+  hint?: string;
+  run: () => void;
+}
+
+interface CommandPaletteProps {
+  open: boolean;
+  commands: PaletteCommand[];
+  onClose: () => void;
+}
+
+export function filterCommands(commands: PaletteCommand[], query: string): PaletteCommand[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return commands;
+  return commands.filter((c) => `${c.label} ${c.hint ?? ""}`.toLowerCase().includes(q));
+}
+
+export function CommandPalette({ open, commands, onClose }: CommandPaletteProps) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  if (!open) return null;
+  const shown = filterCommands(commands, query);
+  const idx = Math.min(active, Math.max(shown.length - 1, 0));
+  const runAt = (i: number) => {
+    const cmd = shown[i];
+    if (!cmd) return;
+    setQuery("");
+    setActive(0);
+    onClose();
+    cmd.run();
+  };
+  const close = () => { setQuery(""); setActive(0); onClose(); };
+  return (
+    <div
+      role="presentation"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
+      style={{
+        position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.4)",
+        display: "flex", justifyContent: "center", alignItems: "flex-start", paddingTop: 80,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-label="Command palette"
+        style={{
+          width: 520, maxWidth: "calc(100vw - 32px)", background: "var(--cc-surface)",
+          border: "1px solid var(--cc-border)", borderRadius: 10, overflow: "hidden",
+        }}
+      >
+        <input
+          autoFocus
+          aria-label="Search commands"
+          placeholder="Search sessions, run a command…"
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") { e.preventDefault(); close(); }
+            else if (e.key === "ArrowDown") { e.preventDefault(); setActive(Math.min(idx + 1, shown.length - 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(idx - 1, 0)); }
+            else if (e.key === "Enter") { e.preventDefault(); runAt(idx); }
+          }}
+          style={{
+            width: "100%", padding: "10px 12px", background: "var(--cc-bg)", color: "var(--cc-fg)",
+            border: "none", borderBottom: "1px solid var(--cc-border)", outline: "none",
+            fontFamily: "inherit", fontSize: 12,
+          }}
+        />
+        <div role="listbox" style={{ maxHeight: 360, overflowY: "auto" }}>
+          {shown.length === 0 && (
+            <div style={{ padding: "10px 12px", fontSize: 11, color: "var(--cc-muted)" }}>No matches</div>
+          )}
+          {shown.map((c, i) => (
+            <div
+              key={c.id}
+              role="option"
+              aria-selected={i === idx}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => runAt(i)}
+              style={{
+                padding: "7px 12px", fontSize: 12, cursor: "pointer", display: "flex", gap: 8,
+                background: i === idx ? "var(--cc-elev)" : "transparent", color: "var(--cc-fg)",
+              }}
+            >
+              <span style={{ flex: 1 }}>{c.label}</span>
+              {c.hint && <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>{c.hint}</span>}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

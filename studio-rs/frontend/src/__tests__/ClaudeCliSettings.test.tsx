@@ -146,6 +146,13 @@ describe("ClaudeCliSettings", () => {
     expect(screen.queryByTestId("cli-name-mismatch")).not.toBeInTheDocument();
   });
 
+  it("shows the runtime field from /api/version when present", async () => {
+    vi.stubGlobal("fetch", mockFetch({ cli: CLI_ENV, version: { ...VERSION, python: undefined, runtime: "rust" } }));
+    render(<ClaudeCliSettings />);
+    await waitFor(() => expect(screen.getByTestId("env-python")).toHaveTextContent("rust"));
+    expect(screen.queryByText("Python")).not.toBeInTheDocument();
+  });
+
   it("shows supporting python and platform facts from /api/version", async () => {
     vi.stubGlobal("fetch", mockFetch({ cli: CLI_ENV }));
     render(<ClaudeCliSettings />);

@@ -289,6 +289,7 @@ interface VersionInfo {
   app?: string;
   cli?: string | null;
   python?: string | null;
+  runtime?: string | null;
   platform?: string | null;
   [extra: string]: unknown;
 }
@@ -390,10 +391,10 @@ export default function UpdatesSettings() {
           value={info === undefined ? "reading…" : fact(info?.cli)}
         />
         <FactRow
-          label="Python"
+          label="Runtime"
           testId="fact-python"
           hint="running Plexar Studio's server"
-          value={info === undefined ? "reading…" : fact(info?.python)}
+          value={info === undefined ? "reading…" : fact(info?.runtime || info?.python || null)}
         />
         <FactRow
           label="Platform"
@@ -412,7 +413,7 @@ export default function UpdatesSettings() {
 
         {info === null && (
           <Callout testId="version-unreachable">
-            Plexar Studio&apos;s server did not answer, so the CLI, Python and platform facts above are
+            Plexar Studio&apos;s server did not answer, so the CLI, runtime and platform facts above are
             unknown. The version on this page is a build-time constant and is still correct.
           </Callout>
         )}

@@ -361,7 +361,7 @@ function maskedStatus({ configured, source, masked }: { configured: boolean; sou
 
 // ── one provider card ─────────────────────────────────────
 
-function KeyCard({ provider }: { provider: KeyProvider }) {
+function KeyCard({ provider, reloadToken = 0 }: { provider: KeyProvider; reloadToken?: number }) {
   const {
     id, label, route, envVar, icon, token, placeholder, purpose, notConsumed,
     hasUrl, urlPlaceholder, urlHint, keyOptionalNote,
@@ -406,7 +406,7 @@ function KeyCard({ provider }: { provider: KeyProvider }) {
 
   useEffect(() => {
     refresh();
-  }, [refresh]);
+  }, [refresh, reloadToken]);
 
   const save = async () => {
     if (busy) return;
@@ -692,6 +692,96 @@ function KeyCard({ provider }: { provider: KeyProvider }) {
   );
 }
 
+const IMPORT_LABELS: Record<string, string> = {
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  plexar: "Plexar-LLM",
+  harness: "Plexar Harness",
+  cloudflare_tunnel: "Cloudflare tunnel",
+};
+const importLabel = (name: string) => IMPORT_LABELS[name] ?? name;
+
+interface ImportKeysResult {
+  ok?: boolean;
+  source_found?: boolean;
+  imported?: string[];
+  skipped_existing?: string[];
+  reason?: string;
+  error?: string;
+}
+
+/** One-click copy of provider keys from Python Studio's config.json. Names only, never values. */
+function ImportKeysCard({ onImported }: { onImported: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ImportKeysResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const res = await fetch("/api/settings/import-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = (await res.json().catch(() => ({}))) as ImportKeysResult;
+      if (res.ok && data?.ok) {
+        setResult(data);
+        if ((data.imported ?? []).length > 0) onImported();
+      } else {
+        setError(data?.error || `The server refused the import (HTTP ${res.status}).`);
+      }
+    } catch (err) {
+      setError(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
+    }
+    setBusy(false);
+  };
+
+  const imported = result?.imported ?? [];
+  const skipped = result?.skipped_existing ?? [];
+  return (
+    <div style={CARD} data-testid="import-keys-card">
+      <CardHeader icon={KeyRound} token="var(--cc-accent)" name="Import keys from Plexar Studio" />
+      <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", marginBottom: 8 }}>
+        Copies provider keys from an existing Plexar Studio (Python) install into this app. Keys
+        you have already set here are kept. Only the names of the keys are shown, never their values.
+      </div>
+      <ActionButton
+        label={busy ? "Importing…" : "Import keys from Plexar Studio"}
+        onClick={run}
+        disabled={busy}
+        accent
+        testId="import-keys-button"
+      />
+      {error && (
+        <Callout token="var(--cc-error)" role="alert" testId="import-keys-error">
+          {error}
+        </Callout>
+      )}
+      {result && !result.source_found && (
+        <div role="note" data-testid="import-keys-none" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-muted)", paddingTop: 6 }}>
+          {result.reason || "No Plexar Studio keys were found to import."}
+        </div>
+      )}
+      {result && result.source_found && (
+        <div role="note" data-testid="import-keys-result" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-fg)", paddingTop: 6 }}>
+          <div data-testid="import-keys-imported">
+            {imported.length > 0 ? `Imported: ${imported.map(importLabel).join(", ")}.` : "Nothing new to import."}
+          </div>
+          {skipped.length > 0 && (
+            <div data-testid="import-keys-skipped" style={{ color: "var(--cc-muted)" }}>
+              Already set, kept: {skipped.map(importLabel).join(", ")}.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── page ──────────────────────────────────────────────────
 
 interface KeysSettingsProps {
@@ -702,6 +792,7 @@ interface KeysSettingsProps {
 const defaultGet = (<T,>(_path: string, fallback?: T) => fallback as T) as SettingsApi["get"];
 
 export default function KeysSettings({ get = defaultGet, setField = () => {} }: KeysSettingsProps) {
+  const [reloadToken, setReloadToken] = useState(0);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16, minWidth: 0 }}>
       {/* Two facts the user needs before touching either card: where the values
@@ -732,8 +823,10 @@ export default function KeysSettings({ get = defaultGet, setField = () => {} }: 
         </span>
       </div>
 
+      <ImportKeysCard onImported={() => setReloadToken((n) => n + 1)} />
+
       {KEY_PROVIDERS.map((provider) => (
-        <KeyCard key={provider.id} provider={provider} />
+        <KeyCard key={provider.id} provider={provider} reloadToken={reloadToken} />
       ))}
 
       <HarnessCard get={get} setField={setField} />

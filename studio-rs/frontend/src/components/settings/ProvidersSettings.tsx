@@ -992,15 +992,24 @@ function Callout({
 // ── live-data helpers ─────────────────────────────────────
 
 /** Best-effort JSON GET. Returns null on any failure — callers render "unknown". */
-async function safeGet<T = Record<string, unknown>>(url: string): Promise<T | null> {
+async function safeGet<T = Record<string, unknown>>(url: string, timeoutMs?: number): Promise<T | null> {
+  const ctl = timeoutMs ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, ctl ? { signal: ctl.signal } : undefined);
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
     return null; // silent by convention: no console noise for background reads
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
+
+/** Upper bound on one health probe. The server's own probe is bounded (about
+ *  3 s for a local backend, 6 s for Plexar); past this the pill reads
+ *  "unknown" rather than staying on "checking" forever (QA D5). */
+export const HEALTH_PROBE_TIMEOUT_MS = 10_000;
 
 /**
  * `stale` = this backend's base URL has unsaved edits, so the probe result
@@ -1041,7 +1050,8 @@ function reachabilityPill(health: HealthPayload | null | undefined, testId: stri
   );
 }
 
-function modelCountText(health: HealthPayload | null | undefined): string {
+export function modelCountText(health: HealthPayload | null | undefined): string {
+  if (health?.provider && health.provider.reachable === false) return "not reachable";
   const n = health?.provider?.models_loaded;
   if (typeof n !== "number") return "models n/a";
   return `${n} loaded`;
@@ -1318,12 +1328,19 @@ export default function ProvidersSettings({
     setProviders(rows);
     setOwnership(own ?? null);
 
-    const results = await Promise.all(
-      rows
-        .filter((p) => Array.isArray(p.capabilities) && p.capabilities.includes("health"))
-        .map(async (p) => [p.id, await safeGet<HealthPayload>(`/api/local/${p.id}/health`)] as const)
+    // Each pill settles as ITS probe answers. Waiting on Promise.all held a
+    // fast "unreachable" behind the slowest provider. A provider without the
+    // `health` capability is settled to null at once ("unknown"), never left
+    // undefined, which is what "checking" means.
+    const probed = rows.filter((p) => Array.isArray(p.capabilities) && p.capabilities.includes("health"));
+    const unprobed = rows.filter((p) => !probed.includes(p));
+    setHealth(Object.fromEntries(unprobed.map((p) => [p.id, null] as const)));
+    await Promise.all(
+      probed.map(async (p) => {
+        const h = await safeGet<HealthPayload>(`/api/local/${p.id}/health`, HEALTH_PROBE_TIMEOUT_MS);
+        setHealth((prev) => ({ ...prev, [p.id]: h }));
+      })
     );
-    setHealth(Object.fromEntries(results));
   }, []);
 
   const handleTest = useCallback(async () => {
@@ -1447,7 +1464,7 @@ export default function ProvidersSettings({
         </CardHeader>
 
         <div style={{ fontSize: 11, color: "var(--cc-dim)", padding: "6px 0 2px" }}>
-          Served direct on its own port — not behind the broker, so continuous batching
+          Served direct on its own port, so continuous batching
           is not serialised.
         </div>
 

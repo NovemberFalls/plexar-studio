@@ -108,3 +108,14 @@ describe("TopBar — local model group gating", () => {
     expect(setModel).toHaveBeenCalledWith("local:lmstudio-local:qwen3-coder-30b-awq");
   });
 });
+
+describe("TopBar — Cpu button names the engine, not a broker", () => {
+  it("has no broker wording on the button or popover", () => {
+    renderTopBar();
+    const btn = screen.getByRole("button", { name: "Local engine live activity" });
+    expect(btn.getAttribute("title")).not.toMatch(/broker/i);
+    fireEvent.click(btn);
+    const dialog = screen.getByRole("dialog", { name: "Local engine" });
+    expect(dialog.textContent).not.toMatch(/broker/i);
+  });
+});

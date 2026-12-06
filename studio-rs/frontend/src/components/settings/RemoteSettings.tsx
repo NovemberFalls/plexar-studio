@@ -1526,7 +1526,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
 
       {/* ── 3 · Pair a device ────────────────────────────── */}
       <div style={CARD} data-testid="card-pairing">
-        <CardHeader icon={QrCode} token="var(--cc-macro)" name="3 · Pair a device" />
+        <CardHeader icon={QrCode} token="var(--cc-macro)" name={showSetup ? "3 · Pair a device" : "Pair a device"} />
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 0 2px" }}>
           <ActionButton
