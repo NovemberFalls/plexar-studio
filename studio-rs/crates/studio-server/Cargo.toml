@@ -1,0 +1,32 @@
+[package]
+name = "studio-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "plexar-studio-rust-server"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "process", "signal", "sync", "fs"] }
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+rust-embed = { version = "8", features = ["mime-guess"] }
+tempfile = "3"
+dirs = "6"
+netstat2 = "0.11"
+sysinfo = "0.37"
+which = "8"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

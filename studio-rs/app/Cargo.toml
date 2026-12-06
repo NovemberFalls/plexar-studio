@@ -1,0 +1,31 @@
+[package]
+name = "app"
+description = "Plexar Studio Rust desktop shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "plexar_studio_rust_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "plexar-studio-rust"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+tauri-plugin-shell = "2"
+tauri-plugin-process = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# `cargo build -p app --features custom-protocol` serves the EMBEDDED frontend
+# (what a release build does). Without it, Tauri loads devUrl (Vite on 5175).
+custom-protocol = ["tauri/custom-protocol"]
