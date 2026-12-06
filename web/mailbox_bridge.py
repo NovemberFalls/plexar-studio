@@ -263,7 +263,7 @@ def _append_line(path: pathlib.Path, obj: dict) -> None:
     its terminator.
     """
     with path.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
         fh.flush()
 
 

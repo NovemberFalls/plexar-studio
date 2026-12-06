@@ -475,3 +475,14 @@ async def test_handle_validation_rejects_regex_metacharacters(mgr):
     assert mailbox_bridge._validate_handle("w1|.*") is False
     assert mailbox_bridge._validate_handle('w1"') is False
     assert mailbox_bridge._validate_handle("") is False
+
+
+def test_mailbox_lines_match_the_watcher_grep(tmp_path):
+    """The Monitor filter greps '"to":"<h>"' with NO space. json.dumps' default
+    separators wrote '"to": "w1"', so direct mail never woke its recipient."""
+    import re
+    import mailbox_bridge as mb
+    p = tmp_path / "mailbox.jsonl"
+    mb._append_line(p, {"seq": 1, "from": "lead", "to": "w1", "body": "hi"})
+    line = p.read_text(encoding="utf-8")
+    assert re.search(r'"to":"(w1|\*)"|"type":"control"', line), line
