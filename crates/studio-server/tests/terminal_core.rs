@@ -7,6 +7,7 @@
 //! Child fixtures re-exec THIS test binary into a `*_child` test that does
 //! nothing unless its env var is set, so no interpreter is needed.
 
+#[cfg_attr(not(windows), allow(unused_imports))] // SinkExt is used only by the Windows-only tests
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -98,6 +99,7 @@ fn base_env(extra: &[(&str, String)]) -> BTreeMap<String, String> {
     env
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // used only by the Windows-only tests
 async fn wait_for(p: &Path, secs: u64) -> bool {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(secs) {
