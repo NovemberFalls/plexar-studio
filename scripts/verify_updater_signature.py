@@ -50,6 +50,6 @@ if __name__ == "__main__":
     parser.add_argument("artifact", type=Path)
     parser.add_argument("--signature", type=Path)
     parser.add_argument("--config", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "web/frontend/src-tauri/tauri.conf.json")
+                        default=Path(__file__).resolve().parents[1] / "app/tauri.conf.json")
     args = parser.parse_args()
     print(json.dumps(verify(args.config, args.artifact, args.signature or Path(str(args.artifact) + ".sig"))))

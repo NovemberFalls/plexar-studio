@@ -14,11 +14,11 @@ def main():
     parser.add_argument("--release-dir", type=Path, default=ROOT / "releases")
     parser.add_argument("--notes-file", type=Path, required=True)
     args = parser.parse_args()
-    version = json.loads((ROOT / "web/frontend/package.json").read_text(encoding="utf-8"))["version"]
+    version = json.loads((ROOT / "frontend/package.json").read_text(encoding="utf-8"))["version"]
     filename = f"Plexar-Studio_{version}_x64-setup.nsis.zip"
     archive = args.release_dir / filename
     signature = Path(str(archive) + ".sig")
-    verify(ROOT / "web/frontend/src-tauri/tauri.conf.json", archive, signature)
+    verify(ROOT / "app/tauri.conf.json", archive, signature)
     manifest = {
         "version": version,
         "notes": args.notes_file.read_text(encoding="utf-8").strip(),

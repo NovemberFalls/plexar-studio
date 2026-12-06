@@ -18,18 +18,11 @@ credentials*.json
 
 # Node
 node_modules/
-web/frontend/node_modules/
 
 # Tauri build artifacts
-web/frontend/src-tauri/target/
-web/frontend/src-tauri/binaries/*.exe
-web/frontend/src-tauri/gen/schemas/
 
 # Vite build output (can be rebuilt)
-web/frontend/dist/
 
-# PyInstaller output
-web/dist/
 
 # IDE
 .vscode/
@@ -44,14 +37,6 @@ Thumbs.db
 # Claude Code
 .claude/
 releases/
-web/dist/
-web/build/
-web/.cockpit.pid
-web/.cockpit-child-pids
-# Port-scoped since S17 — the unsuffixed names above are the legacy files the
-# default-port instance migrates once, so both shapes must stay ignored.
-web/.cockpit-*.pid
-web/.cockpit-child-pids-*
 
 # Reaper hygiene-tool incremental review cache
 .reaper/
@@ -72,3 +57,11 @@ QA_PLAN.md
 RALPH.md
 backlog/
 docs/
+
+# Rust / Tauri build output
+/target/
+/frontend/node_modules/
+/frontend/dist/
+# The sidecar is copied here by scripts/build-dev.ps1 before the Tauri build.
+/app/binaries/
+/app/gen/
