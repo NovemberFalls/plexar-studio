@@ -19,7 +19,7 @@ describe("saved Codex conversation", () => {
     render(<CodexTranscript terminalId="term-1" presentation="scroll" onClose={vi.fn()} />);
     await screen.findByText("Recent message");
     const scroller = screen.getByTestId("transcript-scroll");
-    expect(scroller).toHaveFocus();
+    await waitFor(() => expect(scroller).toHaveFocus());
     expect(screen.getByRole("button", { name: "Back to live terminal" })).toBeInTheDocument();
     fireEvent.scroll(scroller);
     expect(fetch).toHaveBeenCalledTimes(1);

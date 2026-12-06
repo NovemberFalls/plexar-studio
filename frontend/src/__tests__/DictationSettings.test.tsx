@@ -168,7 +168,7 @@ describe("DictationSettings GPU card", () => {
     });
     renderPage();
     expect(await screen.findByTestId("dictation-gpu-line")).toHaveTextContent("GPU not checked yet");
-    expect(screen.getByText("NVIDIA libraries Studio needs to use the GPU")).toBeInTheDocument();
+    expect(await screen.findByText("NVIDIA libraries Studio needs to use the GPU")).toBeInTheDocument();
     expect(screen.getByTestId("dictation-gpu-runtime-download")).toHaveTextContent("1.0 GB");
     expect(screen.getByTestId("dictation-gpu-error")).toHaveTextContent("CUDA driver is too old.");
     expect(screen.getByTestId("dictation-last")).toHaveTextContent("Last dictation: 7.4 s of speech in 1.0 s on GPU");

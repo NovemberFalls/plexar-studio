@@ -20,6 +20,18 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # The Tauri app crate links GTK/WebKit on Linux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev
+      # tauri-build checks that every externalBin sidecar exists. CI builds and tests the
+      # crates themselves, so empty placeholders stand in (they are never run or bundled).
+      - name: Sidecar placeholders for tauri-build
+        shell: bash
+        run: |
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          mkdir -p app/binaries
+          for b in plexar-studio-rust-server plexar-studio-cli; do touch "app/binaries/$b-$triple$ext"; done
       # The sidecar embeds frontend/dist, so build the frontend first.
       - run: npm ci && npm run build
         working-directory: frontend
