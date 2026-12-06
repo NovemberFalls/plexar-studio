@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * A pane for a session on another machine (Studio peer): it attaches through
  * /ws/peer/{peer}/{session}, and none of the LOCAL terminal-id surfaces
@@ -9,9 +8,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, act, fireEvent, screen } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
-globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-globalThis.requestAnimationFrame = (fn) => { fn(); return 0; };
-globalThis.cancelAnimationFrame = () => {};
+globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => { fn(0); return 0; }) as unknown as typeof requestAnimationFrame;
+globalThis.cancelAnimationFrame = (() => {}) as unknown as typeof cancelAnimationFrame;
 
 vi.mock("@xterm/xterm", () => ({ Terminal: vi.fn() }));
 vi.mock("@xterm/addon-fit", () => ({
@@ -30,31 +29,31 @@ vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 vi.mock("../hooks/useTheme", () => ({ useTheme: () => ({ theme: { bg: "#000", fg: "#fff" } }) }));
 vi.mock("../components/StateIcon", () => ({ default: () => React.createElement("span", null) }));
 
-let urls;
+let urls: string[];
 
 beforeEach(async () => {
   vi.resetModules();
   urls = [];
   const ws = { readyState: 1, send: vi.fn(), close: vi.fn() };
   const MockWebSocket = vi.fn().mockImplementation((url) => { urls.push(url); return ws; });
-  MockWebSocket.OPEN = 1;
-  globalThis.WebSocket = MockWebSocket;
-  globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+  (MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+  globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+  globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) }) as unknown as typeof fetch;
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation(() => ({
+  vi.mocked(Terminal).mockImplementation((() => ({
     loadAddon: vi.fn(), open: vi.fn(), paste: vi.fn(), write: vi.fn(), onData: vi.fn(),
     hasSelection: () => false, attachCustomKeyEventHandler: vi.fn(), dispose: vi.fn(), focus: vi.fn(),
     options: {}, cols: 80, rows: 24, _core: {},
-  }));
+  })) as never);
 });
 
-async function renderPane(session, props = {}) {
+async function renderPane(session: unknown, props = {}) {
   const { default: TerminalPane } = await import("../components/TerminalPane.tsx");
   const { getPlatformInfo } = await import("../utils/platformInfo");
   await getPlatformInfo();
-  let result;
+  let result!: ReturnType<typeof render>;
   await act(async () => {
-    result = render(React.createElement(TerminalPane, { session, onClose: vi.fn(), toast: vi.fn(), ...props }));
+    result = render(React.createElement(TerminalPane, { session, onClose: vi.fn(), toast: vi.fn(), ...props } as never));
   });
   return result;
 }
@@ -94,7 +93,7 @@ describe("TerminalPane on another machine", () => {
   it("a file drop is refused with the reason and never uploads", async () => {
     const toast = vi.fn();
     const { container } = await renderPane(PEER, { toast });
-    const area = container.querySelector(".w-full.h-full").parentElement;
+    const area = container.querySelector(".w-full.h-full")!.parentElement!;
     const file = new File(["x"], "a.txt", { type: "text/plain" });
     await act(async () => {
       fireEvent.drop(area, { dataTransfer: { files: [file], types: ["Files"] } });

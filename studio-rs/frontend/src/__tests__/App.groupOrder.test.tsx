@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Reordering the folder groups in scroll mode.
  *
@@ -18,15 +17,15 @@ const APP_SRC = fs.readFileSync(
 
 /** App.jsx's ordering rule: known keys by stored rank, unknown keys last in
  *  first-appearance order. Stable sort. */
-function order(groupKeysInSlotOrder, groupOrder) {
-  const rank = new Map(groupOrder.map((k, i) => [k, i]));
+function order(groupKeysInSlotOrder: string[], groupOrder: string[]) {
+  const rank = new Map<string, number>(groupOrder.map((k: string, i: number): [string, number] => [k, i]));
   return [...groupKeysInSlotOrder].sort(
     (a, b) => (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER),
   );
 }
 
 /** App.jsx's move: the dragged folder takes the target's position. */
-function move(keys, fromKey, toKey) {
+function move(keys: string[], fromKey: string, toKey: string) {
   const next = [...keys];
   const fi = next.indexOf(fromKey);
   const ti = next.indexOf(toKey);

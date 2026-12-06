@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * EngineModels — Engine ▸ Models. Reuses the shipped LocalModelsPanel rather
  * than restating its rendering; this file only supplies the card frame, the
@@ -13,13 +12,16 @@ import { Boxes } from "lucide-react";
 import LocalModelsPanel from "../LocalModelsPanel.tsx";
 import useLocalModels, { setLocalModelBusy } from "../../hooks/useLocalModels.ts";
 import { Card, CardTitle, Note, OfflinePanel, Badge } from "./ui.tsx";
+import type { EngineProvider, EngineSharedProps } from "./ui.tsx";
+import type { LocalModelsResponse } from "../../types/api";
+import type { ToastFn } from "../../hooks/useLocalModels.ts";
 
 /**
  * `model-discovery` WITHOUT `model-control` is browse-only: Plexar Studio can enumerate
  * what is on disk but cannot switch to any of it. Saying so is the difference
  * between an honest inventory and a picker that leads nowhere.
  */
-function browseOnlyReason(provider) {
+function browseOnlyReason(provider: EngineProvider | null | undefined): string {
   if (provider?.kind === "vllm") {
     return (
       "Browse only. Plexar Studio can list the models it can see on disk, but it cannot switch to one: " +
@@ -34,7 +36,11 @@ function browseOnlyReason(provider) {
   );
 }
 
-export default function EngineModels({ provider, caps, data, onToast, onNavigate, busyModelId, onWriteModel }) {
+interface EngineModelsProps extends Partial<EngineSharedProps> {
+  onWriteModel?: (providerId: string, modelId: string, action: string, onToast?: ToastFn) => void;
+}
+
+export default function EngineModels({ provider, caps, data, onToast, onNavigate, busyModelId, onWriteModel }: EngineModelsProps) {
   // A 404 from load/unload means the capability is not available after all — the
   // buttons should not have been there. Retract them rather than red-toasting.
   const [controlLost, setControlLost] = useState(false);
@@ -55,7 +61,7 @@ export default function EngineModels({ provider, caps, data, onToast, onNavigate
    * surfaced as a scary red failure about a perfectly healthy backend. Busy state
    * still goes through the shared marker, so the TopBar picker spins too.
    */
-  const write = async (modelId, action) => {
+  const write = async (modelId: string, action: string) => {
     if (!provider?.id || !modelId) return;
     if (typeof onWriteModel === "function") {
       onWriteModel(provider.id, modelId, action, onToast);
@@ -65,7 +71,7 @@ export default function EngineModels({ provider, caps, data, onToast, onNavigate
     setLocalModelBusy(modelId);
     try {
       const res = await fetch(url, { method: "POST" });
-      const payload = await res.json().catch(() => ({}));
+      const payload: { ok?: boolean; error?: string } = await res.json().catch(() => ({}));
       if (res.status === 404) {
         setControlLost(true);
         return;

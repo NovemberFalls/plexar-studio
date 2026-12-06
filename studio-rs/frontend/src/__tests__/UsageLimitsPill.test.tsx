@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the Claude subscription limits pill.
  *
@@ -8,6 +7,7 @@
  * instead of a bar.
  */
 
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
@@ -41,7 +41,7 @@ const AVAILABLE = {
   extra_usage: null,
 };
 
-function mockFetch(payload) {
+function mockFetch(payload: unknown) {
   return vi.fn(() =>
     Promise.resolve({ ok: true, json: () => Promise.resolve(payload) })
   );
@@ -57,29 +57,29 @@ afterEach(() => {
 
 describe("UsageLimitsPill", () => {
   it("reads Codex windows only from the selected terminal and labels them observed", async () => {
-    globalThis.fetch = mockFetch({ subscription_limits: { ...AVAILABLE, detail: "Observed in this Codex session; may lag account usage.", observed_at: "2026-09-07T20:00:00Z" } });
+    globalThis.fetch = mockFetch({ subscription_limits: { ...AVAILABLE, detail: "Observed in this Codex session; may lag account usage.", observed_at: "2026-09-07T20:00:00Z" } }) as unknown as typeof fetch;
     render(<UsageLimitsPill session={{ harness: "codex", terminalId: "codex/one" }} open />);
     await screen.findByText(/may lag account usage/);
     expect(screen.getByRole("button", { name: "Codex subscription usage limits" })).toBeInTheDocument();
-    expect(globalThis.fetch.mock.calls.every(([url]) => url === "/api/terminals/codex%2Fone/usage")).toBe(true);
+    expect(vi.mocked(globalThis.fetch).mock.calls.every(([url]) => url === "/api/terminals/codex%2Fone/usage")).toBe(true);
     expect(screen.getByText((content) => content.startsWith("Observed ") && content.includes("2026"))).toBeInTheDocument();
   });
 
   it("does not substitute Claude limits for missing Codex observations", async () => {
-    globalThis.fetch = mockFetch({ total_tokens: 123 });
+    globalThis.fetch = mockFetch({ total_tokens: 123 }) as unknown as typeof fetch;
     render(<UsageLimitsPill session={{ harness: "codex", terminalId: "one" }} open />);
     await screen.findByText(/No subscription limits have been observed/);
     expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
-    expect(globalThis.fetch.mock.calls.every(([url]) => !url.includes("anthropic"))).toBe(true);
+    expect(vi.mocked(globalThis.fetch).mock.calls.every(([url]) => !String(url).includes("anthropic"))).toBe(true);
   });
 
   it("ignores late responses across provider and Codex session switches", async () => {
-    const pending = [];
-    globalThis.fetch = vi.fn((url) => new Promise((resolve) => pending.push({ url, resolve })));
+    const pending: Array<{ url: unknown; resolve: Resolver }> = [];
+    globalThis.fetch = vi.fn((url) => new Promise((resolve) => pending.push({ url, resolve }))) as unknown as typeof fetch;
     const view = render(<UsageLimitsPill session={{ harness: "claude-code", terminalId: "claude" }} open={false} />);
     view.rerender(<UsageLimitsPill session={{ harness: "codex", terminalId: "one" }} open={false} />);
     view.rerender(<UsageLimitsPill session={{ harness: "codex", terminalId: "two" }} open={false} />);
-    const response = (percent, codex) => ({ ok: true, json: async () => {
+    const response = (percent: unknown, codex: unknown) => ({ ok: true, json: async () => {
       const payload = { available: true, limits: [{ kind: "weekly", label: "Weekly", percent }] };
       return codex ? { subscription_limits: payload } : payload;
     } });
@@ -92,14 +92,14 @@ describe("UsageLimitsPill", () => {
   });
 
   it("does not fetch quota without a focused session", async () => {
-    globalThis.fetch = vi.fn();
+    globalThis.fetch = vi.fn() as unknown as typeof fetch;
     render(<UsageLimitsPill session={null} open />);
     await screen.findByText(/Focus a session/);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it("does not show an expired Codex observation as current quota", async () => {
-    globalThis.fetch = mockFetch({ subscription_limits: { available: true, limits: [{ kind: "week", label: "Week", percent: 90, resets_at: "2000-01-01T00:00:00Z" }] } });
+    globalThis.fetch = mockFetch({ subscription_limits: { available: true, limits: [{ kind: "week", label: "Week", percent: 90, resets_at: "2000-01-01T00:00:00Z" }] } }) as unknown as typeof fetch;
     render(<UsageLimitsPill session={{ harness: "codex", terminalId: "one" }} open />);
     await screen.findByText(/limits have reset/);
     expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
@@ -107,7 +107,7 @@ describe("UsageLimitsPill", () => {
   });
 
   it("shows the tightest limit in the pill, not the first or the average", async () => {
-    globalThis.fetch = mockFetch(AVAILABLE);
+    globalThis.fetch = mockFetch(AVAILABLE) as unknown as typeof fetch;
     render(<UsageLimitsPill open={false} onToggle={() => {}} onClose={() => {}} />);
 
     // 62 is the constraint that will actually stop work, not 3.
@@ -115,7 +115,7 @@ describe("UsageLimitsPill", () => {
   });
 
   it("renders one bar per limit with its reset time when opened", async () => {
-    globalThis.fetch = mockFetch(AVAILABLE);
+    globalThis.fetch = mockFetch(AVAILABLE) as unknown as typeof fetch;
     render(<UsageLimitsPill open onToggle={() => {}} onClose={() => {}} />);
 
     await waitFor(() =>
@@ -136,7 +136,7 @@ describe("UsageLimitsPill", () => {
       reason: "expired",
       detail: "Claude login has expired. Run any `claude` command to refresh it.",
       limits: [],
-    });
+    }) as unknown as typeof fetch;
     render(<UsageLimitsPill open onToggle={() => {}} onClose={() => {}} />);
 
     await waitFor(() =>
@@ -152,7 +152,7 @@ describe("UsageLimitsPill", () => {
       reason: "no_credentials",
       detail: "No Claude subscription login found on this machine.",
       limits: [],
-    });
+    }) as unknown as typeof fetch;
     render(<UsageLimitsPill open={false} onToggle={() => {}} onClose={() => {}} />);
 
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
@@ -167,7 +167,7 @@ describe("UsageLimitsPill", () => {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(AVAILABLE) });
       }
       return Promise.reject(new Error("network down"));
-    });
+    }) as unknown as typeof fetch;
 
     const { rerender } = render(
       <UsageLimitsPill open={false} onToggle={() => {}} onClose={() => {}} />
@@ -182,20 +182,20 @@ describe("UsageLimitsPill", () => {
   });
 
   it("bypasses the server cache when the popover is opened", async () => {
-    globalThis.fetch = mockFetch(AVAILABLE);
+    globalThis.fetch = mockFetch(AVAILABLE) as unknown as typeof fetch;
     const { rerender } = render(
       <UsageLimitsPill open={false} onToggle={() => {}} onClose={() => {}} />
     );
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    expect(globalThis.fetch.mock.calls[0][0]).toBe("/api/anthropic/usage");
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][0]).toBe("/api/anthropic/usage");
 
     rerender(<UsageLimitsPill open onToggle={() => {}} onClose={() => {}} />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
-    expect(globalThis.fetch.mock.calls[1][0]).toBe("/api/anthropic/usage?refresh=true");
+    expect(vi.mocked(globalThis.fetch).mock.calls[1][0]).toBe("/api/anthropic/usage?refresh=true");
   });
 
   it("calls onToggle when the pill is clicked", async () => {
-    globalThis.fetch = mockFetch(AVAILABLE);
+    globalThis.fetch = mockFetch(AVAILABLE) as unknown as typeof fetch;
     const onToggle = vi.fn();
     render(<UsageLimitsPill open={false} onToggle={onToggle} onClose={() => {}} />);
 

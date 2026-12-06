@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * folderPath — pure path helpers shared by FolderBrowser.jsx and
  * NewSessionDialog.jsx (Phase 9, screen 3b).
@@ -13,18 +12,18 @@
  */
 
 /** Normalise to backslash form with no trailing separator. */
-export function normPath(dir) {
+export function normPath(dir: string | null | undefined): string {
   return String(dir || "").replace(/\//g, "\\").replace(/\\+$/, "");
 }
 
 /** Trailing folder name, for display. */
-export function baseName(fullPath) {
+export function baseName(fullPath: string | null | undefined): string {
   const parts = normPath(fullPath).split("\\");
   return parts[parts.length - 1] || String(fullPath || "");
 }
 
 /** Drive / root chip for the breadcrumb, e.g. "C:" or "/". */
-export function driveOf(fullPath) {
+export function driveOf(fullPath: string | null | undefined): string {
   const p = String(fullPath || "");
   const m = p.match(/^([A-Za-z]:)/);
   if (m) return m[1];
@@ -32,7 +31,7 @@ export function driveOf(fullPath) {
 }
 
 /** Path segments after the drive chip. */
-export function segmentsOf(fullPath) {
+export function segmentsOf(fullPath: string | null | undefined): string[] {
   const p = normPath(fullPath);
   const drive = driveOf(p);
   const rest = drive && drive !== "/" ? p.slice(drive.length) : p;
@@ -40,7 +39,7 @@ export function segmentsOf(fullPath) {
 }
 
 /** One level up, or null at the root. */
-export function parentOf(fullPath) {
+export function parentOf(fullPath: string | null | undefined): string | null {
   const p = normPath(fullPath);
   const segs = segmentsOf(p);
   if (segs.length === 0) return null;
@@ -54,18 +53,46 @@ export function parentOf(fullPath) {
  * Text that "looks like a path": contains a separator, or is a bare drive
  * letter. Such input offers a jump instead of merely filtering the folder.
  */
-export function looksLikePath(text) {
+export function looksLikePath(text: string | null | undefined): boolean {
   const t = String(text || "").trim();
   if (!t) return false;
   return /[\\/]/.test(t) || /^[A-Za-z]:$/.test(t);
 }
 
 /** Same Tauri detection App.jsx and PopoutTerminal.jsx use. */
-export function isTauriRuntime() {
-  return !!(
-    typeof window !== "undefined" &&
-    (window.__TAURI_INTERNALS__ || window.__TAURI__)
-  );
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as Window & { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown };
+  return !!(w.__TAURI_INTERNALS__ || w.__TAURI__);
+}
+
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  git: boolean;
+  branch: string | null;
+  dirty: true | null;
+  sessionCount: number;
+  entryCount: number | null;
+  skipped: boolean;
+  hasMeta: boolean;
+}
+
+/** Raw row from /api/browse (`entries` shape). */
+export interface RawBrowseEntry {
+  name?: string;
+  path?: string;
+  git?: boolean;
+  branch?: string | null;
+  dirty?: boolean | null;
+  session_count?: number;
+  entry_count?: number;
+  skipped?: boolean;
+}
+
+export interface BrowseResponse {
+  entries?: RawBrowseEntry[] | null;
+  dirs?: string[] | null;
 }
 
 /**
@@ -76,19 +103,19 @@ export function isTauriRuntime() {
  * `dirty` is collapsed to `true | null` on purpose: anything that is not
  * literally `true` is UNKNOWN, never "clean".
  */
-export function normaliseEntries(data) {
+export function normaliseEntries(data: BrowseResponse | null | undefined): BrowseEntry[] {
   const entries = Array.isArray(data?.entries) ? data.entries : null;
   if (entries) {
     return entries
       .filter((e) => e && (e.path || e.name))
       .map((e) => ({
         name: e.name || baseName(e.path),
-        path: e.path || e.name,
+        path: e.path || e.name || "",
         git: e.git === true,
         branch: e.branch ?? null,
         dirty: e.dirty === true ? true : null,
-        sessionCount: Number.isFinite(e.session_count) ? e.session_count : 0,
-        entryCount: Number.isFinite(e.entry_count) ? e.entry_count : null,
+        sessionCount: typeof e.session_count === "number" && Number.isFinite(e.session_count) ? e.session_count : 0,
+        entryCount: typeof e.entry_count === "number" && Number.isFinite(e.entry_count) ? e.entry_count : null,
         skipped: e.skipped === true,
         hasMeta: true,
       }));

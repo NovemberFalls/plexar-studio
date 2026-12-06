@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the windowsPty wiring added to TerminalPane.jsx's Terminal
  * construction: xterm.js needs `windowsPty: {backend, buildNumber}` at
@@ -25,9 +24,9 @@ globalThis.ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}
   disconnect() {}
-};
-globalThis.requestAnimationFrame = (fn) => { fn(); return 0; };
-globalThis.cancelAnimationFrame = () => {};
+} as unknown as typeof ResizeObserver;
+globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => { fn(0); return 0; }) as unknown as typeof requestAnimationFrame;
+globalThis.cancelAnimationFrame = (() => {}) as unknown as typeof cancelAnimationFrame;
 
 const TerminalCtor = vi.fn();
 vi.mock("@xterm/xterm", () => ({ Terminal: TerminalCtor }));
@@ -73,13 +72,13 @@ vi.mock("../components/StateIcon", () => ({
 const getPlatformInfoMock = vi.fn();
 const PLATFORM_INFO_PENDING = Symbol("platform-info-pending");
 vi.mock("../utils/platformInfo", () => ({
-  getPlatformInfo: (...args) => getPlatformInfoMock(...args),
+  getPlatformInfo: (...args: unknown[]) => getPlatformInfoMock(...args),
   // Always report "pending" for the sync fast-path so every test in this
   // file exercises the async-await branch (matching how a brand-new app
   // session's very first pane behaves, before any platform info is cached).
   getPlatformInfoSync: () => PLATFORM_INFO_PENDING,
   PLATFORM_INFO_PENDING,
-  buildWindowsPtyOption: (info) => {
+  buildWindowsPtyOption: (info: { platform?: string; pty_backend?: string; build_number?: unknown } | null | undefined) => {
     if (!info || info.platform !== "win32") return undefined;
     if (info.pty_backend !== "conpty" && info.pty_backend !== "winpty") return undefined;
     if (typeof info.build_number !== "number") return undefined;
@@ -94,11 +93,11 @@ const MockWebSocket = vi.fn().mockImplementation(() => ({
   addEventListener: vi.fn(),
   removeEventListener: vi.fn(),
 }));
-MockWebSocket.OPEN = 1;
-MockWebSocket.CONNECTING = 0;
-MockWebSocket.CLOSING = 2;
-MockWebSocket.CLOSED = 3;
-globalThis.WebSocket = MockWebSocket;
+(MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+(MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+(MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+(MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
 function setupTerminalMock() {
   TerminalCtor.mockImplementation(() => ({

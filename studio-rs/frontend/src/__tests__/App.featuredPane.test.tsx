@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Featured-pane regression suite.
  *
@@ -36,7 +35,7 @@ const APP_SRC = fs.readFileSync(
 
 /** Cell index a given slot renders into, per App's own placement expression
  *  (`gridLayout.areas[paneOrder.indexOf(idx)]`). Cell 0 is the featured cell. */
-const cellOf = (order, slot) => order.indexOf(slot);
+const cellOf = (order: number[], slot: number) => order.indexOf(slot);
 
 describe("computePaneOrder — slot-to-cell mapping", () => {
   it("puts the FEATURED slot (not slot 0) in cell 0 for 3/5/7", () => {
@@ -81,8 +80,8 @@ describe("clicking/focusing a pane never changes the featured pane", () => {
       /const paneOrder = useMemo\(([\s\S]*?)\n {2}\);/,
     );
     expect(memo, "paneOrder memo not found in App.jsx").toBeTruthy();
-    expect(memo[1]).not.toMatch(/focusedIndex/);
-    expect(memo[1]).toMatch(/featuredIndex/);
+    expect(memo![1]).not.toMatch(/focusedIndex/);
+    expect(memo![1]).toMatch(/featuredIndex/);
   });
 
   it("the focus capture handlers still set focusedIndex and nothing else", () => {
@@ -94,7 +93,7 @@ describe("clicking/focusing a pane never changes the featured pane", () => {
       /onFocusCapture=\{[^}]*\}\s*\n\s*onMouseDownCapture=\{[^}]*\}/,
     );
     expect(handlers).toBeTruthy();
-    expect(handlers[0]).not.toMatch(/setFeaturedIndex/);
+    expect(handlers![0]).not.toMatch(/setFeaturedIndex/);
   });
 
   it("setFeaturedIndex is only called from the explicit gesture + the clamp", () => {
@@ -234,7 +233,7 @@ describe("terminals do not remount when the featured pane changes", () => {
     // The loop moved into `renderSlot` when scroll mode landed, so these
     // assertions track the new shape. GRID's item list is still exactly
     // `layout` slots, which is the part that must not drift.
-    expect(APP_SRC).toMatch(/const renderSlot = \(idx\) => \{/);
+    expect(APP_SRC).toMatch(/const renderSlot = \(idx(?:: number)?\) => \{/);
     expect(APP_SRC).toMatch(
       /items: Array\.from\(\{ length: layout \}, \(_, i\) => \(\{ type: "slot", idx: pageStart \+ i \}\)\),/,
     );
@@ -242,7 +241,7 @@ describe("terminals do not remount when the featured pane changes", () => {
     // paneOrder is consumed exactly once in the slot renderer, for the cell index
     // (page-relative: `idx` is the global slot, the featured/cell maths are not).
     expect(APP_SRC).toMatch(/const cellIndex = paneOrder\.indexOf\(idx - pageStart\);/);
-    const renderBody = APP_SRC.slice(APP_SRC.indexOf("const renderSlot = (idx) =>"))
+    const renderBody = APP_SRC.slice(APP_SRC.indexOf("const renderSlot = (idx: number) =>"))
       .split("\n")
       .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
       .join("\n");
@@ -267,11 +266,11 @@ describe("terminals do not remount when the featured pane changes", () => {
 
   it("a child keyed by session id is not remounted when placement changes", () => {
     const mounted = vi.fn();
-    function FakeTerminal({ id }) {
+    function FakeTerminal({ id }: { id: string }) {
       React.useEffect(() => { mounted(id); }, [id]);
       return <span>{id}</span>;
     }
-    function Grid({ featured }) {
+    function Grid({ featured }: { featured: number }) {
       const order = computePaneOrder(3, featured);
       const activeIds = ["A", "B", "C"];
       return (

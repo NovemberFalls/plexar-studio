@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SettingsGet } from "../components/settings/SettingsNav";
 /**
  * ProvidersSettings — Settings ▸ Providers & Endpoints page.
  *
@@ -69,10 +69,10 @@ const OWNERSHIP_MANAGED = {
 
 const OPENROUTER = { configured: true, source: "ui", masked: "sk-or-v1…4f21" };
 
-const jsonOk = (body) => ({ ok: true, status: 200, json: async () => body });
+const jsonOk = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 
-function installFetch(overrides = {}) {
-  const impl = vi.fn(async (url, init) => {
+function installFetch(overrides: Record<string, unknown> = {}) {
+  const impl = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u === "/api/local/providers") return jsonOk(overrides.providers ?? PROVIDERS);
     if (u === "/api/local/vllm/ownership") {
@@ -93,17 +93,17 @@ function installFetch(overrides = {}) {
     }
     return { ok: false, status: 404, json: async () => ({}) };
   });
-  globalThis.fetch = impl;
+  globalThis.fetch = impl as unknown as typeof fetch;
   return impl;
 }
 
 /** A minimal stand-in for the Settings shell's draft store. */
-function makeShell({ draft = {}, dirtyPaths = [] } = {}) {
+function makeShell({ draft = {}, dirtyPaths = [] }: { draft?: Record<string, unknown>; dirtyPaths?: string[] } = {}) {
   const setField = vi.fn();
   return {
-    get: (path, fallback) => (path in draft ? draft[path] : fallback),
+    get: (<T,>(path: string, fallback?: T) => (path in draft ? draft[path] : fallback)) as SettingsGet,
     setField,
-    isDirty: (path) => dirtyPaths.includes(path),
+    isDirty: (path: string) => dirtyPaths.includes(path),
   };
 }
 
@@ -113,7 +113,7 @@ describe("ProvidersSettings", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    delete globalThis.fetch;
+    delete (globalThis as unknown as Record<string, unknown>).fetch;
   });
 
   it("renders all four provider cards — Lane broker deleted (T9), Claude CLI moved", async () => {
@@ -136,7 +136,7 @@ describe("ProvidersSettings", () => {
   it("still renders every card when the live probes fail", async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new Error("network down");
-    });
+    }) as unknown as typeof fetch;
     const shell = makeShell();
     render(<ProvidersSettings {...shell} />);
 
@@ -216,11 +216,11 @@ describe("ProvidersSettings", () => {
     const vllmModels = vllmCard.querySelector('[data-testid="cap-models"]');
 
     expect(lmModels).toHaveAttribute("data-present", "true");
-    expect(lmModels.style.opacity).toBe("1");
+    expect((lmModels as HTMLElement).style.opacity).toBe("1");
 
     // Absent capabilities are shown-but-dimmed, never hidden.
     expect(lmMetrics).toHaveAttribute("data-present", "false");
-    expect(lmMetrics.style.opacity).toBe("0.5");
+    expect((lmMetrics as HTMLElement).style.opacity).toBe("0.5");
     expect(vllmModels).toHaveAttribute("data-present", "true");
   });
 
@@ -292,7 +292,7 @@ describe("ProvidersSettings", () => {
   // startup (the container is launched there). So the card must say what state
   // the user is in, and the three states have different fixes.
   describe("vLLM ownership caveats", () => {
-    const renderWith = async (ownership, shell = makeShell()) => {
+    const renderWith = async (ownership: unknown, shell = makeShell()) => {
       installFetch({ ownership });
       render(<ProvidersSettings {...shell} />);
       await waitFor(() => expect(screen.getByTestId("card-vllm")).toBeInTheDocument());
@@ -416,7 +416,7 @@ describe("ProvidersSettings — unsaved URL cannot be tested", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    delete globalThis.fetch;
+    delete (globalThis as unknown as Record<string, unknown>).fetch;
   });
 
   /* THE EXEMPLAR CARD FOR THIS RULE MOVED, T9. Every test below used the Lane
@@ -623,8 +623,8 @@ function installDiscoveryFetch({
   modelsDir = MODELS_DIR,
   putResponse = { ...MODELS_DIR, path: "/mnt/models" },
   putOk = true,
-} = {}) {
-  const impl = vi.fn(async (url, init) => {
+}: { providers?: unknown; modelsDir?: unknown; putResponse?: unknown; putOk?: boolean } = {}) {
+  const impl = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u === "/api/local/providers") return jsonOk(providers);
     if (u.endsWith("/models-dir")) {
@@ -648,14 +648,14 @@ function installDiscoveryFetch({
     if (u === "/api/settings/openrouter") return jsonOk(OPENROUTER);
     return { ok: false, status: 404, json: async () => ({}) };
   });
-  globalThis.fetch = impl;
+  globalThis.fetch = impl as unknown as typeof fetch;
   return impl;
 }
 
 describe("ProvidersSettings — vLLM models folder (live server write)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    delete globalThis.fetch;
+    delete (globalThis as unknown as Record<string, unknown>).fetch;
   });
 
   it("renders the section when vLLM declares model-discovery", async () => {

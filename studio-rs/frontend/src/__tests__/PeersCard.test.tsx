@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
@@ -6,23 +5,23 @@ import "@testing-library/jest-dom";
 import PeersCard from "../components/settings/PeersCard";
 import { __resetPeersStore } from "../hooks/usePeers";
 
-function res(status, body) {
+function res(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
-let routes;
+let routes: Record<string, ReturnType<typeof res> | ((opts?: RequestInit) => unknown)>;
 beforeEach(() => {
   __resetPeersStore();
   routes = {};
-  globalThis.fetch = vi.fn(async (url, opts = {}) => {
+  globalThis.fetch = vi.fn(async (url: string, opts: RequestInit = {}) => {
     const key = `${opts.method || "GET"} ${url}`;
     const h = routes[key];
     if (!h) return res(404, { error: "unknown" });
     return typeof h === "function" ? h(opts) : h;
-  });
+  }) as unknown as typeof fetch;
 });
 
-const link = (url, code, access) => JSON.stringify({ v: 1, url, code, ...(access ? { access: true } : {}) });
+const link = (url: string, code: string, access?: boolean) => JSON.stringify({ v: 1, url, code, ...(access ? { access: true } : {}) });
 
 const PEER = { id: "p1", label: "Desk PC", url: "https://desk.example.com", access_token_set: false };
 
@@ -54,7 +53,7 @@ describe("PeersCard", () => {
     fireEvent.change(screen.getByLabelText("Access client secret (optional)"), { target: { value: "s3cret" } });
     await act(async () => { fireEvent.click(screen.getByTestId("peer-add")); });
     expect(await screen.findByTestId("peer-add-error")).toHaveTextContent("invalid or expired code");
-    const body = JSON.parse(globalThis.fetch.mock.calls.find(([u, o]) => u === "/api/peers" && o?.method === "POST")[1].body);
+    const body = JSON.parse(vi.mocked(globalThis.fetch).mock.calls.find(([u, o]) => u === "/api/peers" && o?.method === "POST")![1]!.body as string);
     expect(body).toEqual({ url: "https://x.example.com", code: "ABCD1234", cf_client_id: "id", cf_client_secret: "s3cret" });
     // The secret and the code are never left in the form.
     expect(screen.getByLabelText("Access client secret (optional)")).toHaveValue("");
@@ -72,7 +71,7 @@ describe("PeersCard", () => {
     expect(screen.getByLabelText("Machine address")).toHaveValue("https://desk.example.com");
     expect(screen.getByLabelText("Pairing code")).toHaveValue("ZXCV5678");
     await act(async () => { fireEvent.click(screen.getByTestId("peer-add")); });
-    const body = JSON.parse(globalThis.fetch.mock.calls.find(([u, o]) => u === "/api/peers" && o?.method === "POST")[1].body);
+    const body = JSON.parse(vi.mocked(globalThis.fetch).mock.calls.find(([u, o]) => u === "/api/peers" && o?.method === "POST")![1]!.body as string);
     expect(body).toEqual({ url: "https://desk.example.com", code: "ZXCV5678" });
   });
 
@@ -133,8 +132,8 @@ describe("PeersCard", () => {
     render(<PeersCard />);
     fireEvent.click(await screen.findByTestId("peer-access-p1"));
     await act(async () => { fireEvent.click(screen.getByTestId("peer-access-clear")); });
-    const call = globalThis.fetch.mock.calls.find(([u, o]) => u === "/api/peers/p1/access" && o?.method === "PUT");
-    expect(JSON.parse(call[1].body)).toEqual({ cf_client_id: null, cf_client_secret: null });
+    const call = vi.mocked(globalThis.fetch).mock.calls.find(([u, o]) => u === "/api/peers/p1/access" && o?.method === "PUT");
+    expect(JSON.parse(call![1]!.body as string)).toEqual({ cf_client_id: null, cf_client_secret: null });
   });
 });
 
@@ -154,7 +153,7 @@ describe("PeersCard: names", () => {
     routes["GET /api/peers/p1/status"] = res(200, { reachable: true, authorized: true, reason: null });
     let answer = res(400, { error: "label too long" });
     let sent = null;
-    routes["PUT /api/peers/p1"] = (opts) => { sent = JSON.parse(opts.body); return answer; };
+    routes["PUT /api/peers/p1"] = (opts?: RequestInit) => { sent = JSON.parse(opts!.body as string); return answer; };
     render(<PeersCard />);
     await screen.findByTestId("peer-row-p1");
     expect(screen.queryByTestId("peer-rename-input-p1")).toBeNull();

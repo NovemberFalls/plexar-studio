@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * useSettings — reacting to a settings write that did NOT come through this hook.
  *
@@ -19,12 +18,12 @@ import useSettings from "../hooks/useSettings.ts";
 const EVENT = "cockpit:settings-changed";
 
 /** Each GET answers with the next queued payload (the last one repeats). */
-function mockGets(payloads) {
+function mockGets(payloads: unknown[]) {
   let i = 0;
-  return vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+  return (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => {
     const body = payloads[Math.min(i, payloads.length - 1)];
     i += 1;
-    return { ok: true, json: async () => body };
+    return { ok: true, json: async () => body } as unknown as Response;
   });
 }
 

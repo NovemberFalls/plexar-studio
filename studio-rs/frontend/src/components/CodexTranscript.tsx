@@ -1,20 +1,57 @@
-// @ts-nocheck
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { attachUpwardHistoryScroll } from "../utils/codexHistoryScroll";
 
 import { historyCache, remember } from "../utils/codexTranscriptCache";
 
-export default function CodexTranscript(props) {
+export interface TranscriptMessage {
+  index: number;
+  role: "user" | "assistant" | "tool";
+  kind?: string;
+  text: string;
+  call_id?: string;
+  name?: string;
+  phase?: string;
+  timestamp?: string;
+  truncated?: boolean;
+}
+
+interface TranscriptEntry extends TranscriptMessage {
+  output?: TranscriptMessage;
+}
+
+interface TranscriptPage {
+  session_id?: string | null;
+  messages: TranscriptMessage[];
+  available: boolean;
+  binding_status?: string | null;
+  has_more?: boolean;
+  before?: number | null;
+}
+
+interface RestoreTarget {
+  top?: number;
+  bottom?: boolean;
+  height?: number;
+}
+
+interface CodexTranscriptProps {
+  terminalId: string;
+  onClose: () => void;
+  presentation?: string;
+  statusHost?: HTMLElement | null;
+}
+
+export default function CodexTranscript(props: CodexTranscriptProps) {
   // A terminal rebind must not render another terminal's cached state for a frame.
   return <TranscriptReader key={props.terminalId} {...props} />;
 }
-const HEADER_BUTTON = { fontSize: 12, padding: "3px 10px", borderRadius: 6, border: "1px solid var(--cc-border)", background: "transparent", color: "var(--cc-fg)", cursor: "pointer" };
-const STATUS_LINE = { margin: "0 0 8px", fontSize: 11, color: "var(--cc-dim)" };
-const USER_BUBBLE = { padding: "8px 12px", borderRadius: 8, background: "var(--cc-surface)", borderLeft: "3px solid var(--cc-accent)" };
-const MONO = { fontFamily: "var(--cc-font-mono, ui-monospace, Consolas, monospace)", fontSize: 12, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 };
+const HEADER_BUTTON: CSSProperties = { fontSize: 12, padding: "3px 10px", borderRadius: 6, border: "1px solid var(--cc-border)", background: "transparent", color: "var(--cc-fg)", cursor: "pointer" };
+const STATUS_LINE: CSSProperties = { margin: "0 0 8px", fontSize: 11, color: "var(--cc-dim)" };
+const USER_BUBBLE: CSSProperties = { padding: "8px 12px", borderRadius: 8, background: "var(--cc-surface)", borderLeft: "3px solid var(--cc-accent)" };
+const MONO: CSSProperties = { fontFamily: "var(--cc-font-mono, ui-monospace, Consolas, monospace)", fontSize: 12, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 };
 
-function formatTime(timestamp) {
+function formatTime(timestamp: string): string {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return timestamp;
   const sameDay = date.toDateString() === new Date().toDateString();
@@ -23,12 +60,12 @@ function formatTime(timestamp) {
 
 // A call and its output share a call_id; render them as one block. An output
 // whose call is on an older page still renders, on its own.
-function groupEntries(entries) {
-  const grouped = [];
-  const calls = new Map();
+function groupEntries(entries: TranscriptMessage[]): TranscriptEntry[] {
+  const grouped: TranscriptEntry[] = [];
+  const calls = new Map<string, TranscriptEntry>();
   for (const entry of entries) {
     if (entry.role === "tool" && entry.kind === "output" && entry.call_id && calls.has(entry.call_id)) {
-      calls.get(entry.call_id).output = entry;
+      (calls.get(entry.call_id) as TranscriptEntry).output = entry;
       continue;
     }
     const item = { ...entry };
@@ -38,7 +75,7 @@ function groupEntries(entries) {
   return grouped;
 }
 
-function ToolEntry({ call }) {
+function ToolEntry({ call }: { call: TranscriptEntry }) {
   const isOutput = call.kind === "output";
   const firstLine = (isOutput ? "" : call.text.split("\n").find((line) => line.trim())) || "";
   const label = isOutput ? "Output" : call.name === "exec" ? "Ran" : call.name;
@@ -57,23 +94,23 @@ function ToolEntry({ call }) {
   );
 }
 
-function TranscriptReader({ terminalId, onClose, presentation = "dialog", statusHost }) {
-  const [page, setPage] = useState(() => historyCache.get(terminalId)?.page || null);
+function TranscriptReader({ terminalId, onClose, presentation = "dialog", statusHost }: CodexTranscriptProps) {
+  const [page, setPage] = useState<TranscriptPage | null>(() => (historyCache.get(terminalId)?.page as TranscriptPage | undefined) || null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
   const [deferred, setDeferred] = useState(false);
-  const section = useRef(null);
-  const body = useRef(null);
-  const close = useRef(null);
-  const request = useRef(null);
-  const restore = useRef(historyCache.has(terminalId) ? { top: historyCache.get(terminalId).top } : null);
+  const section = useRef<HTMLElement | null>(null);
+  const body = useRef<HTMLDivElement | null>(null);
+  const close = useRef<HTMLButtonElement | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const restore = useRef<RestoreTarget | null>(historyCache.has(terminalId) ? { top: historyCache.get(terminalId)?.top as number } : null);
   const focused = useRef(false);
-  const scrollTop = useRef(historyCache.get(terminalId)?.top || 0);
-  const loadState = useRef({ page: null, busy: false });
+  const scrollTop = useRef((historyCache.get(terminalId)?.top as number | undefined) || 0);
+  const loadState = useRef<{ page: TranscriptPage | null; busy: boolean }>({ page: null, busy: false });
   loadState.current = { page, busy };
 
-  const load = useCallback(async (before = null) => {
+  const load = useCallback(async (before: number | null = null) => {
     if (loadState.current.busy) return;
     const controller = new AbortController();
     request.current = controller;
@@ -92,7 +129,7 @@ function TranscriptReader({ terminalId, onClose, presentation = "dialog", status
     try {
       const response = await fetch(`/api/terminals/${encodeURIComponent(terminalId)}/transcript?limit=100&detail=full${before === null ? "" : `&before=${before}`}`, { signal: controller.signal });
       if (!response.ok) throw new Error("Conversation history could not be loaded. Try Refresh.");
-      let result = await response.json();
+      let result: TranscriptPage = await response.json();
       if (controller.signal.aborted) return;
       if (before !== null && loadState.current.page?.session_id && result.session_id !== loadState.current.page.session_id) {
         // The CLI switched conversations while an older page was requested.
@@ -104,22 +141,22 @@ function TranscriptReader({ terminalId, onClose, presentation = "dialog", status
       }
       if (controller.signal.aborted) return;
       if (!Array.isArray(result.messages) || typeof result.available !== "boolean") throw new Error("Conversation history returned an unreadable response. Try Refresh.");
-      const messages = result.messages.filter((message) =>
+      const messages = result.messages.filter((message: TranscriptMessage) =>
         Number.isInteger(message.index) && ["user", "assistant", "tool"].includes(message.role) && typeof message.text === "string");
       restore.current = before === null ? (loadState.current.page?.session_id === result.session_id && loadState.current.page ? { top: body.current?.scrollTop || 0 } : { bottom: true }) : { height: body.current?.scrollHeight || 0, top: body.current?.scrollTop || 0 };
       setVerified(true);
-      setPage((previous) => {
+      setPage((previous: TranscriptPage | null) => {
         const same = previous && previous.session_id === result.session_id;
         if (!same || !result.available) return { ...result, messages };
         const combined = before === null
-          ? [...previous.messages.filter((old) => !messages.some((message) => message.index === old.index)), ...messages].sort((a, b) => a.index - b.index)
-          : [...messages.filter((message) => !previous.messages.some((old) => old.index === message.index)), ...previous.messages];
+          ? [...previous.messages.filter((old: TranscriptMessage) => !messages.some((message: TranscriptMessage) => message.index === old.index)), ...messages].sort((a: TranscriptMessage, b: TranscriptMessage) => a.index - b.index)
+          : [...messages.filter((message: TranscriptMessage) => !previous.messages.some((old: TranscriptMessage) => old.index === message.index)), ...previous.messages];
         return { ...result, messages: combined,
-          ...(before === null && previous.messages[0]?.index < messages[0]?.index ? { before: previous.before, has_more: previous.has_more } : {}),
+          ...(before === null && previous.messages[0] !== undefined && messages[0] !== undefined && previous.messages[0].index < messages[0].index ? { before: previous.before, has_more: previous.has_more } : {}),
         };
       });
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure.message || "Conversation history could not be loaded. Try Refresh.");
+      if (!controller.signal.aborted) setError((failure as Error).message || "Conversation history could not be loaded. Try Refresh.");
     } finally {
       clearTimeout(timeout);
       if (!controller.signal.aborted) { loadState.current.busy = false; setBusy(false); }
@@ -135,8 +172,8 @@ function TranscriptReader({ terminalId, onClose, presentation = "dialog", status
   }, [load, presentation, terminalId]);
 
   useEffect(() => {
-    const continuedElsewhere = (event) => {
-      if (!focused.current && !section.current?.contains(event.target) && !statusHost?.contains(event.target)) setDeferred(true);
+    const continuedElsewhere = (event: Event) => {
+      if (!focused.current && !section.current?.contains(event.target as Node) && !statusHost?.contains(event.target as Node)) setDeferred(true);
     };
     for (const name of ["keydown", "pointerdown", "focusin"]) document.addEventListener(name, continuedElsewhere, true);
     return () => {
@@ -155,9 +192,9 @@ function TranscriptReader({ terminalId, onClose, presentation = "dialog", status
   useEffect(() => {
     if (presentation !== "scroll" || !body.current) return;
     const listener = attachUpwardHistoryScroll(body.current, {
-      enabled: () => !loadState.current.busy && loadState.current.page?.has_more && Number.isInteger(loadState.current.page.before),
-      atTop: () => body.current.scrollTop <= 1,
-      onHistory: () => load(loadState.current.page.before),
+      enabled: () => !loadState.current.busy && Boolean(loadState.current.page?.has_more) && Number.isInteger(loadState.current.page?.before),
+      atTop: () => (body.current?.scrollTop ?? 0) <= 1,
+      onHistory: () => load(loadState.current.page?.before ?? null),
     });
     return () => listener.dispose();
   }, [load, presentation, readable]);
@@ -165,7 +202,7 @@ function TranscriptReader({ terminalId, onClose, presentation = "dialog", status
   useLayoutEffect(() => {
     if (!body.current || !restore.current) return;
     const saved = restore.current;
-    body.current.scrollTop = saved.bottom ? body.current.scrollHeight : saved.top + (saved.height === undefined ? 0 : body.current.scrollHeight - saved.height);
+    body.current.scrollTop = saved.bottom ? body.current.scrollHeight : (saved.top ?? 0) + (saved.height === undefined ? 0 : body.current.scrollHeight - saved.height);
     scrollTop.current = body.current.scrollTop;
     restore.current = null;
   }, [page]);
@@ -183,8 +220,8 @@ function TranscriptReader({ terminalId, onClose, presentation = "dialog", status
       {!readable && busy && <p role="status" style={STATUS_LINE}>Loading saved history; live terminal remains available.</p>}
       {!readable && page?.available === false && <p style={STATUS_LINE}>Saved conversation history is not available for this session yet. Refresh after Codex records a message.</p>}
       {!page?.messages.length && page?.available === true && <p style={STATUS_LINE}>No saved messages yet.</p>}
-      {!deferred && page?.messages.length > 0 && !verified && <p role="status" style={STATUS_LINE}>Showing previously saved messages; the current conversation has not been verified.</p>}
-      {deferred && page?.messages.length > 0 && <button type="button" onClick={() => setDeferred(false)} style={{ ...HEADER_BUTTON, margin: "0 0 8px" }}>Show saved messages</button>}
+      {!deferred && (page?.messages.length ?? 0) > 0 && !verified && <p role="status" style={STATUS_LINE}>Showing previously saved messages; the current conversation has not been verified.</p>}
+      {deferred && (page?.messages.length ?? 0) > 0 && <button type="button" onClick={() => setDeferred(false)} style={{ ...HEADER_BUTTON, margin: "0 0 8px" }}>Show saved messages</button>}
       </div>
       </div>
   );

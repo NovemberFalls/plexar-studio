@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Plexar Chat is a SECTION — it lights in the rail and replaces the content
  * area exactly as Settings does — rendered by a Tauri child webview, never an
@@ -121,7 +120,7 @@ describe("Tauri capabilities grant what ChatView calls", () => {
     "core:webview:allow-webview-show",
     "core:webview:allow-webview-close",
   ];
-  const caps = (f) =>
+  const caps = (f: string) =>
     JSON.parse(fs.readFileSync(`../app/capabilities/${f}`, "utf8"));
 
   // The Rust app ships one capability file covering the main and popout

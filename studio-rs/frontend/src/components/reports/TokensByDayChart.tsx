@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * TokensByDayChart — "Tokens per day, by class" (spec §8, card 2).
  *
@@ -13,12 +12,14 @@
  * range is the same code path with a single column.
  */
 
+import type { CSSProperties, ReactNode } from "react";
+import type { Row } from "./format.ts";
 import { DAY_SERIES, dayLabel, dayTotal, fmtCost, fmtCount, num } from "./format.ts";
 
 const PLOT_H = 150; // px of drawable column height
 const MIN_SEGMENT_H = 2; // a nonzero class stays visible even when tiny
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -46,7 +47,7 @@ function Legend() {
   );
 }
 
-function DayColumn({ day, max }) {
+function DayColumn({ day, max }: { day: Row | null | undefined; max: number }) {
   const total = dayTotal(day);
   const isZero = !total; // covers 0 and null alike — both draw as an empty column
   const segments = DAY_SERIES.map((s) => {
@@ -127,8 +128,8 @@ function DayColumn({ day, max }) {
   );
 }
 
-export default function TokensByDayChart({ byDay, note }) {
-  const days = Array.isArray(byDay) ? byDay : [];
+export default function TokensByDayChart({ byDay, note }: { byDay?: Row[] | null; note?: ReactNode }) {
+  const days: Row[] = Array.isArray(byDay) ? byDay : [];
   const max = days.reduce((acc, d) => Math.max(acc, dayTotal(d) ?? 0), 0);
 
   return (
@@ -175,7 +176,7 @@ export default function TokensByDayChart({ byDay, note }) {
         ) : (
           <div style={{ display: "flex", alignItems: "flex-end", gap: 6, minWidth: 0 }}>
             {days.map((d, i) => (
-              <DayColumn key={d?.day || i} day={d} max={max} />
+              <DayColumn key={String(d?.day || i)} day={d} max={max} />
             ))}
           </div>
         )}

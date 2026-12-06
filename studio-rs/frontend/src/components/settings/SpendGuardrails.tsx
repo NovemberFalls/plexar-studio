@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- SPEND (the pinned
    dotted-path map) and the four pure validators are exported ONLY so the test
    suite can pin them: the contract paths and the reject-nonsense rules are the
@@ -78,12 +77,41 @@
  *   isDirty(dottedPath) → bool, prefix-aware
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-segment foreground
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+
+/** One class (real / equivalent) in GET /api/spend/status. */
+export interface SpendClassStatus {
+  state?: string | null;
+  cap?: number | null;
+  percent?: number | null;
+  spent?: number | null;
+  enforcement_available?: boolean;
+  [extra: string]: unknown;
+}
+
+/** GET /api/spend/status. */
+interface SpendStatus {
+  period?: { label?: string | null; [extra: string]: unknown } | null;
+  mode?: string;
+  real?: SpendClassStatus | null;
+  equivalent?: SpendClassStatus | null;
+  blocking?: boolean;
+  reasons?: unknown[];
+  caveats?: unknown[];
+  [extra: string]: unknown;
+}
+
+type ValidationResult = { ok: true; value: number } | { ok: false; error: string };
+interface SegmentOption {
+  key: string;
+  label: string;
+}
 
 // ── pinned setting paths ──────────────────────────────────
 export const SPEND = {
@@ -119,7 +147,7 @@ const CAP_SEED = { real: 20, equivalent: 100 };
 const EQUIVALENT_BLOCK_DISABLED_TITLE =
   "Not available on the subscription. A hard stop here would refuse work that costs nothing extra — another Claude turn on a monthly plan has no marginal price. Switch the billing mode to API billing to make this cap enforceable; it can still alert.";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -128,7 +156,7 @@ const CARD = {
 
 // One column of the page. 520px is the narrowest the caps rows stay on one line;
 // 900px is the old single-column cap, kept so text lines stay readable.
-const COLUMN = {
+const COLUMN: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 16,
@@ -137,7 +165,7 @@ const COLUMN = {
   minWidth: 0,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -146,7 +174,7 @@ const LABEL = {
 };
 
 /** Which token paints a status state. Unknown states fall back to neutral. */
-const STATE_TOKEN = {
+const STATE_TOKEN: Record<string, string> = {
   ok: "var(--cc-ok)",
   alert: "var(--cc-waiting)",
   over: "var(--cc-error)",
@@ -155,7 +183,7 @@ const STATE_TOKEN = {
 // ── pure helpers (exported so the suite can pin them) ─────
 
 /** A finite number, or null. Never NaN, never a string. */
-export function asNumber(value) {
+export function asNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   return null;
 }
@@ -165,7 +193,7 @@ export function asNumber(value) {
  * Rejects blanks, negatives, zero and nonsense outright — the way to express
  * "no limit" is the No-cap switch, not an empty or zero field.
  */
-export function validateCap(raw) {
+export function validateCap(raw: unknown): ValidationResult {
   if (raw === "" || raw === null || raw === undefined) {
     return { ok: false, error: "Enter a dollar amount, or turn the cap off to remove it." };
   }
@@ -179,7 +207,7 @@ export function validateCap(raw) {
 }
 
 /** Validate the alert threshold. 1..100, integers only. */
-export function validatePercent(raw) {
+export function validatePercent(raw: unknown): ValidationResult {
   const n = Number(raw);
   if (raw === "" || !Number.isFinite(n)) return { ok: false, error: "Enter a percentage between 1 and 100." };
   if (!Number.isInteger(n)) return { ok: false, error: "Use a whole percentage." };
@@ -188,7 +216,7 @@ export function validatePercent(raw) {
 }
 
 /** Validate the monthly reset day. 1..28 so every month has one. */
-export function validateResetDay(raw) {
+export function validateResetDay(raw: unknown): ValidationResult {
   const n = Number(raw);
   if (raw === "" || !Number.isFinite(n)) return { ok: false, error: "Enter a day between 1 and 28." };
   if (!Number.isInteger(n)) return { ok: false, error: "Use a whole day of the month." };
@@ -202,7 +230,7 @@ export function validateResetDay(raw) {
 }
 
 /** spent/cap as a 0..1 fraction, or null when either side is unknown. */
-export function usedFraction(spent, cap) {
+export function usedFraction(spent: unknown, cap: unknown): number | null {
   const s = asNumber(spent);
   const c = asNumber(cap);
   if (s == null || c == null || c <= 0) return null;
@@ -217,7 +245,9 @@ export function usedFraction(spent, cap) {
  *   "bar"     — a real fraction. Prefers the server's own `percent` so Plexar Studio
  *               and the backend can never disagree on the same number.
  */
-export function meterRead(data) {
+export type MeterRead = { kind: "nocap" | "unknown"; fraction: null } | { kind: "bar"; fraction: number };
+
+export function meterRead(data: SpendClassStatus | null | undefined): MeterRead {
   const cap = asNumber(data?.cap);
   const percent = asNumber(data?.percent);
   if (cap == null || percent == null) return { kind: "nocap", fraction: null };
@@ -230,13 +260,13 @@ export function meterRead(data) {
 }
 
 /** True when a block is configured but the backend cannot currently fire it. */
-export function isConfiguredNotEnforcing(blockOn, classStatus) {
+export function isConfiguredNotEnforcing(blockOn: unknown, classStatus: SpendClassStatus | null | undefined): boolean {
   return Boolean(blockOn) && classStatus?.enforcement_available === false;
 }
 
 /** Plain-English scope of enforcement, built from spend.enforce_on. */
-export function enforcementScopeSentence(bridges, newSessions) {
-  const targets = [];
+export function enforcementScopeSentence(bridges: unknown, newSessions: unknown): string {
+  const targets: string[] = [];
   if (bridges) targets.push("autonomous bridges and channels");
   if (newSessions) targets.push("opening a new session");
   if (targets.length === 0) {
@@ -246,7 +276,7 @@ export function enforcementScopeSentence(bridges, newSessions) {
 }
 
 /** Dollars for display. Unknown renders "—", never a fabricated 0. */
-function usd(value) {
+function usd(value: unknown): string {
   const n = asNumber(value);
   if (n == null) return "—";
   return `$${n.toFixed(2)}`;
@@ -254,7 +284,21 @@ function usd(value) {
 
 // ── primitives ────────────────────────────────────────────
 
-function Switch({ on, onChange, label, disabled, testId, title }) {
+function Switch({
+  on,
+  onChange,
+  label,
+  disabled,
+  testId,
+  title,
+}: {
+  on: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  disabled?: boolean;
+  testId?: string;
+  title?: string;
+}) {
   return (
     <button
       type="button"
@@ -295,7 +339,21 @@ function Switch({ on, onChange, label, disabled, testId, title }) {
 }
 
 /** Segmented radiogroup. Used for the billing mode and the period. */
-function Segments({ groupLabel, options, value, onChange, testId, titleFor }) {
+function Segments({
+  groupLabel,
+  options,
+  value,
+  onChange,
+  testId,
+  titleFor,
+}: {
+  groupLabel: string;
+  options: SegmentOption[];
+  value: string;
+  onChange: (key: string) => void;
+  testId?: string;
+  titleFor?: (option: SegmentOption) => string | undefined;
+}) {
   return (
     <div
       role="radiogroup"
@@ -343,7 +401,17 @@ function Segments({ groupLabel, options, value, onChange, testId, titleFor }) {
   );
 }
 
-function Callout({ token = "var(--cc-muted)", children, testId, icon }) {
+function Callout({
+  token = "var(--cc-muted)",
+  children,
+  testId,
+  icon,
+}: {
+  token?: string;
+  children?: ReactNode;
+  testId?: string;
+  icon?: boolean;
+}) {
   return (
     <div
       data-testid={testId}
@@ -367,7 +435,7 @@ function Callout({ token = "var(--cc-muted)", children, testId, icon }) {
   );
 }
 
-function FieldError({ message, testId }) {
+function FieldError({ message, testId }: { message?: string | null; testId?: string }) {
   if (!message) return null;
   return (
     <div
@@ -380,7 +448,7 @@ function FieldError({ message, testId }) {
   );
 }
 
-function SectionHeader({ label, note }) {
+function SectionHeader({ label, note }: { label: string; note?: string }) {
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -415,6 +483,21 @@ function CapRow({
   notEnforcing,
   error,
   dirty,
+}: {
+  kind: string;
+  title: string;
+  scope: string;
+  cap: number | null;
+  onCap: (raw: string) => void;
+  onCapEnabled: (next: boolean) => void;
+  blockOn: boolean;
+  onBlock: (next: boolean) => void;
+  blockDisabled?: boolean;
+  blockTitle?: string;
+  blockFootnote?: ReactNode;
+  notEnforcing?: boolean;
+  error?: string | null;
+  dirty?: boolean;
 }) {
   const enabled = cap != null;
   return (
@@ -557,9 +640,19 @@ function CapRow({
  * One class's live figures: spent vs cap, a 6px bar, the state colour, and — when
  * a block is switched on that cannot currently fire — the NOT ENFORCING marker.
  */
-function StatusMeter({ kind, label, data, blockOn }) {
+function StatusMeter({
+  kind,
+  label,
+  data,
+  blockOn,
+}: {
+  kind: string;
+  label: string;
+  data: SpendClassStatus | null | undefined;
+  blockOn: boolean;
+}) {
   const state = data && typeof data.state === "string" ? data.state : null;
-  const token = STATE_TOKEN[state] || "var(--cc-muted)";
+  const token = (state && STATE_TOKEN[state]) || "var(--cc-muted)";
   const cap = asNumber(data?.cap);
   const read = meterRead(data);
   const notEnforcing = isConfiguredNotEnforcing(blockOn, data);
@@ -638,7 +731,7 @@ function StatusMeter({ kind, label, data, blockOn }) {
           ) : (
             <div
               data-testid={`status-bar-${kind}`}
-              style={{ width: `${read.fraction * 100}%`, height: "100%", background: token }}
+              style={{ width: `${(read.fraction ?? 0) * 100}%`, height: "100%", background: token }}
             />
           )}
         </div>
@@ -661,10 +754,10 @@ function StatusMeter({ kind, label, data, blockOn }) {
 
 // ── page section ──────────────────────────────────────────
 
-export default function SpendGuardrails({ get, setField, isDirty }) {
+export default function SpendGuardrails({ get, setField, isDirty }: SettingsPageProps) {
   // undefined = not read yet, null = unavailable (404 or unreachable)
-  const [status, setStatus] = useState(undefined);
-  const [errors, setErrors] = useState({});
+  const [status, setStatus] = useState<SpendStatus | null | undefined>(undefined);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -675,7 +768,7 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
           if (alive) setStatus(null);
           return;
         }
-        const data = await res.json();
+        const data = (await res.json()) as SpendStatus | null;
         if (alive) setStatus(data && typeof data === "object" ? data : null);
       } catch {
         // Best-effort background read. Silent by convention; the card says so.
@@ -687,7 +780,7 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
     };
   }, []);
 
-  const setError = useCallback((key, message) => {
+  const setError = useCallback((key: string, message: string | null) => {
     setErrors((prev) => {
       if (!message && !(key in prev)) return prev;
       const next = { ...prev };
@@ -697,23 +790,23 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
     });
   }, []);
 
-  const mode = get(SPEND.mode, "subscription") === "api" ? "api" : "subscription";
-  const rawPeriod = get(SPEND.period, "monthly");
+  const mode = get<unknown>(SPEND.mode, "subscription") === "api" ? "api" : "subscription";
+  const rawPeriod = get<string>(SPEND.period, "monthly");
   const period = PERIODS.some((p) => p.key === rawPeriod) ? rawPeriod : "monthly";
-  const resetDay = get(SPEND.resetDay, 1);
+  const resetDay = get<number | string>(SPEND.resetDay, 1);
   const capReal = asNumber(get(SPEND.capReal, null));
   const capEquivalent = asNumber(get(SPEND.capEquivalent, null));
-  const alertPercent = get(SPEND.alertPercent, DEFAULT_ALERT_PERCENT);
+  const alertPercent = get<number | string>(SPEND.alertPercent, DEFAULT_ALERT_PERCENT);
   const blockReal = Boolean(get(SPEND.blockReal, false));
   const blockEquivalent = Boolean(get(SPEND.blockEquivalent, false));
-  const enforceBridges = get(SPEND.enforceBridges, true) !== false;
-  const enforceNewSessions = get(SPEND.enforceNewSessions, false) === true;
+  const enforceBridges = get<unknown>(SPEND.enforceBridges, true) !== false;
+  const enforceNewSessions = get<unknown>(SPEND.enforceNewSessions, false) === true;
 
   // THE INTERLOCK. Under a subscription the equivalent number is informational,
   // so blocking on it is refused at the control rather than silently dropped.
   const equivalentBlockDisabled = mode === "subscription";
 
-  const commitCap = (path, key, raw) => {
+  const commitCap = (path: string, key: string, raw: string) => {
     const result = validateCap(raw);
     if (!result.ok) {
       setError(key, result.error);
@@ -723,12 +816,12 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
     setField(path, result.value);
   };
 
-  const toggleCap = (path, key, current, seed, next) => {
+  const toggleCap = (path: string, key: string, current: number | null, seed: number, next: boolean) => {
     setError(key, null);
     setField(path, next ? (current != null ? current : seed) : null);
   };
 
-  const commitPercent = (raw) => {
+  const commitPercent = (raw: string) => {
     const result = validatePercent(raw);
     if (!result.ok) {
       setError("percent", result.error);
@@ -738,7 +831,7 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
     setField(SPEND.alertPercent, result.value);
   };
 
-  const commitResetDay = (raw) => {
+  const commitResetDay = (raw: string) => {
     const result = validateResetDay(raw);
     if (!result.ok) {
       setError("resetDay", result.error);
@@ -1102,7 +1195,7 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
                   <strong>Plexar Studio is blocking new work right now.</strong>
                   {reasons.length > 0 ? (
                     <ul data-testid="status-reasons" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                      {reasons.map((r, i) => (
+                      {reasons.map((r: unknown, i: number) => (
                         <li key={`${i}-${String(r)}`} style={{ lineHeight: 1.5 }}>
                           {String(r)}
                         </li>
@@ -1124,7 +1217,7 @@ export default function SpendGuardrails({ get, setField, isDirty }) {
                 data-testid="status-caveats"
                 style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 12 }}
               >
-                {caveats.map((c, i) => (
+                {caveats.map((c: unknown, i: number) => (
                   <div
                     key={`${i}-${String(c)}`}
                     role="note"

@@ -1,15 +1,22 @@
-// @ts-nocheck
 // User intent, not terminal onScroll alone, crosses into saved conversation.
 // xterm also emits scroll events while replaying output or resizing its buffer.
-export function attachUpwardHistoryScroll(element, { enabled, atTop, onHistory, subscribeScroll }) {
+export interface ScrollSubscription { dispose: () => void }
+export interface UpwardScrollOptions {
+  enabled: () => boolean;
+  atTop: () => boolean;
+  onHistory: () => void;
+  subscribeScroll?: (callback: () => void) => ScrollSubscription | null | undefined | void;
+}
+
+export function attachUpwardHistoryScroll(element: HTMLElement, { enabled, atTop, onHistory, subscribeScroll }: UpwardScrollOptions): { dispose: () => void } {
   let disposed = false;
-  let frame = null;
-  let touchY = null;
-  let draggingScrollbar = false;
+  let frame: number | null = null;
+  let touchY: number | null = null;
+  let draggingScrollbar: boolean | Element | null = false;
   let pointerMoved = false;
 
   const allowed = () => !disposed && enabled();
-  const cross = (event) => {
+  const cross = (event?: Event): boolean => {
     if (!allowed() || !atTop()) return false;
     event?.preventDefault();
     event?.stopImmediatePropagation();
@@ -20,26 +27,27 @@ export function attachUpwardHistoryScroll(element, { enabled, atTop, onHistory, 
     if (frame !== null) cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => { frame = null; cross(); });
   };
-  const wheel = (event) => {
+  const wheel = (event: WheelEvent) => {
     if (event.deltaY >= 0 || event.ctrlKey || event.metaKey || !allowed()) return;
     if (!cross(event)) checkAfterScroll();
   };
-  const key = (event) => {
+  const key = (event: KeyboardEvent) => {
     if (event.key !== "PageUp" || event.altKey || event.ctrlKey || event.metaKey || !allowed()) return;
     if (!cross(event)) checkAfterScroll();
   };
-  const touchStart = (event) => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null; };
-  const touchMove = (event) => {
+  const touchStart = (event: TouchEvent) => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null; };
+  const touchMove = (event: TouchEvent) => {
     if (touchY === null || event.touches.length !== 1) return;
     const nextY = event.touches[0].clientY;
     if (nextY > touchY + 3 && allowed() && !cross(event)) checkAfterScroll();
     touchY = nextY;
   };
   const touchEnd = () => { touchY = null; };
-  const pointerDown = (event) => {
-    const target = event.target.closest?.(".xterm-viewport, .xterm-scrollable-element, .scrollbar, .slider") || element;
+  const pointerDown = (event: PointerEvent) => {
+    const eventTarget = event.target as Element;
+    const target = eventTarget.closest?.(".xterm-viewport, .xterm-scrollable-element, .scrollbar, .slider") || element;
     const bounds = target.getBoundingClientRect();
-    draggingScrollbar = event.pointerType !== "touch" && (event.target.closest?.(".scrollbar, .slider") || event.clientX >= bounds.right - 20);
+    draggingScrollbar = event.pointerType !== "touch" && (eventTarget.closest?.(".scrollbar, .slider") || event.clientX >= bounds.right - 20);
     pointerMoved = false;
   };
   const pointerMove = () => { if (draggingScrollbar) pointerMoved = true; };
@@ -56,7 +64,7 @@ export function attachUpwardHistoryScroll(element, { enabled, atTop, onHistory, 
   window.addEventListener("pointermove", pointerMove, true);
   window.addEventListener("pointerup", pointerEnd, true);
   element.addEventListener("scroll", scroll, true);
-  const subscription = subscribeScroll?.(scroll);
+  const subscription = subscribeScroll?.(scroll) as ScrollSubscription | null | undefined;
   return { dispose() {
     disposed = true;
     if (frame !== null) cancelAnimationFrame(frame);
@@ -74,10 +82,15 @@ export function attachUpwardHistoryScroll(element, { enabled, atTop, onHistory, 
   } };
 }
 
-export function attachCodexHistoryScroll(terminal, element, options) {
+export interface CodexScrollTerminal {
+  buffer: { active: { viewportY: number } };
+  onScroll?: (callback: () => void) => ScrollSubscription;
+}
+
+export function attachCodexHistoryScroll(terminal: CodexScrollTerminal, element: HTMLElement, options: Pick<UpwardScrollOptions, "enabled" | "onHistory"> & Partial<UpwardScrollOptions>): { dispose: () => void } {
   return attachUpwardHistoryScroll(element, {
     ...options,
     atTop: () => terminal.buffer.active.viewportY === 0,
-    subscribeScroll: (callback) => terminal.onScroll?.(callback),
+    subscribeScroll: (callback: () => void) => terminal.onScroll?.(callback),
   });
 }

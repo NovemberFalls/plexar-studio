@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * useOrchRuns -- the ONE owner of `GET /api/framework/orch-runs`.
  *
@@ -9,15 +8,22 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 
-const POLL_MS = 4000;
-const EMPTY = Object.freeze({ up: false, base: null, runs: Object.freeze([]), loaded: false });
+export interface OrchRunsState {
+  up: boolean;
+  base: string | null;
+  runs: readonly unknown[];
+  loaded: boolean;
+}
 
-let state = EMPTY;
-const listeners = new Set();
-let timer = null;
+const POLL_MS = 4000;
+const EMPTY: OrchRunsState = Object.freeze({ up: false, base: null, runs: Object.freeze([]), loaded: false });
+
+let state: OrchRunsState = EMPTY;
+const listeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | null = null;
 let pollers = 0;
 
-function publish(next) {
+function publish(next: OrchRunsState): void {
   state = next;
   listeners.forEach((l) => l());
 }
@@ -26,14 +32,14 @@ async function readOnce() {
   try {
     const res = await fetch("/api/framework/orch-runs");
     if (!res.ok) return;
-    const data = await res.json();
+    const data = (await res.json()) as { up?: unknown; base?: string | null; runs?: unknown } | null;
     if (!data || data.up !== true || !Array.isArray(data.runs)) {
       // Down or an older framework: no runs, but keep the last base so a frame
       // already on screen is not reloaded by a blip.
       publish({ up: false, base: data?.base || state.base, runs: EMPTY.runs, loaded: true });
       return;
     }
-    publish({ up: true, base: data.base || null, runs: data.runs, loaded: true });
+    publish({ up: true, base: data.base || null, runs: data.runs as unknown[], loaded: true });
   } catch {
     /* best-effort; the previous reading is left in place */
   }
@@ -50,7 +56,7 @@ function stop() {
   timer = null;
 }
 
-function subscribe(l) {
+function subscribe(l: () => void): () => void {
   listeners.add(l);
   return () => listeners.delete(l);
 }
@@ -58,7 +64,7 @@ function subscribe(l) {
 const getSnapshot = () => state;
 
 /** Call ONCE, from App. */
-export function useOrchRunsPoller() {
+export function useOrchRunsPoller(): OrchRunsState {
   useEffect(() => {
     pollers += 1;
     start();
@@ -71,7 +77,7 @@ export function useOrchRunsPoller() {
 }
 
 /** Read-only subscriber; never fetches. */
-export function useOrchRuns() {
+export function useOrchRuns(): OrchRunsState {
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 

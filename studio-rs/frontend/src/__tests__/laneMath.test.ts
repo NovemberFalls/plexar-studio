@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Regression tests for utils/laneMath.js.
  *
@@ -82,8 +81,8 @@ describe("laneLive", () => {
   it("engine-block path tolerates missing p50 wall (etaSec null, not 0)", () => {
     const metrics = { reachable: true, engine: { running: 1, waiting: 0 } };
     const live = laneLive(metrics);
-    expect(live.etaSec).toBeNull();
-    expect(live.p50WallSeconds).toBeNull();
+    expect(live!.etaSec).toBeNull();
+    expect(live!.p50WallSeconds).toBeNull();
   });
 
   it("returns null when queue is unreachable and metrics have no usable engine block", () => {

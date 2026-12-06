@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Light integration test for the bridge "end toast" wiring in
  * App.jsx's /api/bridge/mb poll effect.
@@ -15,7 +14,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
-import { computeEndEvents, formatEndEventToast, MAILBOX_KIND } from "../utils/bridgeEvents";
+import { computeEndEvents, formatEndEventToast, MAILBOX_KIND, type ToastSpec } from "../utils/bridgeEvents";
 
 const { useState, useEffect, useRef } = React;
 
@@ -23,10 +22,10 @@ const { useState, useEffect, useRef } = React;
 // Harness — mirrors the bridge poll effect in App.jsx verbatim.
 // ---------------------------------------------------------------------------
 
-function BridgePollHarness({ toast }) {
+function BridgePollHarness({ toast }: { toast: (message: string, type: ToastSpec["type"]) => void }) {
   const [activeBridges, setActiveBridges] = useState([]);
   const prevBridgeStatesRef = useRef(new Map());
-  const seenBridgeIdsRef = useRef(new Set());
+  const seenBridgeIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     const fetchBridges = async () => {
@@ -74,7 +73,7 @@ function bridgeRecord(overrides = {}) {
 /** Installs a fetch mock that returns `responses[i]` on the i-th call,
  *  clamped to the last entry once exhausted (so a later poll keeps returning
  *  the final state, mirroring a steady-state backend). */
-function mockFetchSequence(responses) {
+function mockFetchSequence(responses: unknown[]) {
   let call = 0;
   globalThis.fetch = vi.fn().mockImplementation(() => {
     const body = responses[Math.min(call, responses.length - 1)];

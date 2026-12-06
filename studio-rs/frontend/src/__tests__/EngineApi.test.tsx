@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Engine ▸ API tests. These cover the honesty rules, which are the point of the
  * screen — a route explorer that can fire a request the operator did not intend,
@@ -38,7 +37,7 @@ function setup(props = {}) {
   );
 }
 
-const fetched = () => globalThis.fetch.mock.calls.map(([u, o]) => `${o?.method || "GET"} ${u}`);
+const fetched = () => vi.mocked(globalThis.fetch).mock.calls.map(([u, o]) => `${o?.method || "GET"} ${u}`);
 
 describe("EngineApi route explorer", () => {
   beforeEach(() => {
@@ -48,7 +47,7 @@ describe("EngineApi route explorer", () => {
         status: 200,
         text: async () => JSON.stringify({ providers: [{ id: "lmstudio-local" }], count: 1, note: null }),
       })
-    );
+    ) as unknown as typeof fetch;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -135,21 +134,21 @@ describe("EngineApi route explorer", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    const afterFirstRun = globalThis.fetch.mock.calls.length;
+    const afterFirstRun = vi.mocked(globalThis.fetch).mock.calls.length;
     expect(afterFirstRun).toBe(1);
 
     fireEvent.click(screen.getByTestId("api-watch"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
-    const watched = globalThis.fetch.mock.calls.length;
+    const watched = vi.mocked(globalThis.fetch).mock.calls.length;
     expect(watched).toBeGreaterThan(afterFirstRun);
 
     unmount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10000);
     });
-    expect(globalThis.fetch.mock.calls.length).toBe(watched);
+    expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(watched);
   });
 
   it("does not watch while Engine is not the visible section", async () => {
@@ -161,11 +160,11 @@ describe("EngineApi route explorer", () => {
     });
     fireEvent.click(screen.getByTestId("api-watch"));
     rerender(<EngineApi provider={PROVIDER} caps={CAPS} data={DATA} active={false} />);
-    const before = globalThis.fetch.mock.calls.length;
+    const before = vi.mocked(globalThis.fetch).mock.calls.length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10000);
     });
-    expect(globalThis.fetch.mock.calls.length).toBe(before);
+    expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(before);
   });
 
   it("refuses to watch a non-GET route", () => {
@@ -188,11 +187,11 @@ describe("EngineApi route explorer", () => {
 describe("EngineApi pure helpers", () => {
   it("resolvePath substitutes provider and model ids", () => {
     const ctx = { providerId: "p 1", caps: CAPS, modelId: "m/1" };
-    expect(resolvePath({ path: "/api/local/{provider_id}/metrics" }, ctx).path).toBe("/api/local/p%201/metrics");
+    expect(resolvePath({ path: "/api/local/{provider_id}/metrics" } as never, ctx).path).toBe("/api/local/p%201/metrics");
     expect(
-      resolvePath({ path: "/api/local/{provider_id}/models/{model_id}/load", needs: "model_id" }, ctx).path
+      resolvePath({ path: "/api/local/{provider_id}/models/{model_id}/load", needs: "model_id" } as never, ctx).path
     ).toBe("/api/local/p%201/models/m%2F1/load");
-    expect(resolvePath({ path: "/api/local/{provider_id}/metrics" }, { ...ctx, providerId: null }).missing).toBe(
+    expect(resolvePath({ path: "/api/local/{provider_id}/metrics" } as never, { ...ctx, providerId: null }).missing).toBe(
       "provider_id"
     );
   });
@@ -210,18 +209,18 @@ describe("EngineApi pure helpers", () => {
       "/api/local/{provider_id}/queue",
       "/api/local/{provider_id}/models-dir",
     ]);
-    expect(spec.paths["/api/local/{provider_id}/queue"].get.summary).toBe("proxied queue");
-    expect(spec.paths["/api/local/{provider_id}/queue"].get.parameters[0]).toMatchObject({
+    expect(spec.paths["/api/local/{provider_id}/queue"]!.get!.summary).toBe("proxied queue");
+    expect(spec.paths["/api/local/{provider_id}/queue"]!.get!.parameters![0]).toMatchObject({
       name: "provider_id",
       in: "path",
       required: true,
     });
-    expect(spec.paths["/api/local/{provider_id}/models-dir"].put.requestBody.required).toBe(true);
+    expect(spec.paths["/api/local/{provider_id}/models-dir"]!.put!.requestBody!.required).toBe(true);
   });
 
   it("highlightJson classifies keys, strings, numbers and null distinctly", () => {
     const parts = highlightJson('{\n  "a": "x",\n  "b": 12,\n  "c": null,\n  "d": true\n}');
-    const tokenFor = (text) => parts.find((p) => p.text === text)?.token;
+    const tokenFor = (text: string) => parts.find((p) => p.text === text)?.token;
     expect(tokenFor('"a"')).toBe("key");
     expect(tokenFor('"x"')).toBe("string");
     expect(tokenFor("12")).toBe("number");

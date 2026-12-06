@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect } from "vitest";
 import { HARNESSES, reconcileModelForHarness } from "../modelCatalog";
 

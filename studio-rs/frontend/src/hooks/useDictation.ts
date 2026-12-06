@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Desktop dictation capture: one module-scoped store, so the TopBar button, the
  * Ctrl+Shift+Space shortcut and Escape all read and drive the SAME recording.
@@ -23,6 +22,44 @@ import { useSyncExternalStore } from "react";
 // Twenty minutes. The first limit was two, and it cut the owner off mid-thought
 // (2026-11-26). Audio is reduced to 16 kHz 16-bit as it arrives, so twenty
 // minutes is about 38 MB in the page and on the wire, not ten times that.
+export type DictationStatus = "idle" | "recording" | "transcribing";
+export interface DictationState {
+  status: DictationStatus;
+  elapsedMs: number;
+  level: number;
+  targetName: string | null;
+  pending: number;
+  pendingNames: (string | null)[];
+}
+export interface DictationTarget { paste: (text: string) => void }
+export type ToastAction = { label: string; onClick: () => void };
+export interface DictationDeps {
+  getTarget?: () => DictationTarget | null | undefined;
+  targetName?: string | null;
+  toast?: (message: string, type?: string, durationMs?: number, action?: ToastAction) => void;
+  openSettings?: () => void;
+}
+
+interface TranscribeResponse {
+  ok?: boolean; empty?: boolean; text?: string; seconds?: number;
+  gpu_runtime_missing?: boolean; reason?: string; error?: string;
+}
+interface RecordingSession {
+  deps: DictationDeps;
+  target: DictationTarget;
+  targetName: string | null;
+  stream: MediaStream;
+  ctx: AudioContext;
+  chunks: Int16Array[];
+  startedAt: number;
+  cancelled: boolean;
+  peak: number;
+  source?: MediaStreamAudioSourceNode;
+  node?: ScriptProcessorNode;
+  timer?: ReturnType<typeof setInterval>;
+  limit?: ReturnType<typeof setTimeout>;
+}
+
 export const MAX_RECORDING_MS = 20 * 60 * 1000;
 const TARGET_RATE = 16000;
 
@@ -32,28 +69,28 @@ const TARGET_RATE = 16000;
 // `pendingNames` the sessions they belong to, oldest first. `status` is
 // "recording" while the microphone is open, else "transcribing" while clips are
 // pending, else "idle".
-const IDLE = { status: "idle", elapsedMs: 0, level: 0, targetName: null, pending: 0, pendingNames: [] };
-let state = IDLE;
-let queue = Promise.resolve();
-let pendingNames = [];
+const IDLE: DictationState = { status: "idle", elapsedMs: 0, level: 0, targetName: null, pending: 0, pendingNames: [] };
+let state: DictationState = IDLE;
+let queue: Promise<void> = Promise.resolve();
+let pendingNames: (string | null)[] = [];
 
 /** The not-recording state: "transcribing" while clips are queued, else idle. */
-function settled() {
+function settled(): DictationState {
   if (!pendingNames.length) return IDLE;
   return {
     status: "transcribing", elapsedMs: 0, level: 0,
     targetName: pendingNames[0], pending: pendingNames.length, pendingNames: [...pendingNames],
   };
 }
-function withPending(next) {
+function withPending(next: Pick<DictationState, "status" | "elapsedMs" | "level" | "targetName">): DictationState {
   return { ...next, pending: pendingNames.length, pendingNames: [...pendingNames] };
 }
-const listeners = new Set();
-function emit(next) {
+const listeners = new Set<() => void>();
+function emit(next: DictationState): void {
   state = next;
   for (const l of listeners) l();
 }
-function subscribe(l) {
+function subscribe(l: () => void): () => void {
   listeners.add(l);
   return () => listeners.delete(l);
 }
@@ -63,10 +100,10 @@ const getSnapshot = () => state;
 let gpuHintShown = false;
 
 // Everything about the live recording; null while idle.
-let session = null;
+let session: RecordingSession | null = null;
 
 /** Averaging decimation to 16 kHz. A lower input rate is returned as is (the caller sends its own rate). */
-export function downsampleTo16k(float32, inRate) {
+export function downsampleTo16k(float32: Float32Array, inRate: number): Float32Array {
   if (inRate <= TARGET_RATE) return float32;
   const ratio = inRate / TARGET_RATE;
   const outLen = Math.floor(float32.length / ratio);
@@ -82,7 +119,7 @@ export function downsampleTo16k(float32, inRate) {
 }
 
 /** Float [-1, 1] to signed 16-bit, clamped. */
-export function floatToPcm16(float32) {
+export function floatToPcm16(float32: Float32Array): Int16Array {
   const out = new Int16Array(float32.length);
   for (let i = 0; i < float32.length; i++) {
     const s = Math.max(-1, Math.min(1, float32[i]));
@@ -91,7 +128,7 @@ export function floatToPcm16(float32) {
   return out;
 }
 
-function release(s) {
+function release(s: RecordingSession | null): void {
   if (!s) return;
   clearInterval(s.timer);
   clearTimeout(s.limit);
@@ -102,7 +139,7 @@ function release(s) {
   try { s.ctx?.close?.(); } catch { /* context already closed */ }
 }
 
-function concat(chunks) {
+function concat(chunks: Int16Array[]): Int16Array {
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const out = new Int16Array(total);
   let at = 0;
@@ -110,7 +147,7 @@ function concat(chunks) {
   return out;
 }
 
-function finish(s, { atLimit = false } = {}) {
+function finish(s: RecordingSession, { atLimit = false }: { atLimit?: boolean } = {}): Promise<void> {
   const { deps, target } = s;
   const rate = s.ctx.sampleRate > TARGET_RATE ? TARGET_RATE : Math.round(s.ctx.sampleRate);
   const pcm = concat(s.chunks);
@@ -128,15 +165,15 @@ function finish(s, { atLimit = false } = {}) {
   return queue;
 }
 
-async function transcribe({ deps, target, pcm, rate }) {
+async function transcribe({ deps, target, pcm, rate }: { deps: DictationDeps; target: DictationTarget; pcm: Int16Array; rate: number }): Promise<void> {
   try {
     const res = await fetch(`/api/dictation/transcribe?rate=${rate}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
-      body: pcm.buffer,
+      body: pcm.buffer as ArrayBuffer,
     });
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
+    let data: TranscribeResponse | null = null;
+    try { data = (await res.json()) as TranscribeResponse; } catch { data = null; }
     if (res.ok && data?.ok) {
       if (data.empty) deps.toast?.("No speech heard.", "info");
       else if (data.text) {
@@ -144,7 +181,7 @@ async function transcribe({ deps, target, pcm, rate }) {
         if (data.gpu_runtime_missing && !gpuHintShown) {
           gpuHintShown = true;
           deps.toast?.(
-            `That took ${Math.round(data.seconds)} s on the processor. Download the graphics card runtime to make dictation about ten times faster.`,
+            `That took ${Math.round(data.seconds as number)} s on the processor. Download the graphics card runtime to make dictation about ten times faster.`,
             "info", 12000,
             { label: "Open Settings", onClick: () => deps.openSettings?.() },
           );
@@ -162,11 +199,11 @@ async function transcribe({ deps, target, pcm, rate }) {
       deps.toast?.(data?.error || "Dictation failed.", "error");
     }
   } catch (err) {
-    deps.toast?.(`Dictation failed: ${err?.message || "could not reach Studio"}`, "error");
+    deps.toast?.(`Dictation failed: ${(err as Error | null)?.message || "could not reach Studio"}`, "error");
   }
 }
 
-async function start(deps) {
+async function start(deps: DictationDeps): Promise<void> {
   const target = deps.getTarget?.();
   if (!target || typeof target.paste !== "function") {
     deps.toast?.("Click a terminal first.", "info");
@@ -174,12 +211,13 @@ async function start(deps) {
   }
   const targetName = deps.targetName || null;
   emit(withPending({ status: "recording", elapsedMs: 0, level: 0, targetName }));
-  let stream;
+  let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
     emit(settled());
-    const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
+    const errName = (err as { name?: string } | null)?.name;
+    const denied = errName === "NotAllowedError" || errName === "SecurityError";
     deps.toast?.(
       denied ? "Microphone access was refused." : "No microphone was found.",
       "error",
@@ -191,14 +229,14 @@ async function start(deps) {
     for (const t of stream.getTracks()) t.stop();
     return;
   }
-  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new Ctx();
-  const s = { deps, target, targetName, stream, ctx, chunks: [], startedAt: Date.now(), cancelled: false, peak: 0 };
+  const s: RecordingSession = { deps, target, targetName, stream, ctx, chunks: [], startedAt: Date.now(), cancelled: false, peak: 0 };
   session = s;
   try {
     s.source = ctx.createMediaStreamSource(stream);
     s.node = ctx.createScriptProcessor(4096, 1, 1);
-    s.node.onaudioprocess = (e) => {
+    s.node.onaudioprocess = (e: AudioProcessingEvent) => {
       const data = e.inputBuffer.getChannelData(0);
       // Reduced here, per buffer, so a long recording never holds raw 48 kHz floats.
       s.chunks.push(floatToPcm16(downsampleTo16k(data, ctx.sampleRate)));
@@ -215,7 +253,7 @@ async function start(deps) {
     release(s);
     session = null;
     emit(settled());
-    deps.toast?.(`Could not start recording: ${err?.message || "audio error"}`, "error");
+    deps.toast?.(`Could not start recording: ${(err as Error | null)?.message || "audio error"}`, "error");
     return;
   }
   s.timer = setInterval(() => {
@@ -233,14 +271,14 @@ async function start(deps) {
  * Start or stop. `deps` = { getTarget: () => ({paste(text)}) | null, toast, openSettings }.
  * While earlier clips are transcribing, a toggle starts a new recording.
  */
-export function toggleDictation(deps) {
+export function toggleDictation(deps: DictationDeps): Promise<void> {
   if (state.status === "recording" && session) return finish(session);
   if (state.status === "recording") return Promise.resolve(); // still waiting on the mic prompt
   return start(deps);
 }
 
 /** Stop without transcribing (Escape). */
-export function cancelDictation() {
+export function cancelDictation(): void {
   if (state.status !== "recording") return;
   if (session) {
     release(session);
@@ -249,12 +287,12 @@ export function cancelDictation() {
   emit(settled());
 }
 
-export function useDictationState() {
+export function useDictationState(): DictationState {
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 /** Test hook: drop any recording and reset the store. */
-export function __resetDictation() {
+export function __resetDictation(): void {
   if (session) release(session);
   session = null;
   state = IDLE;

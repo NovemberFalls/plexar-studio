@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect } from "vitest";
 import {
   pageCount,
@@ -8,7 +7,7 @@ import {
   spliceFamilyAfter,
 } from "../utils/paneLayout";
 
-const ids = (n) => Array.from({ length: n }, (_, i) => `s${i}`);
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
 
 describe("pageCount", () => {
   it("is at least 1, even with nothing placed", () => {
@@ -75,7 +74,7 @@ describe("pullFamily", () => {
   it("never moves or drops a non-family id", () => {
     const before = ["a", "w1", null, "b", "w2", "c", null];
     const out = pullFamily(before, ["w1", "w2"], 0, 4);
-    const others = (l) => l.filter((x) => x != null && !x.startsWith("w"));
+    const others = (l: Array<string | null>) => l.filter((x) => x != null && !x.startsWith("w"));
     expect(others(out)).toEqual(others(before));
     // each non-family id kept its exact slot
     before.forEach((id, i) => {

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- routeId, resolvePath,
    runBlockReason, highlightJson and buildOpenApi are pure functions over the
    route catalogue that lives in this file. They are exported so the test suite
@@ -39,8 +38,44 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, Eye, Play } from "lucide-react";
 
 import { Badge, Btn, Note, tint, UNKNOWN } from "./ui.tsx";
+import type { EngineModelRow, EngineSharedProps } from "./ui.tsx";
 
-const METHOD_TOKEN = {
+/** One row of the route catalogue. */
+export interface ApiRoute {
+  group: string;
+  method: string;
+  path: string;
+  desc: string;
+  cap?: string;
+  needs?: string;
+  body?: string;
+  text?: boolean;
+  direct?: boolean;
+}
+
+/** What a route needs filled in from the screen to resolve its path. */
+export interface RouteContext {
+  providerId: string | null;
+  caps?: ReadonlySet<string>;
+  modelId: string | null;
+}
+
+interface ApiResult {
+  id: string;
+  status?: number | null;
+  ms?: number | null;
+  body?: string;
+  error?: string | null;
+}
+
+interface OpenApiOperation {
+  parameters?: { name: string; in: string; required: boolean; schema: { type: string } }[];
+  requestBody?: { required: boolean; description: string };
+  responses: Record<number, { description: string }>;
+  [extra: string]: unknown;
+}
+
+const METHOD_TOKEN: Record<string, string> = {
   GET: "var(--cc-ok)",
   POST: "var(--cc-fn)",
   PUT: "var(--cc-macro)",
@@ -69,7 +104,7 @@ const GROUPS = [
  *   needs     — path parameter Plexar Studio must fill from live data
  *   body      — requires a request body the explorer does not compose
  */
-const ROUTES = [
+const ROUTES: ApiRoute[] = [
   // THE ENTIRE "broker, direct" GROUP IS GONE (T11, 2026-08-04). It listed
   // the vendored lane broker's own surface -- /queue, /metrics,
   // /metrics/timeseries, /traces, /trace/{id}, and the queued
@@ -139,12 +174,12 @@ const ROUTES = [
   { group: "cockpit", method: "GET", path: "/metrics", desc: "Plexar Studio's Prometheus exposition (text, not JSON)", text: true },
 ];
 
-export function routeId(r) {
+export function routeId(r: Pick<ApiRoute, "method" | "path">): string {
   return `${r.method} ${r.path}`;
 }
 
 /** Fill {provider_id} and any `needs` parameter from live data, or report the gap. */
-export function resolvePath(route, ctx) {
+export function resolvePath(route: ApiRoute, ctx: RouteContext): { path: string | null; missing: string | null } {
   let path = route.path;
   if (path.includes("{provider_id}")) {
     if (!ctx.providerId) return { path: null, missing: "provider_id" };
@@ -163,7 +198,7 @@ export function resolvePath(route, ctx) {
  * reason wins, so a cross-origin chat/completions reads as "spends inference"
  * rather than "wrong origin".
  */
-export function runBlockReason(route, ctx) {
+export function runBlockReason(route: ApiRoute, ctx: RouteContext): string | null {
   // `forbidden` (a per-route "never fire this from a UI" reason) was REMOVED
   // with the broker, T11. Its ONLY declarer was the broker's queued
   // POST /v1/chat/completions -- the lane itself -- and with that row gone the
@@ -192,10 +227,10 @@ export function runBlockReason(route, ctx) {
 /** Minimal JSON tokeniser for the response pane. */
 const JSON_RE = /("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b/g;
 
-export function highlightJson(text) {
-  const out = [];
+export function highlightJson(text: string): { text: string; token: string | null }[] {
+  const out: { text: string; token: string | null }[] = [];
   let last = 0;
-  let m;
+  let m: RegExpExecArray | null;
   JSON_RE.lastIndex = 0;
   while ((m = JSON_RE.exec(text)) !== null) {
     if (m.index > last) out.push({ text: text.slice(last, m.index), token: null });
@@ -205,7 +240,7 @@ export function highlightJson(text) {
     } else if (m[3] !== undefined) {
       out.push({ text: m[3], token: "number" });
     } else {
-      out.push({ text: m[4], token: m[4] === "null" ? "null" : "bool" });
+      out.push({ text: m[4] as string, token: m[4] === "null" ? "null" : "bool" });
     }
     last = m.index + m[0].length;
   }
@@ -213,7 +248,7 @@ export function highlightJson(text) {
   return out;
 }
 
-const TOKEN_COLOR = {
+const TOKEN_COLOR: Record<string, string> = {
   key: "var(--cc-type)",
   string: "var(--cc-ok)",
   number: "var(--cc-num)",
@@ -222,8 +257,8 @@ const TOKEN_COLOR = {
 };
 
 /** A real OpenAPI 3.1 document for the same-origin routes listed above. */
-export function buildOpenApi(routes) {
-  const paths = {};
+export function buildOpenApi(routes: ApiRoute[]) {
+  const paths: Record<string, Record<string, OpenApiOperation>> = {};
   for (const r of routes) {
     if (r.group === "broker") continue; // different origin — excluded on purpose
     const entry = paths[r.path] || (paths[r.path] = {});
@@ -257,7 +292,7 @@ export function buildOpenApi(routes) {
   };
 }
 
-function MethodChip({ method }) {
+function MethodChip({ method }: { method: string }) {
   const token = METHOD_TOKEN[method] || "var(--cc-muted)";
   return (
     <span
@@ -282,7 +317,17 @@ function MethodChip({ method }) {
 }
 
 /** One 30px route row. */
-function RouteRow({ route, selected, blocked, latency, confirming, onSelect, onRun, onConfirm, onCancel }) {
+function RouteRow({ route, selected, blocked, latency, confirming, onSelect, onRun, onConfirm, onCancel }: {
+  route: ApiRoute;
+  selected: boolean;
+  blocked: string | null;
+  latency: number | null | undefined;
+  confirming: boolean;
+  onSelect: (route: ApiRoute) => void;
+  onRun: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
   const id = routeId(route);
   return (
     <div
@@ -370,22 +415,26 @@ function RouteRow({ route, selected, blocked, latency, confirming, onSelect, onR
   );
 }
 
-export default function EngineApi({ provider, caps, data, onToast, active = true }) {
-  const [selectedId, setSelectedId] = useState(null);
-  const [confirmId, setConfirmId] = useState(null);
-  const [latency, setLatency] = useState({});
-  const [result, setResult] = useState(null); // { status, ms, body, error }
+interface EngineApiProps extends Partial<EngineSharedProps> {
+  active?: boolean;
+}
+
+export default function EngineApi({ provider, caps, data, onToast, active = true }: EngineApiProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [latency, setLatency] = useState<Record<string, number>>({});
+  const [result, setResult] = useState<ApiResult | null>(null);
   const [watching, setWatching] = useState(false);
   const runningRef = useRef(false);
 
   // The polled payloads are fresh objects every 10s, so the derivation lives
   // INSIDE the memo and the deps are the payloads themselves.
-  const ctx = useMemo(() => {
-    const modelList = Array.isArray(data?.models?.models) ? data.models.models : [];
+  const ctx = useMemo<RouteContext>(() => {
+    const modelList = (Array.isArray(data?.models?.models) ? data.models.models : []) as EngineModelRow[];
     return {
       providerId: provider?.id || null,
       caps,
-      modelId: (modelList.find((m) => m.state === "loaded") || modelList[0] || {}).id || null,
+      modelId: (modelList.find((m) => m.state === "loaded") || modelList[0] || ({} as Partial<EngineModelRow>)).id || null,
     };
   }, [provider?.id, caps, data?.models]);
 
@@ -393,7 +442,7 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
   const selectedBlocked = selected ? runBlockReason(selected, ctx) : null;
 
   const run = useCallback(
-    async (route) => {
+    async (route: ApiRoute) => {
       const blocked = runBlockReason(route, ctx);
       if (blocked) return;
       const { path } = resolvePath(route, ctx);
@@ -406,7 +455,7 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
         const res = await fetch(path, { method: route.method });
         const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
         const ms = Math.max(0, Math.round(t1 - t0));
-        let body;
+        let body: string;
         if (route.text) {
           body = await res.text().catch(() => "");
         } else {
@@ -444,14 +493,14 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
     return () => clearInterval(timer);
   }, [watching, active, selected, run]);
 
-  const selectRoute = useCallback((route) => {
+  const selectRoute = useCallback((route: ApiRoute) => {
     setSelectedId(routeId(route));
     setConfirmId(null);
     setWatching(false);
     setResult(null);
   }, []);
 
-  const handleRun = (route) => {
+  const handleRun = (route: ApiRoute) => {
     if (route.method === "GET") {
       selectRoute(route);
       run(route);
@@ -462,7 +511,7 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
     setConfirmId(routeId(route));
   };
 
-  const copy = async (text, what) => {
+  const copy = async (text: string, what: string) => {
     try {
       await navigator.clipboard.writeText(text);
       onToast?.(`${what} copied`, "success");
@@ -471,7 +520,7 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
     }
   };
 
-  const curlFor = (route) => {
+  const curlFor = (route: ApiRoute | null) => {
     if (!route) return null;
     const { path } = resolvePath(route, ctx);
     if (route.direct) return null; // no browser-known broker origin to name
@@ -633,7 +682,7 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
                     fontWeight: 800,
                     letterSpacing: ".06em",
                     color:
-                      result?.error || (result && result.status >= 400)
+                      result?.error || (result && result.status != null && result.status >= 400)
                         ? "var(--cc-error)"
                         : result
                           ? "var(--cc-ok)"
@@ -650,7 +699,7 @@ export default function EngineApi({ provider, caps, data, onToast, active = true
                   label="Copy JSON"
                   testId="api-copy-json"
                   disabled={!result?.body}
-                  onClick={() => copy(result.body, "response")}
+                  onClick={() => result?.body && copy(result.body, "response")}
                   title={result?.body ? "Copy the response body" : "Run the route first"}
                 />
                 <Btn

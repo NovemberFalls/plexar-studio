@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom";
@@ -21,7 +20,7 @@ it("shows unknown telemetry instead of a zero cost or zero context", () => {
 
 it("separates current context from cumulative usage and labels the API estimate", () => {
   render(<CodexUsageBadge usage={{ usage_available: true, total_tokens: 1200000,
-    context_tokens: 129200, context_window: 258400, context_percent: 50, est_cost_usd: 12.34 }} />);
+    context_tokens: 129200, context_window: 258400, est_cost_usd: 12.34 }} />);
   expect(screen.getByText("129.2K/258.4K")).toBeInTheDocument();
   expect(screen.getByRole("meter", { name: "Context window used" })).toHaveAttribute("aria-valuenow", "50");
   expect(screen.getByRole("meter").querySelectorAll("circle")).toHaveLength(2);

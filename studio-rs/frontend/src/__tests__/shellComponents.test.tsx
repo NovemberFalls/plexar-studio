@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Prop-contract tests for the app-shell components (Rail, CommandBar,
  * LaneStrip, Inspector, StatusStrip).
@@ -26,6 +25,8 @@ import {
   EFFORT_OPTIONS as SHARED_EFFORT_OPTIONS,
   PERMISSION_MODES as SHARED_PERMISSION_MODES,
 } from "../sessionVocabulary";
+
+const LooseCommandBar = CommandBar as unknown as React.ComponentType<Record<string, unknown>>;
 
 describe("LaneStrip — exact container types App.jsx passes", () => {
   // paneSlotById is keyed by App.jsx's local `session.id` (activeIds stores
@@ -85,7 +86,7 @@ describe("LaneStrip — exact container types App.jsx passes", () => {
     render(
       <LaneStrip
         sessions={sessions}
-        paneSlotById={wrongType}
+        paneSlotById={wrongType as never}
         focusedSessionId={null}
         poppedOutIds={new Set()}
         onSelectSession={() => {}}
@@ -102,7 +103,7 @@ describe("LaneStrip — exact container types App.jsx passes", () => {
         sessions={sessions}
         paneSlotById={new Map()}
         focusedSessionId={null}
-        poppedOutIds={wrongType}
+        poppedOutIds={wrongType as never}
         onSelectSession={() => {}}
         onNew={() => {}}
       />
@@ -352,9 +353,9 @@ describe("Rail and CommandBar smoke render (basic prop contracts)", () => {
         ok: true,
         json: () => Promise.resolve({ available: false, reason: "no_credentials", detail: "x", limits: [] }),
       })
-    );
+    ) as unknown as typeof fetch;
     render(
-      <CommandBar
+      <LooseCommandBar
         title="Workspace"
         workspaceName={null}
         onOpenPalette={() => {}}
@@ -387,7 +388,7 @@ describe("Inspector — session vocabularies come from the shared source", () =>
     expect(options.map((o) => o.value)).toEqual(SHARED_EFFORT_OPTIONS.map((e) => e.id));
     expect(options.map((o) => o.textContent)).toEqual(SHARED_EFFORT_OPTIONS.map((e) => e.label));
     // pty_manager._ALLOWED_EFFORT_LEVELS raises on any other spelling of Auto.
-    expect(options.find((o) => o.textContent === "Auto").value).toBe("");
+    expect((options.find((o) => o.textContent === "Auto") as HTMLOptionElement).value).toBe("");
   });
 
   it("offers the shared permission modes with the canonical wording and order", () => {

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Pane-grid geometry helpers.
  *
@@ -12,7 +11,7 @@
  */
 
 /** Layouts with a distinct featured cell that flip supports. */
-export const FEATURED_LAYOUTS = new Set([3, 5, 7]);
+export const FEATURED_LAYOUTS = new Set<number>([3, 5, 7]);
 
 /**
  * Clamp a featured SLOT index into the current layout.
@@ -22,8 +21,8 @@ export const FEATURED_LAYOUTS = new Set([3, 5, 7]);
  * range, non-integer or negative falls back to slot 0 — the top-left slot
  * always exists for layout >= 1.
  */
-export function clampFeatured(featuredIndex, layout) {
-  if (!Number.isInteger(featuredIndex)) return 0;
+export function clampFeatured(featuredIndex: unknown, layout: number): number {
+  if (typeof featuredIndex !== "number" || !Number.isInteger(featuredIndex)) return 0;
   if (featuredIndex < 0 || featuredIndex >= layout) return 0;
   return featuredIndex;
 }
@@ -47,8 +46,8 @@ export function clampFeatured(featuredIndex, layout) {
  * Inspector follows it); if it also drove this, typing into a pane would
  * reshuffle the grid under the user — the bug this split fixes.
  */
-export function computePaneOrder(layout, featuredIndex) {
-  const order = [];
+export function computePaneOrder(layout: number, featuredIndex: unknown): number[] {
+  const order: number[] = [];
   if (FEATURED_LAYOUTS.has(layout)) {
     const f = clampFeatured(featuredIndex, layout);
     order.push(f);
@@ -67,7 +66,7 @@ export function computePaneOrder(layout, featuredIndex) {
 
 /** Pages needed to show every placed session: at least 1, and trailing nulls
  *  never add a page (an empty last page is not worth a pager button). */
-export function pageCount(ids, layout) {
+export function pageCount(ids: ReadonlyArray<string | null | undefined>, layout: number): number {
   let last = -1;
   for (let i = ids.length - 1; i >= 0; i--) {
     if (ids[i] != null) { last = i; break; }
@@ -76,13 +75,13 @@ export function pageCount(ids, layout) {
 }
 
 /** The page a slot lives on. */
-export function pageOfSlot(slot, layout) {
+export function pageOfSlot(slot: number, layout: number): number {
   return Math.floor(slot / layout);
 }
 
 /** First null/absent slot at or after `from`. Never -1: the list is unbounded,
  *  so a slot past its end is always empty. */
-export function firstEmptySlot(ids, from = 0) {
+export function firstEmptySlot(ids: ReadonlyArray<string | null | undefined>, from = 0): number {
   for (let i = from; i < ids.length; i++) {
     if (ids[i] == null) return i;
   }
@@ -96,9 +95,9 @@ export function firstEmptySlot(ids, from = 0) {
  * elsewhere MOVES (its old slot becomes null -- never compacted, so slot
  * indices stay stable), and no id outside `workerIds` is touched.
  */
-export function pullFamily(ids, workerIds, anchorSlot, layout) {
-  const next = [...ids];
-  const workers = [...new Set(workerIds.filter((w) => w != null))];
+export function pullFamily(ids: ReadonlyArray<string | null>, workerIds: ReadonlyArray<string | null | undefined>, anchorSlot: number, layout: number): (string | null)[] {
+  const next: (string | null)[] = [...ids];
+  const workers = [...new Set(workerIds.filter((w): w is string => w != null))];
   for (const w of workers) {
     const at = next.indexOf(w);
     if (at !== -1) next[at] = null;
@@ -113,10 +112,10 @@ export function pullFamily(ids, workerIds, anchorSlot, layout) {
 }
 
 /** Scroll mode: splice the not-yet-placed workers in directly after the parent. */
-export function spliceFamilyAfter(ids, workerIds, parentId) {
+export function spliceFamilyAfter(ids: (string | null)[], workerIds: ReadonlyArray<string | null>, parentId: string): (string | null)[] {
   const at = ids.indexOf(parentId);
   if (at === -1) return ids;
-  const fresh = [...new Set(workerIds)].filter((w) => w != null && !ids.includes(w));
+  const fresh = [...new Set(workerIds)].filter((w): w is string => w != null && !ids.includes(w));
   if (fresh.length === 0) return ids;
   const next = [...ids];
   next.splice(at + 1, 0, ...fresh);
@@ -129,8 +128,8 @@ export function spliceFamilyAfter(ids, workerIds, parentId) {
  * Extracted so "drop into the featured cell promotes the dragged pane" can be
  * asserted against the real implementation instead of a copy.
  */
-export function swapSlots(ids, fromIdx, toIdx) {
-  const next = [...ids];
+export function swapSlots(ids: ReadonlyArray<string | null>, fromIdx: number, toIdx: number): (string | null)[] {
+  const next: (string | null)[] = [...ids];
   while (next.length <= Math.max(fromIdx, toIdx)) next.push(null);
   const tmp = next[fromIdx];
   next[fromIdx] = next[toIdx];

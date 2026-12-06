@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * keybindings.js — the single source of truth for Plexar Studio's keyboard shortcuts.
  *
@@ -43,7 +42,18 @@
  * page writes NOTHING.
  */
 
-export const KEYBINDING_GROUPS = [
+export interface KeybindingGroup { id: string; label: string }
+export interface Keybinding {
+  id: string;
+  keys: string;
+  alsoKeys?: string[];
+  label: string;
+  group: string;
+  scope: "Global" | "Terminal" | "Dialog";
+  note?: string;
+}
+
+export const KEYBINDING_GROUPS: KeybindingGroup[] = [
   { id: "sessions", label: "Sessions" },
   { id: "navigation", label: "Navigation" },
   { id: "layout", label: "Layout" },
@@ -60,7 +70,7 @@ export const KEYBINDING_GROUPS = [
  */
 const SHIFTED_DIGITS = ["!", "@", "#", "$", "%", "^", "&", "*"];
 
-const LAYOUT_BINDINGS = SHIFTED_DIGITS.map((punct, i) => ({
+const LAYOUT_BINDINGS: Keybinding[] = SHIFTED_DIGITS.map((punct, i) => ({
   id: `layout.${i + 1}`,
   keys: `Ctrl+Shift+${i + 1}`,
   label: `Show ${i + 1} pane${i === 0 ? "" : "s"}`,
@@ -69,7 +79,7 @@ const LAYOUT_BINDINGS = SHIFTED_DIGITS.map((punct, i) => ({
   note: `Matched as Ctrl+Shift+${punct} — the shifted digit is what the browser reports.`,
 }));
 
-const FOCUS_BINDINGS = Array.from({ length: 8 }, (_, i) => ({
+const FOCUS_BINDINGS: Keybinding[] = Array.from({ length: 8 }, (_, i) => ({
   id: `pane.focus.${i + 1}`,
   keys: `Ctrl+${i + 1}`,
   label: `Focus pane ${i + 1}`,
@@ -78,7 +88,7 @@ const FOCUS_BINDINGS = Array.from({ length: 8 }, (_, i) => ({
   note: `Only fires when the current layout has a pane ${i + 1} and a session is in it.`,
 }));
 
-export const KEYBINDINGS = [
+export const KEYBINDINGS: Keybinding[] = [
   {
     id: "session.new",
     keys: "Ctrl+Shift+N",
@@ -186,7 +196,7 @@ export const KEYBINDINGS = [
 ];
 
 /** KEYBINDINGS bucketed into KEYBINDING_GROUPS order; empty groups dropped. */
-export function groupedKeybindings(bindings = KEYBINDINGS) {
+export function groupedKeybindings(bindings: Keybinding[] = KEYBINDINGS): (KeybindingGroup & { bindings: Keybinding[] })[] {
   return KEYBINDING_GROUPS.map((group) => ({
     ...group,
     bindings: bindings.filter((b) => b.group === group.id),
@@ -194,9 +204,9 @@ export function groupedKeybindings(bindings = KEYBINDINGS) {
 }
 
 /** "Ctrl+Shift+N" → ["Ctrl", "Shift", "N"]. "Ctrl++" keeps its trailing "+". */
-export function splitChord(chord) {
+export function splitChord(chord: unknown): string[] {
   if (typeof chord !== "string" || chord.length === 0) return [];
-  const parts = [];
+  const parts: string[] = [];
   let buf = "";
   for (const ch of chord) {
     if (ch === "+" && buf.length > 0) {

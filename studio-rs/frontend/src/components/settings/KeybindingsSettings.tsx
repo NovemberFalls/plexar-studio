@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * KeybindingsSettings — the Settings ▸ Keybindings page.
  *
@@ -32,20 +31,22 @@
  * unused — see above.
  */
 
+import type { CSSProperties, ReactNode } from "react";
 import { Keyboard } from "lucide-react";
 import { KEYBINDINGS, groupedKeybindings, splitChord } from "../../utils/keybindings.ts";
+import type { Keybinding, KeybindingGroup } from "../../utils/keybindings.ts";
 
 // ── shared style fragments ────────────────────────────────
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -57,7 +58,7 @@ const MONO_STACK =
   'var(--font-mono, ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace)';
 
 /** Where a chord is listened for. Shown so "why did nothing happen" is answerable. */
-const SCOPE_TOKEN = {
+const SCOPE_TOKEN: Record<string, string> = {
   Global: "var(--cc-accent)",
   Terminal: "var(--cc-ok)",
   Dialog: "var(--cc-thinking)",
@@ -66,7 +67,7 @@ const SCOPE_TOKEN = {
 // ── primitives (module scope, per the project convention) ──
 
 /** A single key cap. Semantic <kbd>, not a styled span. */
-function KeyCap({ children }) {
+function KeyCap({ children }: { children?: ReactNode }) {
   return (
     <kbd
       style={{
@@ -93,7 +94,7 @@ function KeyCap({ children }) {
 }
 
 /** A whole chord: caps joined by thin separators. */
-function Chord({ chord, testId }) {
+function Chord({ chord, testId }: { chord: string; testId?: string }) {
   const parts = splitChord(chord);
   return (
     <span
@@ -115,7 +116,7 @@ function Chord({ chord, testId }) {
   );
 }
 
-function ScopeBadge({ scope }) {
+function ScopeBadge({ scope }: { scope: string }) {
   const token = SCOPE_TOKEN[scope] || "var(--cc-muted)";
   return (
     <span
@@ -138,7 +139,7 @@ function ScopeBadge({ scope }) {
   );
 }
 
-function BindingRow({ binding }) {
+function BindingRow({ binding }: { binding: Keybinding }) {
   const { id, keys, alsoKeys, label, scope, note } = binding;
   return (
     <div
@@ -183,7 +184,7 @@ function BindingRow({ binding }) {
         }}
       >
         <Chord chord={keys} testId={`chord-${id}`} />
-        {(alsoKeys || []).map((alt) => (
+        {(alsoKeys || []).map((alt: string) => (
           <span key={alt} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
             <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>or</span>
             <Chord chord={alt} testId={`chord-${id}-alt-${alt}`} />
@@ -194,7 +195,7 @@ function BindingRow({ binding }) {
   );
 }
 
-function BindingGroup({ group }) {
+function BindingGroup({ group }: { group: KeybindingGroup & { bindings: Keybinding[] } }) {
   return (
     <div style={CARD} data-testid={`keybinding-group-${group.id}`}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>

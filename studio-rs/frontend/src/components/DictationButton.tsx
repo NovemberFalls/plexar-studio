@@ -1,6 +1,9 @@
-// @ts-nocheck
 import { Mic, Loader2 } from "lucide-react";
 import { useDictationState } from "../hooks/useDictation";
+
+interface DictationButtonProps {
+  onToggle?: () => void;
+}
 
 /**
  * TopBar microphone. Three visual states: idle, recording (pulsing error colour
@@ -9,7 +12,7 @@ import { useDictationState } from "../hooks/useDictation";
  * while earlier clips are still being turned into text. The host decides
  * whether to render it at all (dictation off or engine missing).
  */
-export default function DictationButton({ onToggle }) {
+export default function DictationButton({ onToggle }: DictationButtonProps) {
   const { status, elapsedMs, pending } = useDictationState();
   const recording = status === "recording";
   const busy = status === "transcribing";

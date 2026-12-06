@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Settings ▸ Diagnostics & logs.
  *
@@ -47,11 +46,11 @@ const LOGS = {
 
 const LEVEL = { level: "INFO", levels: ["DEBUG", "INFO", "WARNING", "ERROR"] };
 
-let logsPayload;
-let levelPayload;
-let putResponse;
-let revealResponse;
-let calls;
+let logsPayload: Record<string, unknown>;
+let levelPayload: Record<string, unknown>;
+let putResponse: () => unknown;
+let revealResponse: () => unknown;
+let calls: Array<{ url: string; method: string; body?: unknown }>;
 
 function install() {
   calls = [];
@@ -67,7 +66,7 @@ function install() {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(logsPayload) });
     }
     return Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
-  });
+  }) as unknown as typeof fetch;
 }
 
 beforeEach(() => {
@@ -92,7 +91,7 @@ describe("DiagnosticsSettings retained history", () => {
     logsPayload = { ...LOGS, scope: "retained", truncated: false, files_read: ["cockpit.log.1", "cockpit.log"] };
     fireEvent.click(screen.getByRole("radio", { name: "Lines to load: ALL" }));
     await waitFor(() => expect(screen.getByTestId("logs-whole-file")).toHaveTextContent("all retained log files"));
-    expect(logsGets().at(-1).url).toBe("/api/logs?lines=all");
+    expect(logsGets().at(-1)!.url).toBe("/api/logs?lines=all");
     expect(screen.getByTestId("logs-filter-scope-note")).toHaveTextContent("loaded retained history");
     expect(screen.getByTestId("logs-filter-scope-note")).not.toHaveTextContent("not the whole file");
   });
@@ -166,7 +165,7 @@ describe("DiagnosticsSettings — the viewer", () => {
   it("colours each row by its parsed level", async () => {
     render(<DiagnosticsSettings />);
     await waitFor(() => expect(screen.getByTestId("log-row-0")).toBeInTheDocument());
-    const at = (i) => screen.getByTestId(`log-row-${i}`);
+    const at = (i: number) => screen.getByTestId(`log-row-${i}`);
     expect(at(0)).toHaveAttribute("data-level", "DEBUG");
     expect(at(0).style.color).toBe("var(--cc-dim)");
     expect(at(1).style.color).toBe("var(--cc-fg)");
@@ -297,8 +296,8 @@ describe("DiagnosticsSettings — log level", () => {
     fireEvent.change(screen.getByTestId("log-level-select"), { target: { value: "DEBUG" } });
     await waitFor(() => expect(screen.getByTestId("log-level-select")).toHaveValue("DEBUG"));
     const put = calls.find((c) => c.method === "PUT");
-    expect(put.url).toBe("/api/logs/level");
-    expect(JSON.parse(put.body)).toEqual({ level: "DEBUG" });
+    expect(put!.url).toBe("/api/logs/level");
+    expect(JSON.parse(put!.body as string)).toEqual({ level: "DEBUG" });
   });
 
   it("a refused level change surfaces as an alert and keeps the old level", async () => {

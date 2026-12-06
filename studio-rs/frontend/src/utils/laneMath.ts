@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Lane math — the single implementation of the in-engine lane readout (how
  * many sequences are running, how many the engine has waiting, and how long
@@ -22,12 +21,35 @@
 
 /** Short human duration: 45 -> "45s", 130 -> "2m", 3900 -> "1h5m".
  *  Returns null for non-finite or non-positive input. */
-export function fmtEta(sec) {
+export function fmtEta(sec: unknown): string | null {
   if (typeof sec !== "number" || !isFinite(sec) || sec <= 0) return null;
   if (sec < 60) return `${Math.round(sec)}s`;
   const m = Math.round(sec / 60);
   if (m < 60) return `${m}m`;
   return `${Math.floor(m / 60)}h${m % 60}m`;
+}
+
+export interface LocalMetrics {
+  reachable?: boolean;
+  run_time_ms?: { p50?: number | null };
+  engine?: { running?: number; waiting?: number } | null;
+  decode_tokens_per_sec?: { avg?: number | null } | null;
+  tokens_per_sec?: { avg?: number | null } | null;
+  [extra: string]: unknown;
+}
+export interface LaneLive {
+  running: number;
+  queued: number;
+  tps: number | null;
+  etaSec: number | null;
+  total: number;
+  p50WallSeconds: number | null;
+}
+export interface LaneStrip {
+  inFlight: number;
+  queued: number;
+  predictedWaitSeconds: number | null;
+  estimatedClearSeconds: number | null;
 }
 
 /**
@@ -44,7 +66,7 @@ export function fmtEta(sec) {
  * @returns {{running:number, queued:number, tps:number|null, etaSec:number|null,
  *   total:number, p50WallSeconds:number|null}|null} null when nothing is live.
  */
-export function laneLive(localMetrics) {
+export function laneLive(localMetrics: LocalMetrics | null | undefined): LaneLive | null {
   const m = localMetrics && localMetrics.reachable !== false ? localMetrics : null;
   const wallMs = m?.run_time_ms?.p50;
   const p50WallSeconds = typeof wallMs === "number" && wallMs > 0 ? wallMs / 1000 : null;
@@ -53,7 +75,7 @@ export function laneLive(localMetrics) {
   if (eng && (typeof eng.running === "number" || typeof eng.waiting === "number")) {
     const running = eng.running || 0;
     const queued = eng.waiting || 0;
-    const tps = m.decode_tokens_per_sec?.avg ?? m.tokens_per_sec?.avg ?? null;
+    const tps = m?.decode_tokens_per_sec?.avg ?? m?.tokens_per_sec?.avg ?? null;
     // 1-deep continuous-batching lane: drain ~= (in-flight + waiting) x median wall.
     const etaSec = p50WallSeconds != null && running + queued > 0 ? (running + queued) * p50WallSeconds : null;
     return { running, queued, tps, etaSec, total: running + queued, p50WallSeconds };
@@ -70,7 +92,7 @@ export function laneLive(localMetrics) {
  * Returns null when p50 wall is unknown — with no measured run time there is no
  * honest estimate, and rendering 0 would claim "no wait".
  */
-export function predictedWaitSeconds(inFlight, aheadOfYou, p50WallSeconds) {
+export function predictedWaitSeconds(inFlight: unknown, aheadOfYou: unknown, p50WallSeconds: unknown): number | null {
   if (typeof p50WallSeconds !== "number" || !isFinite(p50WallSeconds) || p50WallSeconds <= 0) return null;
   const ahead = (toCount(inFlight) ?? 0) + (toCount(aheadOfYou) ?? 0);
   return ahead * p50WallSeconds;
@@ -99,7 +121,7 @@ export function predictedWaitSeconds(inFlight, aheadOfYou, p50WallSeconds) {
  *   estimatedClearSeconds:number|null,
  *    }|null} null when nothing is live.
  */
-export function laneStripFrom(localMetrics) {
+export function laneStripFrom(localMetrics: LocalMetrics | null | undefined): LaneStrip | null {
   const live = laneLive(localMetrics);
   if (!live) return null;
   return {
@@ -116,7 +138,7 @@ export function laneStripFrom(localMetrics) {
  *  starts reading that the mapper never produces is silently undefined. Kept as
  *  a SET comparison deliberately: a subset check would let keys be added or
  *  dropped without a word. */
-export const LANE_STRIP_KEYS = Object.freeze([
+export const LANE_STRIP_KEYS: readonly string[] = Object.freeze([
   "inFlight",
   "queued",
   "predictedWaitSeconds",
@@ -125,7 +147,7 @@ export const LANE_STRIP_KEYS = Object.freeze([
 
 /** Non-negative integer count, or null. Rejects NaN/Infinity/negatives so a
  *  malformed broker payload cannot silently become a 0 in the arithmetic. */
-function toCount(n) {
+function toCount(n: unknown): number | null {
   if (typeof n !== "number" || !isFinite(n) || n < 0) return null;
   return Math.floor(n);
 }

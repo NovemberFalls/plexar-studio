@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the picker's inline "Load" affordance on not-loaded local model
  * rows (see task brief: local model picker load-state + load action).
@@ -9,7 +8,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 import { ModelCatalogContext, FALLBACK_MODEL_GROUPS } from "../modelCatalog.ts";
 
 const LOCAL_GROUP = {
@@ -41,17 +41,17 @@ const CATALOG_WITH_LOCAL = {
   source: "live",
 };
 
-function jsonResponse(body, ok = true) {
+function jsonResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
 }
 
-function renderTopBar(props = {}) {
+function renderTopBar(props: Partial<TopBarProps> = {}) {
   const setModel = vi.fn();
   const onLoadLocalModel = vi.fn();
   render(
     <ThemeProvider>
       <ModelCatalogContext.Provider value={CATALOG_WITH_LOCAL}>
-        <TopBar
+        <PartialTopBar
           model="sonnet"
           setModel={setModel}
           permissionMode="default"
@@ -81,7 +81,7 @@ afterEach(() => {
 
 describe("TopBar — local model Load affordance", () => {
   it("shows a Load button only on the not-loaded local entry", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     renderTopBar();
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
 
@@ -94,7 +94,7 @@ describe("TopBar — local model Load affordance", () => {
   });
 
   it("omits Load affordances when local launch is disabled", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     renderTopBar({ localLaunchEnabled: false });
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
 
@@ -105,7 +105,7 @@ describe("TopBar — local model Load affordance", () => {
   });
 
   it("clicking Load calls onLoadLocalModel with (providerId, modelId) and does not select the model", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     const { setModel, onLoadLocalModel } = renderTopBar();
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
 
@@ -119,7 +119,7 @@ describe("TopBar — local model Load affordance", () => {
   });
 
   it("disables the Load button and shows a busy state for the busy model", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     renderTopBar({ localBusyModelId: "qwen3-coder-30b-awq" });
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
 

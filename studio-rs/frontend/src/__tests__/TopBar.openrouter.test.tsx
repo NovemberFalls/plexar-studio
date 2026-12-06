@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for TopBar's OpenRouter model gating (see task brief: OpenRouter
  * model levers).
@@ -16,16 +15,17 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar, { MODELS } from "../components/TopBar.tsx";
+import TopBar, { MODELS, type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
-function jsonResponse(body, ok = true) {
+function jsonResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
 }
 
-function renderTopBar({ model = "sonnet", onToast = vi.fn(), setModel = vi.fn() } = {}) {
+function renderTopBar({ model = "sonnet", onToast = vi.fn(), setModel = vi.fn() }: { model?: string; onToast?: ReturnType<typeof vi.fn>; setModel?: ReturnType<typeof vi.fn> } = {}) {
   render(
     <ThemeProvider>
-      <TopBar
+      <PartialTopBar
         model={model}
         setModel={setModel}
         permissionMode="default"
@@ -50,7 +50,7 @@ afterEach(() => {
 
 describe("TopBar — OpenRouter group gating (model picker)", () => {
   it("renders the OpenRouter group with a hint and disabled entries when the key is not configured", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null })) as unknown as typeof fetch;
     renderTopBar();
 
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
@@ -66,7 +66,7 @@ describe("TopBar — OpenRouter group gating (model picker)", () => {
   });
 
   it("clicking a disabled OpenRouter entry does not call setModel", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null })) as unknown as typeof fetch;
     const { setModel } = renderTopBar();
 
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
@@ -79,7 +79,7 @@ describe("TopBar — OpenRouter group gating (model picker)", () => {
   });
 
   it("makes OpenRouter entries selectable once the key is configured", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: "sk-or-v1…338d" }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: "sk-or-v1…338d" })) as unknown as typeof fetch;
     const { setModel } = renderTopBar();
 
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
@@ -98,7 +98,7 @@ describe("TopBar — OpenRouter group gating (model picker)", () => {
 
 describe("TopBar — effort/fast controls disabled for an OpenRouter selection", () => {
   it("disables the effort picker and shows the OpenRouter tooltip", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: null })) as unknown as typeof fetch;
     renderTopBar({ model: "deepseek/deepseek-v4-pro" });
 
     const effortBtn = screen.getByRole("button", { name: /effort:/i });
@@ -107,7 +107,7 @@ describe("TopBar — effort/fast controls disabled for an OpenRouter selection",
   });
 
   it("disables the fast toggle and shows the OpenRouter tooltip", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: null })) as unknown as typeof fetch;
     renderTopBar({ model: "qwen/qwen3-coder-next" });
 
     const fastBtn = screen.getByRole("button", { name: /fast mode/i });
@@ -116,7 +116,7 @@ describe("TopBar — effort/fast controls disabled for an OpenRouter selection",
   });
 
   it("leaves effort/fast enabled for an Anthropic Opus selection (control)", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: true, source: "ui", masked: null })) as unknown as typeof fetch;
     renderTopBar({ model: "claude-opus-4-8" });
 
     expect(screen.getByRole("button", { name: /effort:/i })).not.toBeDisabled();
@@ -126,7 +126,7 @@ describe("TopBar — effort/fast controls disabled for an OpenRouter selection",
 
 describe("TopBar — OpenRouter key-removed fallback", () => {
   it("reverts the selection to MODELS[0] and fires the toast callback when the key is (or becomes) unconfigured", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null })) as unknown as typeof fetch;
     const { setModel, onToast } = renderTopBar({ model: "deepseek/deepseek-v4-pro" });
 
     await waitFor(() => {
@@ -139,7 +139,7 @@ describe("TopBar — OpenRouter key-removed fallback", () => {
   });
 
   it("does not touch the selection when an Anthropic model is already selected", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null })) as unknown as typeof fetch;
     const { setModel, onToast } = renderTopBar({ model: "sonnet" });
 
     await waitFor(() => {

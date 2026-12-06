@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Scroll mode's fill-width packing.
  *
@@ -18,12 +17,12 @@ const APP_SRC = fs.readFileSync(
   "utf8",
 );
 
-const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
-const lcm = (a, b) => (a * b) / gcd(a, b);
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+const lcm = (a: number, b: number) => (a * b) / gcd(a, b);
 const MAX_FILL_TRACKS = 120;
 
-function computeFillTracks(layout, groupSizes) {
-  const cols = groupSizes.map((n) => Math.min(Math.max(1, n), layout));
+function computeFillTracks(layout: number, groupSizes: number[]) {
+  const cols = groupSizes.map((n: number) => Math.min(Math.max(1, n), layout));
   let tracks = layout;
   for (const c of cols) {
     tracks = lcm(tracks, c);
@@ -33,11 +32,11 @@ function computeFillTracks(layout, groupSizes) {
 }
 
 /** Fraction of the row each pane of a group occupies. */
-function widths(layout, groupSizes, fillWidth = true) {
+function widths(layout: number, groupSizes: number[], fillWidth = true) {
   const { tracks, exact } = fillWidth
     ? computeFillTracks(layout, groupSizes)
     : { tracks: layout, exact: true };
-  return groupSizes.map((n) => {
+  return groupSizes.map((n: number) => {
     const cols = Math.min(Math.max(1, n), layout);
     const span = fillWidth && exact ? tracks / cols : tracks / layout;
     return { span: Math.max(1, Math.round(span)), tracks, cols };

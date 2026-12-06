@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Shared helpers for the xterm.js FitAddon "measure the container, resize the
  * terminal, notify the backend PTY" flow used by both TerminalPane.jsx and
@@ -18,7 +17,7 @@ export const MIN_MEASURABLE_SIZE = 10;
  * terminal into. Guards against measuring a hidden or zero-size box, which
  * would send garbage (or zero) dimensions to the backend.
  */
-export function isContainerMeasurable(el) {
+export function isContainerMeasurable(el: { clientWidth: number; clientHeight: number } | null | undefined): boolean {
   return !!el && el.clientWidth >= MIN_MEASURABLE_SIZE && el.clientHeight >= MIN_MEASURABLE_SIZE;
 }
 
@@ -28,7 +27,8 @@ export function isContainerMeasurable(el) {
  * debounced fits in a row that all settle on the same size, or a fit() that
  * runs after a no-op event.
  */
-export function dimsChanged(prev, next) {
+export interface Dims { cols: number; rows: number }
+export function dimsChanged(prev: Dims | null | undefined, next: Dims | null | undefined): boolean {
   if (!prev || !next) return true;
   return prev.cols !== next.cols || prev.rows !== next.rows;
 }
@@ -39,17 +39,17 @@ export function dimsChanged(prev, next) {
  * callers can clear a pending invocation (e.g. on component unmount) without
  * needing to track the timer id themselves.
  */
-export function debounce(fn, wait) {
-  let timer = null;
-  const wrapped = (...args) => {
-    clearTimeout(timer);
+export function debounce<A extends unknown[]>(fn: (...args: A) => void, wait: number): ((...args: A) => void) & { cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const wrapped = (...args: A) => {
+    if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
       fn(...args);
     }, wait);
   };
   wrapped.cancel = () => {
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
     timer = null;
   };
   return wrapped;
@@ -91,7 +91,7 @@ export const DEFAULT_SPAWN_ROWS = 30;
  * localStorage, clamped to [MIN_ZOOM, MAX_ZOOM]. Falls back to DEFAULT_ZOOM
  * on any error (quota/security exceptions, corrupt JSON, out-of-range value).
  */
-export function loadPersistedZoom() {
+export function loadPersistedZoom(): number {
   try {
     const raw = localStorage.getItem(ZOOM_STORAGE_KEY);
     const value = raw != null ? JSON.parse(raw) : DEFAULT_ZOOM;

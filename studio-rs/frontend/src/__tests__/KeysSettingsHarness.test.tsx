@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * The Plexar Harness card moved from Settings ▸ Remote to Settings ▸ Keys &
  * secrets. It keeps its behaviour: the permission mode and rig URL are ordinary
@@ -14,7 +13,7 @@ import KeysSettings from "../components/settings/KeysSettings.tsx";
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url) => {
+    vi.fn(async (url: string) => {
       if (String(url) === "/api/harness/status") {
         return { ok: true, status: 200, json: async () => ({ launcher: "plexar-harness", node_version: "22.1.0", node_ok: true, key_set: false, key_source: null }) };
       }
@@ -29,7 +28,7 @@ afterEach(() => {
 
 describe("KeysSettings — Plexar Harness card", () => {
   it("renders card-harness on this page, after the key cards", async () => {
-    render(<KeysSettings get={(_p, f) => f} setField={vi.fn()} />);
+    render(<KeysSettings get={(<T,>(_p: string, f?: T) => f as T)} setField={vi.fn()} />);
     const harness = screen.getByTestId("card-harness");
     expect(harness).toBeInTheDocument();
     expect(screen.getByTestId("card-plexar").compareDocumentPosition(harness) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -38,7 +37,7 @@ describe("KeysSettings — Plexar Harness card", () => {
 
   it("writes the permission mode and rig URL through setField", () => {
     const setField = vi.fn();
-    render(<KeysSettings get={(_p, f) => f} setField={setField} />);
+    render(<KeysSettings get={(<T,>(_p: string, f?: T) => f as T)} setField={setField} />);
     fireEvent.change(screen.getByTestId("harness-permission-mode"), { target: { value: "read-only" } });
     expect(setField).toHaveBeenCalledWith("harness.permission_mode", "read-only");
     fireEvent.change(screen.getByTestId("harness-rig-url"), { target: { value: "http://rig:8760" } });

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * selectPlacement — where a portalled dropdown panel goes, from the trigger's
  * real rect.
@@ -34,13 +33,34 @@ export const PANEL_MIN = 96;
  * more room. When neither side fits, the roomier side wins and the list
  * scrolls.
  */
-export function computeSelectPlacement(rect, viewportHeight) {
+export interface PlacementRect {
+  top: number;
+  bottom: number;
+  left: number;
+  width: number;
+}
+
+export interface SelectPlacementStyle {
+  position: "fixed";
+  left: number;
+  width: number | undefined;
+  maxHeight: number;
+  top?: number;
+  bottom?: number;
+}
+
+export interface SelectPlacement {
+  placement: "up" | "down";
+  style: SelectPlacementStyle;
+}
+
+export function computeSelectPlacement(rect: PlacementRect, viewportHeight: number): SelectPlacement {
   const below = viewportHeight - rect.bottom - PANEL_GAP - PANEL_EDGE;
   const above = rect.top - PANEL_GAP - PANEL_EDGE;
   const placement = below < PANEL_MAX && above > below ? "up" : "down";
   const room = placement === "up" ? above : below;
   const maxHeight = Math.max(PANEL_MIN, Math.min(PANEL_MAX, room));
-  const style = {
+  const style: SelectPlacementStyle = {
     position: "fixed",
     left: Math.max(PANEL_EDGE, rect.left),
     width: rect.width || undefined,

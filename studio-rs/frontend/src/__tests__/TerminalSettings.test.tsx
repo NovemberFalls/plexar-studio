@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SettingsGet } from "../components/settings/SettingsNav";
 /**
  * TerminalSettings — Settings ▸ Terminal.
  *
@@ -24,11 +24,11 @@ import TerminalSettings, {
   SCROLLBACK_MAX,
 } from "../components/settings/TerminalSettings.tsx";
 
-function makeShell({ draft = {}, dirtyPaths = [] } = {}) {
+function makeShell({ draft = {}, dirtyPaths = [] }: { draft?: Record<string, unknown>; dirtyPaths?: string[] } = {}) {
   return {
-    get: (path, fallback) => (path in draft ? draft[path] : fallback),
+    get: (<T,>(path: string, fallback?: T) => (path in draft ? draft[path] : fallback)) as SettingsGet,
     setField: vi.fn(),
-    isDirty: (path) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
+    isDirty: (path: string) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
   };
 }
 
@@ -143,7 +143,7 @@ describe("TerminalSettings — out-of-range values are refused, not stored", () 
     expect(input).toHaveAttribute("aria-invalid", "true");
     fireEvent.blur(input);
     expect(input).toHaveAttribute("aria-invalid", "false");
-    expect(input.value).toBe("10000");
+    expect((input as HTMLInputElement).value).toBe("10000");
     expect(shell.setField).not.toHaveBeenCalled();
   });
 

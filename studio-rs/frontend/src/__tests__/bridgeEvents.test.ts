@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Unit tests for web/frontend/src/utils/bridgeEvents.js — the pure helpers
  * that detect when a mailbox bridge run has ended, so App.jsx can toast the
@@ -15,7 +14,10 @@ import {
   computeEndEvents,
   formatEndEventToast,
   MAILBOX_KIND,
+  type EndEvent,
 } from "../utils/bridgeEvents";
+
+const fmt = formatEndEventToast as unknown as (e: Partial<EndEvent> | Record<string, unknown> | null | undefined) => ReturnType<typeof formatEndEventToast>;
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -44,7 +46,7 @@ function bridgeRecord(overrides = {}) {
 describe("computeEndEvents", () => {
   it("fires no event on the first poll while a record is active (seeding)", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
     const events = computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "active" })], prevStates, seenIds);
 
     expect(events).toEqual([]);
@@ -54,7 +56,7 @@ describe("computeEndEvents", () => {
 
   it("fires exactly once when a previously-active id transitions to an ended state", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     // Poll 1: active — seeds prevStates, no event.
     computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "active" })], prevStates, seenIds);
@@ -75,7 +77,7 @@ describe("computeEndEvents", () => {
 
   it("never fires for a record that is already ended on the very first poll it is observed", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     // App just loaded; backend's TTL window still has a recently-ended
     // record in the payload. No toast storm on reload.
@@ -94,7 +96,7 @@ describe("computeEndEvents", () => {
 
   it("does not refire on subsequent polls that keep observing the same ended state (TTL window)", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "active" })], prevStates, seenIds);
     const firstEnd = computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "ended_user" })], prevStates, seenIds);
@@ -110,7 +112,7 @@ describe("computeEndEvents", () => {
 
   it("fires a generic (endState: null) event when a previously-active id vanishes from the payload", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "active" })], prevStates, seenIds);
 
@@ -125,7 +127,7 @@ describe("computeEndEvents", () => {
 
   it("does not fire a vanish event for a record that already ended before it vanished", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "active" })], prevStates, seenIds);
     const endedEvents = computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "errored" })], prevStates, seenIds);
@@ -140,7 +142,7 @@ describe("computeEndEvents", () => {
 
   it("dedupes across many repeated polls even if seenIds were somehow bypassed for prevStates", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     computeEndEvents(MAILBOX_KIND, [bridgeRecord({ state: "active" })], prevStates, seenIds);
     let totalEvents = 0;
@@ -153,7 +155,7 @@ describe("computeEndEvents", () => {
 
   it("handles multiple independent ids concurrently without cross-contamination", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
 
     computeEndEvents(
       MAILBOX_KIND,
@@ -182,7 +184,7 @@ describe("computeEndEvents", () => {
 
   it("ignores non-array records without throwing", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
     expect(() => computeEndEvents(MAILBOX_KIND, null, prevStates, seenIds)).not.toThrow();
     expect(() => computeEndEvents(MAILBOX_KIND, undefined, prevStates, seenIds)).not.toThrow();
     expect(() => computeEndEvents(MAILBOX_KIND, "not-an-array", prevStates, seenIds)).not.toThrow();
@@ -191,7 +193,7 @@ describe("computeEndEvents", () => {
 
   it("skips null/non-object entries inside the records array", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
     const events = computeEndEvents(
       MAILBOX_KIND,
       [null, undefined, 42, "oops", bridgeRecord({ state: "active" })],
@@ -204,8 +206,8 @@ describe("computeEndEvents", () => {
 
   it("skips entries missing an id field", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
-    const rec = bridgeRecord({ state: "active" });
+    const seenIds = new Set<string>();
+    const rec: Record<string, unknown> = bridgeRecord({ state: "active" });
     delete rec.mailbox_id;
     const events = computeEndEvents(MAILBOX_KIND, [rec], prevStates, seenIds);
     expect(events).toEqual([]);
@@ -214,7 +216,7 @@ describe("computeEndEvents", () => {
 
   it("skips entries missing or non-string state", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
     const events = computeEndEvents(
       MAILBOX_KIND,
       [bridgeRecord({ state: undefined }), bridgeRecord({ mailbox_id: "b2", state: 123 })],
@@ -227,13 +229,13 @@ describe("computeEndEvents", () => {
 
   it("returns an empty array for an unknown kind instead of throwing", () => {
     const prevStates = new Map();
-    const seenIds = new Set();
+    const seenIds = new Set<string>();
     expect(computeEndEvents("bogus", [bridgeRecord()], prevStates, seenIds)).toEqual([]);
   });
 
   it("returns an empty array if prevStates/seenIds are not the expected collection types", () => {
-    expect(computeEndEvents(MAILBOX_KIND, [bridgeRecord()], {}, new Set())).toEqual([]);
-    expect(computeEndEvents(MAILBOX_KIND, [bridgeRecord()], new Map(), [])).toEqual([]);
+    expect(computeEndEvents(MAILBOX_KIND, [bridgeRecord()], {} as never, new Set<string>())).toEqual([]);
+    expect(computeEndEvents(MAILBOX_KIND, [bridgeRecord()], new Map(), [] as never)).toEqual([]);
   });
 });
 
@@ -243,7 +245,7 @@ describe("computeEndEvents", () => {
 
 describe("formatEndEventToast", () => {
   it("formats ended_capped with its end_reason when the human gate expired", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_capped",
       record: bridgeRecord({ end_reason: "no answer at the round cap" }),
@@ -253,12 +255,12 @@ describe("formatEndEventToast", () => {
   });
 
   it("formats ended_capped without counts or reason as a generic limit", () => {
-    const { message } = formatEndEventToast({ kind: MAILBOX_KIND, endState: "ended_capped", record: bridgeRecord() });
+    const { message } = fmt({ kind: MAILBOX_KIND, endState: "ended_capped", record: bridgeRecord() });
     expect(message).toBe("Bridge Session 18 + 1 worker ended: turn limit reached");
   });
 
   it("formats ended_agreed", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_agreed",
       record: bridgeRecord(),
@@ -268,7 +270,7 @@ describe("formatEndEventToast", () => {
   });
 
   it("formats ended_user as a stop, not an 'ended:' phrase", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_user",
       record: bridgeRecord(),
@@ -278,7 +280,7 @@ describe("formatEndEventToast", () => {
   });
 
   it("formats errored with error styling", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: "errored",
       record: bridgeRecord(),
@@ -288,7 +290,7 @@ describe("formatEndEventToast", () => {
   });
 
   it("formats a generic (vanished) event with endState: null", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: null,
       record: bridgeRecord(),
@@ -298,7 +300,7 @@ describe("formatEndEventToast", () => {
   });
 
   it("omits names entirely when the record does not expose participants", () => {
-    const { message } = formatEndEventToast({
+    const { message } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_user",
       record: { mailbox_id: "b1", state: "ended_user" },
@@ -314,14 +316,14 @@ describe("formatEndEventToast", () => {
         { role: "worker", name: "W2" },
       ],
     });
-    expect(formatEndEventToast({ kind: MAILBOX_KIND, endState: "ended_user", record: two }).message)
+    expect(fmt({ kind: MAILBOX_KIND, endState: "ended_user", record: two }).message)
       .toBe("Bridge Session 5 + 2 workers stopped");
-    expect(formatEndEventToast({ kind: MAILBOX_KIND, endState: "ended_user", record: bridgeRecord() }).message)
+    expect(fmt({ kind: MAILBOX_KIND, endState: "ended_user", record: bridgeRecord() }).message)
       .toBe("Bridge Session 18 + 1 worker stopped");
   });
 
   it("falls back to the lead name alone when there are no workers", () => {
-    const { message } = formatEndEventToast({
+    const { message } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_user",
       record: bridgeRecord({ participants: [{ role: "lead", name: "Session 5" }] }),
@@ -330,10 +332,10 @@ describe("formatEndEventToast", () => {
   });
 
   it("never throws on a malformed event object", () => {
-    expect(() => formatEndEventToast(null)).not.toThrow();
-    expect(() => formatEndEventToast(undefined)).not.toThrow();
-    expect(() => formatEndEventToast({})).not.toThrow();
-    expect(formatEndEventToast({}).type).toBe("info");
-    expect(() => formatEndEventToast({ kind: MAILBOX_KIND, endState: "errored", record: null })).not.toThrow();
+    expect(() => fmt(null)).not.toThrow();
+    expect(() => fmt(undefined)).not.toThrow();
+    expect(() => fmt({})).not.toThrow();
+    expect(fmt({}).type).toBe("info");
+    expect(() => fmt({ kind: MAILBOX_KIND, endState: "errored", record: null })).not.toThrow();
   });
 });

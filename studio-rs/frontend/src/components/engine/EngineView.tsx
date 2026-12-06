@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * EngineView — the Engine section frame (44px header + tab routing + polling).
  *
@@ -40,6 +39,10 @@ import EngineLive from "./EngineLive.tsx";
 import EngineModels from "./EngineModels.tsx";
 import EngineApi from "./EngineApi.tsx";
 import { Btn, ENGINE_TABS, DEFAULT_ENGINE_TAB, Pill, safeGet, tint } from "./ui.tsx";
+import type { EngineData, EngineHealth, EngineMetrics, EngineNavigate, EngineProvider, EngineSharedProps } from "./ui.tsx";
+import type { LucideIcon } from "lucide-react";
+import type { Dispatch, SetStateAction } from "react";
+import type { ToastFn } from "../../hooks/useLocalModels.ts";
 import useLocalModels from "../../hooks/useLocalModels.ts";
 
 /** 60s of Live sparkline at the 3s fast-poll cadence. */
@@ -61,9 +64,14 @@ const STOP_DISABLED_TITLE =
  * a different and false claim). Missing capability leaves the slot `undefined`
  * = "not offered"; a failed fetch leaves it `null` = "offered but unreachable".
  */
-function useEngineData(providerId, capabilities, active, fastTab) {
-  const [data, setData] = useState({});
-  const [series, setSeries] = useState([]);
+function useEngineData(
+  providerId: string | undefined,
+  capabilities: string[] | undefined,
+  active: boolean,
+  fastTab: boolean
+) {
+  const [data, setData] = useState<{ metrics?: EngineMetrics | null; health?: EngineHealth | null }>({});
+  const [series, setSeries] = useState<(number | null)[]>([]);
   // Capabilities arrive as a fresh array each poll in App; a string key keeps
   // the effect from resubscribing on every parent render.
   const capKey = useMemo(
@@ -76,13 +84,14 @@ function useEngineData(providerId, capabilities, active, fastTab) {
     let cancelled = false;
     const caps = new Set(capKey ? capKey.split(",") : []);
     const id = encodeURIComponent(providerId);
-    const ask = (cap, path) => (caps.has(cap) ? safeGet(`/api/local/${id}${path}`) : Promise.resolve(undefined));
+    const ask = <T,>(cap: string, path: string): Promise<T | null | undefined> =>
+      caps.has(cap) ? safeGet<T>(`/api/local/${id}${path}`) : Promise.resolve(undefined);
 
     const fast = async () => {
       // `/queue` is NOT asked any more (T11): it was the lane broker's
       // snapshot and no provider serves that shape.
       const [metrics] = await Promise.all([
-        ask("metrics", "/metrics?window=session"),
+        ask<EngineMetrics>("metrics", "/metrics?window=session"),
       ]);
       if (cancelled) return;
       setData((prev) => ({ ...prev, metrics }));
@@ -106,7 +115,7 @@ function useEngineData(providerId, capabilities, active, fastTab) {
       // `/traces` went with the broker too -- it indexed the broker's own
       // jobs.jsonl, which no longer exists.
       const [health] = await Promise.all([
-        ask("health", "/health"),
+        ask<EngineHealth>("health", "/health"),
       ]);
       if (cancelled) return;
       setData((prev) => ({ ...prev, health }));
@@ -127,7 +136,7 @@ function useEngineData(providerId, capabilities, active, fastTab) {
 }
 
 /** One header tab. Active gets the 2px accent underline. */
-function Tab({ id, label, active, onSelect }) {
+function Tab({ id, label, active, onSelect }: { id: string; label: string; active: boolean; onSelect: (id: string) => void }) {
   return (
     <button
       type="button"
@@ -160,7 +169,14 @@ function Tab({ id, label, active, onSelect }) {
  * so these must actually navigate. When the shell gives us no navigator we
  * disable the button and say why instead of rendering a dead end.
  */
-function HandoffLink({ label, icon, section, subsection, onNavigate, testId }) {
+function HandoffLink({ label, icon, section, subsection, onNavigate, testId }: {
+  label: string;
+  icon: LucideIcon;
+  section: string;
+  subsection?: string;
+  onNavigate?: EngineNavigate;
+  testId?: string;
+}) {
   const can = typeof onNavigate === "function";
   return (
     <Btn
@@ -178,6 +194,18 @@ function HandoffLink({ label, icon, section, subsection, onNavigate, testId }) {
   );
 }
 
+interface EngineViewProps {
+  active?: boolean;
+  provider?: EngineProvider | null;
+  status?: EngineSharedProps["status"];
+  tab?: string;
+  onSelectTab?: (tab: string) => void;
+  onNavigate?: EngineNavigate;
+  localEnabled?: boolean;
+  setLocalEnabled?: Dispatch<SetStateAction<boolean>>;
+  onToast?: ToastFn;
+}
+
 export default function EngineView({
   active = true,
   provider = null,
@@ -188,11 +216,11 @@ export default function EngineView({
   localEnabled = true,
   setLocalEnabled,
   onToast,
-}) {
-  const [internalTab, setInternalTab] = useState(DEFAULT_ENGINE_TAB);
+}: EngineViewProps) {
+  const [internalTab, setInternalTab] = useState<string>(DEFAULT_ENGINE_TAB);
   const current = ENGINE_TABS.some((t) => t.id === tab) ? tab : internalTab;
   const selectTab = useCallback(
-    (next) => {
+    (next: string) => {
       setInternalTab(next);
       onSelectTab?.(next);
     },
@@ -218,7 +246,7 @@ export default function EngineView({
   // non-OK status as an error toast, and a 404 "capability not available" must
   // retract the control instead of shouting. EngineModels owns that write.
   const { models: sharedModels, busyModelId } = useLocalModels();
-  const data = useMemo(() => ({ ...polled, models: sharedModels }), [polled, sharedModels]);
+  const data = useMemo<EngineData>(() => ({ ...polled, models: sharedModels }), [polled, sharedModels]);
 
   // Serving state. health is authoritative when offered; otherwise fall back to
   // whether the models list or the queue snapshot actually came back.
@@ -245,7 +273,7 @@ export default function EngineView({
           ? "disabled"
           : "checking";
 
-  const shared = {
+  const shared: EngineSharedProps = {
     provider,
     status,
     caps,

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * The default Settings section must RESOLVE — a gate written because deleting
  * a pane was about to break it.

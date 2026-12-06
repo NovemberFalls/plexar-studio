@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * KeysSettings — Settings ▸ Keys & secrets.
  *
@@ -34,23 +33,57 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Cloud, KeyRound, Lock, Server, TriangleAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import HarnessCard from "./HarnessCard";
+import type useSettings from "../../hooks/useSettings";
+
+type SettingsApi = ReturnType<typeof useSettings>;
 
 // ── tokens / shared style fragments (idiom from ProvidersSettings) ──
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const WAITING = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+/** One credential card's static description. */
+interface KeyProvider {
+  id: string;
+  label: string;
+  route: string;
+  envVar: string;
+  icon: LucideIcon;
+  token: string;
+  placeholder: string;
+  purpose: ReactNode;
+  notConsumed: ReactNode | null;
+  hasUrl?: boolean;
+  urlPlaceholder?: string;
+  urlHint?: string;
+  keyOptionalNote?: string;
+}
+
+/** Server answer shape for the key routes (never carries the full key). */
+interface KeyRouteData {
+  ok?: boolean;
+  configured?: boolean;
+  source?: string | null;
+  masked?: string | null;
+  base_url?: string;
+  error?: string;
+}
+
+const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 const MONO = "var(--font-mono, monospace)";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -58,7 +91,7 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-const FIELD_GRID = {
+const FIELD_GRID: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
@@ -70,7 +103,7 @@ const FIELD_GRID = {
  * The two providers this page manages. Everything that differs between them is
  * data, not a code branch — including whether the stored key is actually used.
  */
-const KEY_PROVIDERS = [
+const KEY_PROVIDERS: KeyProvider[] = [
   {
     id: "anthropic",
     label: "Anthropic",
@@ -130,7 +163,7 @@ const KEY_PROVIDERS = [
 
 // ── primitives ────────────────────────────────────────────
 
-function Pill({ token, children, title, testId }) {
+function Pill({ token, children, title, testId }: { token: string; children?: ReactNode; title?: string; testId?: string }) {
   return (
     <span
       data-testid={testId}
@@ -161,7 +194,7 @@ function Pill({ token, children, title, testId }) {
   );
 }
 
-function Badge({ children, token = "var(--cc-dim)" }) {
+function Badge({ children, token = "var(--cc-dim)" }: { children?: ReactNode; token?: string }) {
   return (
     <span
       style={{
@@ -185,7 +218,7 @@ function Badge({ children, token = "var(--cc-dim)" }) {
   );
 }
 
-function KindIcon({ icon: Icon, token }) {
+function KindIcon({ icon: Icon, token }: { icon: LucideIcon; token: string }) {
   return (
     <span
       aria-hidden="true"
@@ -207,7 +240,7 @@ function KindIcon({ icon: Icon, token }) {
   );
 }
 
-function CardHeader({ icon, token, name, children }) {
+function CardHeader({ icon, token, name, children }: { icon?: LucideIcon; token: string; name: string; children?: ReactNode }) {
   return (
     <div
       style={{
@@ -227,7 +260,7 @@ function CardHeader({ icon, token, name, children }) {
   );
 }
 
-function FieldRow({ label, hint, action, children }) {
+function FieldRow({ label, hint, action, children }: { label: string; hint?: ReactNode; action?: ReactNode; children?: ReactNode }) {
   return (
     <div style={FIELD_GRID}>
       <div style={{ minWidth: 0 }}>
@@ -242,7 +275,17 @@ function FieldRow({ label, hint, action, children }) {
   );
 }
 
-function ActionButton({ label, onClick, disabled, title, accent, danger, testId }) {
+interface ActionButtonProps {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  danger?: boolean;
+  testId?: string;
+}
+
+function ActionButton({ label, onClick, disabled, title, accent, danger, testId }: ActionButtonProps) {
   const fg = accent && !disabled ? ACCENT_FG : danger && !disabled ? "var(--cc-error)" : "var(--cc-fg)";
   return (
     <button
@@ -272,7 +315,15 @@ function ActionButton({ label, onClick, disabled, title, accent, danger, testId 
   );
 }
 
-function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", children, testId }) {
+interface CalloutProps {
+  token?: string;
+  icon?: LucideIcon;
+  role?: "note" | "alert";
+  children?: ReactNode;
+  testId?: string;
+}
+
+function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", children, testId }: CalloutProps) {
   return (
     <div
       data-testid={testId}
@@ -302,7 +353,7 @@ function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", c
  * server chose to reveal, and if it is absent we say where the key came from
  * rather than inventing a redaction of a value we do not hold.
  */
-function maskedStatus({ configured, source, masked }) {
+function maskedStatus({ configured, source, masked }: { configured: boolean; source: string | null; masked: string | null }): string {
   if (!configured || !source) return "Not configured";
   const where = source === "env" ? "Environment variable" : "Saved in config.json";
   return masked ? `${where} · ${masked}` : where;
@@ -310,7 +361,7 @@ function maskedStatus({ configured, source, masked }) {
 
 // ── one provider card ─────────────────────────────────────
 
-function KeyCard({ provider }) {
+function KeyCard({ provider }: { provider: KeyProvider }) {
   const {
     id, label, route, envVar, icon, token, placeholder, purpose, notConsumed,
     hasUrl, urlPlaceholder, urlHint, keyOptionalNote,
@@ -318,17 +369,17 @@ function KeyCard({ provider }) {
 
   // Server-owned state. Never part of the Settings draft.
   const [configured, setConfigured] = useState(false);
-  const [source, setSource] = useState(null);
-  const [masked, setMasked] = useState(null);
+  const [source, setSource] = useState<string | null>(null);
+  const [masked, setMasked] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [readError, setReadError] = useState(null);
+  const [readError, setReadError] = useState<string | null>(null);
   // Holds ONLY what the user is typing. Never seeded from the server, cleared on
   // success, and always type=password — there is no reveal toggle, because the
   // only value it can ever contain is one the user already has.
   const [keyInput, setKeyInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null); // failure text (from the server)
-  const [ok, setOk] = useState(null); // success text
+  const [notice, setNotice] = useState<string | null>(null); // failure text (from the server)
+  const [ok, setOk] = useState<string | null>(null); // success text
   // Address, for the one provider that has one. Unlike the key this IS seeded
   // from the server — it is not a secret, and a user editing an address needs
   // to see the current one.
@@ -340,7 +391,7 @@ function KeyCard({ provider }) {
       if (!res.ok) {
         setReadError(`Plexar Studio's server answered ${res.status} when asked about this key.`);
       } else {
-        const data = await res.json();
+        const data = (await res.json()) as KeyRouteData | null;
         setConfigured(Boolean(data?.configured));
         setSource(data?.source ?? null);
         setMasked(data?.masked ?? null);
@@ -348,7 +399,7 @@ function KeyCard({ provider }) {
         setReadError(null);
       }
     } catch (err) {
-      setReadError(`Could not reach Plexar Studio's server: ${err.message}`);
+      setReadError(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
     }
     setLoaded(true);
   }, [route]);
@@ -372,7 +423,7 @@ function KeyCard({ provider }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: keyInput }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as KeyRouteData;
       if (res.ok && data?.ok) {
         setConfigured(true);
         setSource(data.source ?? "ui");
@@ -386,7 +437,7 @@ function KeyCard({ provider }) {
         setNotice(data?.error || "The server rejected this key but gave no reason.");
       }
     } catch (err) {
-      setNotice(`Could not reach Plexar Studio's server: ${err.message}`);
+      setNotice(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -411,7 +462,7 @@ function KeyCard({ provider }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ base_url: url }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as KeyRouteData;
       if (res.ok && data?.ok) {
         if (typeof data.base_url === "string") setUrlInput(data.base_url);
         setReadError(null);
@@ -420,7 +471,7 @@ function KeyCard({ provider }) {
         setNotice(data?.error || "The server rejected this address but gave no reason.");
       }
     } catch (err) {
-      setNotice(`Could not reach Plexar Studio's server: ${err.message}`);
+      setNotice(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -433,7 +484,7 @@ function KeyCard({ provider }) {
     setBusy(true);
     try {
       const res = await fetch(route, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as KeyRouteData;
       // An env-sourced key answers ok:false with an explanation — the server
       // cannot unset the caller's environment. Surface that verbatim.
       setConfigured(Boolean(data?.configured));
@@ -445,7 +496,7 @@ function KeyCard({ provider }) {
         setNotice(data?.error || "The server could not remove this key.");
       }
     } catch (err) {
-      setNotice(`Could not reach Plexar Studio's server: ${err.message}`);
+      setNotice(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -643,7 +694,14 @@ function KeyCard({ provider }) {
 
 // ── page ──────────────────────────────────────────────────
 
-export default function KeysSettings({ get = (_path, fallback) => fallback, setField = () => {} }) {
+interface KeysSettingsProps {
+  get?: SettingsApi["get"];
+  setField?: SettingsApi["setField"];
+}
+
+const defaultGet = (<T,>(_path: string, fallback?: T) => fallback as T) as SettingsApi["get"];
+
+export default function KeysSettings({ get = defaultGet, setField = () => {} }: KeysSettingsProps) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16, minWidth: 0 }}>
       {/* Two facts the user needs before touching either card: where the values

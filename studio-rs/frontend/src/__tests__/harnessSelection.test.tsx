@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * The `harness` dimension (Claude Code | Codex) across the three places it is
  * expressed on the frontend:
@@ -49,7 +48,8 @@ import {
   reconcileModelForHarness,
 } from "../modelCatalog.ts";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
 const { useState, useCallback, useEffect } = React;
 
@@ -60,12 +60,12 @@ const { useState, useCallback, useEffect } = React;
 /** Records a MEASURED verdict for a provider, through the same path production
  *  uses (buildLocalGroups reads it off GET /api/local/providers) rather than by
  *  poking the module's internals — so these tests break if that wiring does. */
-function measureProvider(id, responses_api) {
+function measureProvider(id: string, responses_api: boolean | null | undefined) {
   __resetLocalResponsesApi();
-  buildLocalGroups([{ id, label: id, capabilities: ["models"], responses_api }], {});
+  buildLocalGroups([{ id, label: id, capabilities: ["models"], responses_api } as unknown as NonNullable<Parameters<typeof buildLocalGroups>[0]>[number]], {});
 }
 
-function localGroup(responsesApi = false) {
+function localGroup(responsesApi: boolean | null = false) {
   return {
     label: "LM Studio",
     provider: "local",
@@ -108,7 +108,7 @@ describe("groupsForHarness — claude-code is today's behaviour, unchanged", () 
     // An empty picker is the worst outcome here: a user with a corrupted
     // localStorage value would have NOTHING to select and no way to see why.
     for (const bogus of [undefined, null, "", "cod3x", "CODEX", 7]) {
-      const out = groupsForHarness(FALLBACK_MODEL_GROUPS, bogus);
+      const out = groupsForHarness(FALLBACK_MODEL_GROUPS, bogus as string);
       expect(out).toEqual(FALLBACK_MODEL_GROUPS);
       expect(out.length).toBeGreaterThan(0);
     }
@@ -142,8 +142,8 @@ describe("groupsForHarness — codex", () => {
   it("keeps OpenRouter models selectable", () => {
     const out = groupsForHarness(input, "codex");
     const or = out.find((g) => g.provider === "openrouter");
-    expect(or.models.every((m) => m.selectable !== false)).toBe(true);
-    expect(or.models.every((m) => !m.unavailableReason)).toBe(true);
+    expect(or!.models.every((m) => m.selectable !== false)).toBe(true);
+    expect(or!.models.every((m) => !m.unavailableReason)).toBe(true);
   });
 
   it("marks a MEASURED-unsupported local group unselectable with the reason", () => {
@@ -152,8 +152,8 @@ describe("groupsForHarness — codex", () => {
     // VISIBLE, not omitted — omission is what "down" looks like, and this
     // engine is up and healthy; it just speaks a different wire protocol.
     expect(local).toBeTruthy();
-    expect(local.note).toBe(CODEX_LOCAL_UNSUPPORTED_NOTE);
-    for (const m of local.models) {
+    expect(local!.note).toBe(CODEX_LOCAL_UNSUPPORTED_NOTE);
+    for (const m of local!.models) {
       expect(m.selectable).toBe(false);
       expect(m.unavailableReason).toBe(CODEX_LOCAL_UNSUPPORTED_NOTE);
     }
@@ -166,15 +166,15 @@ describe("groupsForHarness — codex", () => {
     const out = groupsForHarness([...FALLBACK_MODEL_GROUPS, localGroup(true)], "codex");
     const local = out.find((g) => g.provider === "local");
     expect(local).toBeTruthy();
-    expect(local.note).toBeUndefined();
-    for (const m of local.models) expect(m.selectable).toBe(true);
+    expect(local!.note).toBeUndefined();
+    for (const m of local!.models) expect(m.selectable).toBe(true);
   });
 
   it("leaves a local group of UNKNOWN protocol selectable — unknown is not false", () => {
     const out = groupsForHarness([...FALLBACK_MODEL_GROUPS, localGroup(null)], "codex");
     const local = out.find((g) => g.provider === "local");
-    expect(local.note).toBeUndefined();
-    for (const m of local.models) expect(m.selectable).toBe(true);
+    expect(local!.note).toBeUndefined();
+    for (const m of local!.models) expect(m.selectable).toBe(true);
   });
 
   it("does not mutate the input groups or their model entries", () => {
@@ -185,7 +185,7 @@ describe("groupsForHarness — codex", () => {
     expect(JSON.parse(JSON.stringify(groups))).toEqual(snapshot);
     // The catalog is shared state: marking a local model unselectable for
     // Codex must not leave it unselectable the moment the user switches back.
-    expect(local.models[0].selectable).toBe(true);
+    expect(local!.models[0].selectable).toBe(true);
     expect(groupsForHarness(groups, "claude-code")).toEqual(groups);
   });
 });
@@ -246,7 +246,7 @@ describe("Codex catalog — retired ids are absent", () => {
 // 2. TopBar — the pill, the popover it narrows, the Fast toggle it disables
 // ---------------------------------------------------------------------------
 
-function renderTopBar({ model = "claude-opus-4-8", harness, fast = false } = {}) {
+function renderTopBar({ model = "claude-opus-4-8", harness, fast = false }: { model?: string; harness?: string; fast?: boolean } = {}) {
   const spies = {
     setModel: vi.fn(),
     setHarness: vi.fn(),
@@ -257,7 +257,7 @@ function renderTopBar({ model = "claude-opus-4-8", harness, fast = false } = {})
   };
   render(
     <ThemeProvider>
-      <TopBar
+      <PartialTopBar
         model={model}
         setModel={spies.setModel}
         {...(harness === undefined ? {} : { harness })}
@@ -279,7 +279,7 @@ function renderTopBar({ model = "claude-opus-4-8", harness, fast = false } = {})
 
 describe("TopBar — harness pill", () => {
   beforeEach(() => {
-    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, json: async () => ({}) }));
+    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, json: async () => ({}) })) as unknown as typeof fetch;
   });
 
   it("defaults to Claude Code when no harness prop is supplied", () => {
@@ -336,7 +336,7 @@ describe("TopBar — harness pill", () => {
 
 describe("TopBar — Fast toggle under Codex", () => {
   beforeEach(() => {
-    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, json: async () => ({}) }));
+    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, json: async () => ({}) })) as unknown as typeof fetch;
   });
 
   it("is enabled for an Opus model under Claude Code (the watch-to-fail twin)", () => {
@@ -364,12 +364,12 @@ describe("TopBar — Fast toggle under Codex", () => {
 
 /** Replicates App.jsx's selectHarness callback verbatim, over the REAL
  *  getModelHarness / defaultModelForHarness. */
-function HarnessSwitchHarness({ toast, initialModel }) {
+function HarnessSwitchHarness({ toast, initialModel }: { toast: (msg: string, kind?: string) => void; initialModel: string }) {
   const [harness, setHarness] = useState("claude-code");
   const [model, setModel] = useState(initialModel);
 
   const selectHarness = useCallback(
-    (next) => {
+    (next: string) => {
       setHarness(next);
       const owner = getModelHarness(model);
       if (owner === "any" || owner === next) return;
@@ -470,7 +470,7 @@ describe("reconcileModelForHarness — the pair that 2.1.0 could not spawn", () 
 // A mount restore is not a click, and no setter wrapper can see it. This is
 // the path that produced the reported bug, so it gets a real render.
 describe("App mount — an incoherent restored pair self-corrects", () => {
-  function MountHarness({ storedModel, storedHarness, toast }) {
+  function MountHarness({ storedModel, storedHarness, toast }: { storedModel: string; storedHarness: string; toast: (msg: string, kind?: string) => void }) {
     const [harness] = useState(storedHarness);
     const [model, setModel] = useState(storedModel);
     useEffect(() => {

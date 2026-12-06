@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ReportsView — the Reports section frame and its Overview page (Phase 7,
  * spec §8 / screen 1f).
@@ -53,14 +52,18 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Download } from "lucide-react";
 
 import KpiRow from "./KpiRow.tsx";
 import TokensByDayChart from "./TokensByDayChart.tsx";
 import SpendByModel from "./SpendByModel.tsx";
+import type { ModelRow } from "./SpendByModel.tsx";
+import type { ToolRow } from "./ToolsBreakdown.tsx";
 import SessionsTable from "./SessionsTable.tsx";
 import ToolsBreakdown from "./ToolsBreakdown.tsx";
 import LocalEnginePanel from "./LocalEnginePanel.tsx";
+import type { CostBasisSummary, Row, ToolCoverage } from "./format.ts";
 import {
   DASH,
   DEFAULT_RANGE,
@@ -82,11 +85,11 @@ import {
 } from "./format.ts";
 
 /** Shared style for the page's explanatory notes. */
-const NOTE = { fontSize: 10, color: "var(--cc-muted)", lineHeight: 1.5 };
+const NOTE: CSSProperties = { fontSize: 10, color: "var(--cc-muted)", lineHeight: 1.5 };
 
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-surface foreground
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -105,7 +108,7 @@ import LogsTab from "./LogsTab.tsx";
  * wording: "none" means nothing is stored anywhere (missing data), "partial"
  * means the figure shown is a real but incomplete count (a floor).
  */
-function coverageNoteText(coverage) {
+function coverageNoteText(coverage: ToolCoverage): string | null {
   if (coverage?.state === "none") {
     return (
       "Tool calls have not been recorded yet — no tool events are stored for any session. " +
@@ -141,14 +144,14 @@ function coverageNoteText(coverage) {
  *  the number, not a footnote on it, so it carries --cc-waiting weight. When it is
  *  a small slice, a muted note is honest and proportionate; shouting at every range
  *  teaches the reader to skip the warning that matters. */
-function costBasisTone(basis) {
+function costBasisTone(basis: CostBasisSummary | null): boolean {
   if (!basis) return false;
   const affected = (basis.backfilled || 0) + (basis.unpriced || 0);
   const total = basis.total || 0;
   return total > 0 && affected >= total; // the entire window is qualified
 }
 
-function CostBasisNote({ basis, style }) {
+function CostBasisNote({ basis, style }: { basis: CostBasisSummary | null; style?: CSSProperties }) {
   if (!basis) return null;
   const { backfilled, unpriced, total } = basis;
   const material = costBasisTone(basis);
@@ -193,7 +196,15 @@ function CostBasisNote({ basis, style }) {
 
 // ── header primitives ─────────────────────────────────────
 
-function TabButton({ tab, active, onSelect }) {
+function TabButton({
+  tab,
+  active,
+  onSelect,
+}: {
+  tab: { id: string; label: string };
+  active: boolean;
+  onSelect: (id: string) => void;
+}) {
   return (
     <button
       type="button"
@@ -220,7 +231,7 @@ function TabButton({ tab, active, onSelect }) {
   );
 }
 
-function RangeControl({ range, onSelect }) {
+function RangeControl({ range, onSelect }: { range: string; onSelect: (id: string) => void }) {
   return (
     <div
       role="radiogroup"
@@ -271,7 +282,17 @@ function RangeControl({ range, onSelect }) {
  * Filter pill. A native select keeps the control real and keyboard-accessible;
  * the pill styling is the only thing borrowed from the mock.
  */
-function FilterPill({ label, value, options, onChange }) {
+function FilterPill({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (next: string) => void;
+}) {
   const active = Boolean(value);
   return (
     <label
@@ -328,7 +349,7 @@ function FilterPill({ label, value, options, onChange }) {
 
 // ── panels ────────────────────────────────────────────────
 
-function NotBuiltPanel({ tabId }) {
+function NotBuiltPanel({ tabId }: { tabId: string }) {
   const meta = NOT_BUILT[tabId];
   const label = REPORTS_TABS.find((t) => t.id === tabId)?.label || tabId;
   return (
@@ -353,7 +374,7 @@ function NotBuiltPanel({ tabId }) {
   );
 }
 
-function EmptyStatePanel({ range }) {
+function EmptyStatePanel({ range }: { range: string }) {
   return (
     <div
       data-testid="reports-empty"
@@ -382,7 +403,7 @@ function EmptyStatePanel({ range }) {
   );
 }
 
-function ErrorPanel({ message, onRetry }) {
+function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div
       role="alert"
@@ -434,9 +455,9 @@ function ErrorPanel({ message, onRetry }) {
  * column is the same money the note qualifies. The remaining tabs do not repeat
  * it — restating a caveat everywhere is how it stops being read.
  */
-function ModelsPanel({ byModel, basis }) {
-  const rows = Array.isArray(byModel) ? byModel : [];
-  const TH = {
+function ModelsPanel({ byModel, basis }: { byModel?: ModelRow[] | null; basis: CostBasisSummary | null }) {
+  const rows: ModelRow[] = Array.isArray(byModel) ? byModel : [];
+  const TH: CSSProperties = {
     fontSize: 9,
     fontWeight: 800,
     letterSpacing: ".08em",
@@ -447,7 +468,7 @@ function ModelsPanel({ byModel, basis }) {
     textAlign: "right",
     whiteSpace: "nowrap",
   };
-  const TD = {
+  const TD: CSSProperties = {
     fontSize: 11,
     color: "var(--cc-fg)",
     padding: "0 10px",
@@ -575,18 +596,39 @@ function FilterScopeNote() {
 
 // ── page ──────────────────────────────────────────────────
 
+/** GET /api/usage/report, narrowed to the fields this view reads. */
+interface ReportData {
+  range?: string;
+  generated_at?: string;
+  tool_events_since?: unknown;
+  kpis?: Record<string, unknown>;
+  previous?: { available?: boolean; kpis?: Record<string, unknown> } | null;
+  cost_basis?: unknown;
+  sessions?: Row[];
+  by_model?: ModelRow[];
+  by_day?: Row[];
+  by_tool?: ToolRow[];
+}
+
+interface ReportsViewProps {
+  onOpenTrace?: (terminalId: string) => void;
+  statusByTerminalId?: Record<string, string | null> | null;
+  initialRange?: string;
+  initialTab?: string;
+}
+
 export default function ReportsView({
   onOpenTrace,
   statusByTerminalId,
   initialRange = DEFAULT_RANGE,
   initialTab = "overview",
-}) {
+}: ReportsViewProps) {
   const [range, setRange] = useState(initialRange);
   const [tab, setTab] = useState(initialTab);
   const [project, setProject] = useState("");
   const [model, setModel] = useState("");
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+  const [data, setData] = useState<ReportData | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -611,14 +653,15 @@ export default function ReportsView({
               : `The server returned ${res.status}.`
           );
         }
-        const body = await res.json();
+        const body = (await res.json()) as ReportData;
         if (!live) return;
         setData(body);
         setError(null);
       } catch (err) {
-        if (!live || err?.name === "AbortError") return;
+        const e = err as { name?: string; message?: string } | null;
+        if (!live || e?.name === "AbortError") return;
         setData(null);
-        setError(err?.message ? `${err.message}` : "The request failed.");
+        setError(e?.message ? `${e.message}` : "The request failed.");
       } finally {
         if (live) setLoading(false);
       }
@@ -629,7 +672,7 @@ export default function ReportsView({
     };
   }, [range, reloadKey]);
 
-  const selectRange = useCallback((next) => {
+  const selectRange = useCallback((next: string) => {
     setLoading(true);
     setRange(next);
   }, []);
@@ -716,7 +759,7 @@ export default function ReportsView({
   const dataTabs =
     tab === "overview" || tab === "sessions" || tab === "models" || tab === "tools";
 
-  let body;
+  let body: ReactNode;
   if (tab === "logs") {
     // S26: moved from Engine ▸ Logs, and it now renders the REAL tail. The old
     // panel claimed no log endpoint existed; GET /api/logs has existed all

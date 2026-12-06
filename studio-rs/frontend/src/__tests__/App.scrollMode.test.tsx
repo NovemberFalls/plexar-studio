@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Scroll mode — the folder-grouped layout (backlog row 19).
  *
@@ -22,22 +21,22 @@ const APP_SRC = fs.readFileSync(
 /** The grouping rule, re-implemented here exactly as App.jsx states it, so the
  *  arithmetic is testable without mounting the whole app (which needs a live
  *  backend). If App.jsx's rule changes, the structural assertions below fail. */
-function normalizeWorkdir(dir) {
+function normalizeWorkdir(dir: string) {
   if (typeof dir !== "string" || !dir) return "";
   return dir.replace(/\//g, "\\").replace(/\\$/, "");
 }
-function group(activeIds, sessions) {
+function group(activeIds: Array<number | null>, sessions: Array<{ id: number; workdir?: string | null }>) {
   const groups = new Map();
   for (let idx = 0; idx < activeIds.length; idx++) {
     const id = activeIds[idx];
     if (id == null) continue;
     const s = sessions.find((x) => x.id === id);
     if (!s) continue;
-    const key = normalizeWorkdir(s.workdir) || "";
+    const key = normalizeWorkdir(s.workdir as string) || "";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(idx);
   }
-  const items = [];
+  const items: Array<Record<string, unknown>> = [];
   for (const [folder, slots] of groups) {
     items.push({ type: "header", folder, count: slots.length });
     for (const idx of slots) items.push({ type: "slot", idx });
@@ -59,8 +58,8 @@ describe("folder grouping", () => {
     const items = group([1, 2, 3, 4], sessions);
     const headers = items.filter((i) => i.type === "header");
     expect(headers).toHaveLength(2);
-    expect(headers.find((h) => h.folder === "C:\\Code\\browser-rpg").count).toBe(3);
-    expect(headers.find((h) => h.folder === "C:\\Code\\studio").count).toBe(1);
+    expect(headers.find((h) => h.folder === "C:\\Code\\browser-rpg")!.count).toBe(3);
+    expect(headers.find((h) => h.folder === "C:\\Code\\studio")!.count).toBe(1);
   });
 
   it("puts a header before each group and keeps slots in slot order", () => {

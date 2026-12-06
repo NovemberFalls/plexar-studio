@@ -1,4 +1,5 @@
-// @ts-nocheck
+import type { CSSProperties } from "react";
+
 /**
  * WorkflowsPanel — popover listing recent workflows for a terminal session.
  *
@@ -7,8 +8,18 @@
  *   onClose    — () => void, called when user clicks outside
  */
 
+export interface WorkflowSummaryRow {
+  tool_id: string;
+  name?: string;
+  description?: string | null;
+  status?: "in_progress" | "completed" | (string & {});
+  is_error?: boolean;
+  started_at: string;
+  completed_at?: string | null;
+}
+
 /** Format an ISO timestamp as a relative time string, e.g. "2m ago". */
-function relativeTime(isoString) {
+function relativeTime(isoString: string) {
   const diffMs = Date.now() - Date.parse(isoString);
   const diffSec = Math.floor(diffMs / 1000);
   if (diffSec < 60) return `${Math.max(diffSec, 0)}s ago`;
@@ -19,11 +30,11 @@ function relativeTime(isoString) {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
-function WorkflowRow({ workflow }) {
+function WorkflowRow({ workflow }: { workflow: WorkflowSummaryRow }) {
   const isInProgress = workflow.status === "in_progress";
   const isError = workflow.is_error;
 
-  let dotStyle;
+  let dotStyle: CSSProperties;
   if (isInProgress) {
     dotStyle = {
       width: 8,
@@ -107,7 +118,7 @@ function WorkflowRow({ workflow }) {
   );
 }
 
-export default function WorkflowsPanel({ workflows, onClose }) {
+export default function WorkflowsPanel({ workflows, onClose }: { workflows: WorkflowSummaryRow[]; onClose?: () => void }) {
   return (
     <>
       {/* Backdrop */}

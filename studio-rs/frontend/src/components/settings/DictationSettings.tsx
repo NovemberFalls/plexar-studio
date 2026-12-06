@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * DictationSettings -- Settings > System > Dictation.
  *
@@ -22,10 +21,40 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import type useSettings from "../../hooks/useSettings";
+
+type SettingsApi = ReturnType<typeof useSettings>;
+
+/** One download target (a model, or the GPU runtime). */
+interface TargetEntry {
+  id?: string;
+  label?: string;
+  note?: string;
+  size_bytes?: number;
+  state?: string;
+  done_bytes?: number;
+  total_bytes?: number;
+  error?: string | null;
+}
+
+/** A model row always carries its id. */
+interface ModelTarget extends TargetEntry {
+  id: string;
+}
+
+/** GET /api/dictation/status (see contract other-routes.md). */
+interface DictationStatus {
+  engine?: { available?: boolean; error?: string | null };
+  models?: ModelTarget[];
+  gpu?: { detected?: boolean | null; error?: string | null; runtime?: TargetEntry };
+  last?: { audio_seconds?: number; seconds?: number; device?: string | null } | null;
+  [extra: string]: unknown;
+}
 
 const ACCENT_FG = "#0f1216";
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
 const PATHS = {
   enabled: "dictation.enabled",
@@ -63,14 +92,14 @@ const LANGUAGES = [
   { key: "zh", label: "Chinese" },
 ];
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const COLUMN = {
+const COLUMN: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 16,
@@ -79,7 +108,7 @@ const COLUMN = {
   minWidth: 0,
 };
 
-const BTN = {
+const BTN: CSSProperties = {
   height: 24,
   padding: "0 10px",
   borderRadius: 7,
@@ -94,7 +123,7 @@ const BTN = {
 };
 
 /** MB / GB with one decimal. */
-function formatBytes(n) {
+function formatBytes(n: unknown): string {
   const v = Number(n);
   if (!Number.isFinite(v) || v < 0) return "0.0 MB";
   const mb = v / (1024 * 1024);
@@ -102,11 +131,11 @@ function formatBytes(n) {
   return `${mb.toFixed(1)} MB`;
 }
 
-function isActive(state) {
+function isActive(state: string | undefined): boolean {
   return state === "downloading" || state === "verifying";
 }
 
-function SectionHeader({ label, note }) {
+function SectionHeader({ label, note }: { label: string; note?: string }) {
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -122,7 +151,7 @@ function SectionHeader({ label, note }) {
   );
 }
 
-function Switch({ on, onChange, label, testId }) {
+function Switch({ on, onChange, label, testId }: { on: boolean; onChange: (next: boolean) => void; label: string; testId?: string }) {
   return (
     <button
       type="button"
@@ -160,7 +189,7 @@ function Switch({ on, onChange, label, testId }) {
   );
 }
 
-function Notice({ token = "var(--cc-muted)", children, testId }) {
+function Notice({ token = "var(--cc-muted)", children, testId }: { token?: string; children?: ReactNode; testId?: string }) {
   return (
     <div
       data-testid={testId}
@@ -185,7 +214,16 @@ function Notice({ token = "var(--cc-muted)", children, testId }) {
  * absent -> Download, downloading/verifying -> progress + Cancel,
  * ready -> Downloaded + Delete (inline confirm), error -> message + Retry.
  */
-function TargetControls({ id, entry, sizeBytes, confirming, onConfirm, onAction }) {
+interface TargetControlsProps {
+  id: string;
+  entry: TargetEntry | undefined;
+  sizeBytes: number | undefined;
+  confirming: boolean;
+  onConfirm: (on: boolean) => void;
+  onAction: (action: string) => void | Promise<void>;
+}
+
+function TargetControls({ id, entry, sizeBytes, confirming, onConfirm, onAction }: TargetControlsProps) {
   const state = entry?.state;
   const done = Number(entry?.done_bytes) || 0;
   const total = Number(entry?.total_bytes) || Number(sizeBytes) || 0;
@@ -275,11 +313,17 @@ function TargetControls({ id, entry, sizeBytes, confirming, onConfirm, onAction 
   );
 }
 
-export default function DictationSettings({ get, setField, isDirty }) {
+interface DictationSettingsProps {
+  get: SettingsApi["get"];
+  setField: SettingsApi["setField"];
+  isDirty?: SettingsApi["isDirty"];
+}
+
+export default function DictationSettings({ get, setField, isDirty }: DictationSettingsProps) {
   // undefined = not read yet, null = unavailable
-  const [status, setStatus] = useState(undefined);
-  const [confirmKey, setConfirmKey] = useState(null);
-  const [actionError, setActionError] = useState(null);
+  const [status, setStatus] = useState<DictationStatus | null | undefined>(undefined);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const alive = useRef(true);
 
   const load = useCallback(async () => {
@@ -289,8 +333,8 @@ export default function DictationSettings({ get, setField, isDirty }) {
         if (alive.current) setStatus(null);
         return;
       }
-      const data = await res.json();
-      if (alive.current) setStatus(data && typeof data === "object" ? data : null);
+      const data: unknown = await res.json();
+      if (alive.current) setStatus(data && typeof data === "object" ? (data as DictationStatus) : null);
     } catch {
       // Best-effort read; the page says the status is unavailable.
       if (alive.current) setStatus(null);
@@ -309,7 +353,7 @@ export default function DictationSettings({ get, setField, isDirty }) {
     };
   }, [load]);
 
-  const models = Array.isArray(status?.models) ? status.models : [];
+  const models: ModelTarget[] = Array.isArray(status?.models) ? status.models : [];
   const runtime = status?.gpu?.runtime;
   const polling = models.some((m) => isActive(m.state)) || isActive(runtime?.state);
 
@@ -321,7 +365,7 @@ export default function DictationSettings({ get, setField, isDirty }) {
     return () => clearInterval(timer);
   }, [polling, load]);
 
-  const act = async (base, method) => {
+  const act = async (base: string, method: string) => {
     setActionError(null);
     setConfirmKey(null);
     try {
@@ -329,7 +373,7 @@ export default function DictationSettings({ get, setField, isDirty }) {
       if (!res.ok) {
         let msg = `Request failed (${res.status}).`;
         try {
-          const body = await res.json();
+          const body = (await res.json()) as { error?: unknown } | null;
           if (body && typeof body.error === "string") msg = body.error;
         } catch {
           // keep the generic message
@@ -337,23 +381,23 @@ export default function DictationSettings({ get, setField, isDirty }) {
         if (alive.current) setActionError(msg);
       }
     } catch (e) {
-      if (alive.current) setActionError(e?.message || "The request did not reach the server.");
+      if (alive.current) setActionError((e instanceof Error ? e.message : "") || "The request did not reach the server.");
     }
     await load();
   };
 
-  const modelAction = (id) => (action) => {
+  const modelAction = (id: string) => (action: string) => {
     const base = `/api/dictation/models/${encodeURIComponent(id)}`;
     if (action === "delete") return act(base, "DELETE");
     return act(`${base}/${action}`, "POST");
   };
-  const gpuAction = (action) => {
+  const gpuAction = (action: string) => {
     const base = "/api/dictation/gpu-runtime";
     if (action === "delete") return act(base, "DELETE");
     return act(`${base}/${action}`, "POST");
   };
 
-  const enabled = get(PATHS.enabled, true) !== false;
+  const enabled = get<boolean>(PATHS.enabled, true) !== false;
   const selectedModel = get(PATHS.model, "large-v3-turbo");
   const device = get(PATHS.device, "auto");
   const language = get(PATHS.language, "en");
@@ -372,7 +416,7 @@ export default function DictationSettings({ get, setField, isDirty }) {
         : "GPU not checked yet.";
   const last = status?.last;
 
-  const fieldStyle = (path) => ({
+  const fieldStyle = (path: string): CSSProperties => ({
     height: 26,
     padding: "0 8px",
     fontSize: 11,
@@ -419,7 +463,7 @@ export default function DictationSettings({ get, setField, isDirty }) {
 
         {engineMissing ? (
           <Notice token="var(--cc-error)" testId="dictation-engine-unavailable">
-            {status.engine.error || "The speech engine is not available in this build."}
+            {status?.engine?.error || "The speech engine is not available in this build."}
           </Notice>
         ) : (
           <>

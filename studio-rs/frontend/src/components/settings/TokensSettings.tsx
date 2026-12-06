@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- effectiveValue,
    isTranslucent and parseImportedTheme are pure helpers exported ONLY so the
    test suite can pin them (import validation in particular must be provable in
@@ -39,29 +38,30 @@
  *   deleteField(dottedPath) → optional; removes a key outright (used by Reset all)
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import { Download, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import { useTheme } from "../../hooks/useTheme.tsx";
-import { TOKEN_GROUPS, OVERRIDABLE_TOKENS } from "../../themes/themeData.ts";
+import { TOKEN_GROUPS, OVERRIDABLE_TOKENS, type Theme, type TokenOverrides } from "../../themes/themeData.ts";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 
 // ── tokens / shared style fragments ───────────────────────
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
 const TOKENS_PATH = "appearance.token_overrides";
 const PALETTES_PATH = "appearance.user_palettes";
 const GLOW_SIZE_PATH = "appearance.glow_size";
 const ACCENT_PATH = "appearance.accent";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -81,7 +81,7 @@ const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const TRANSLUCENT = /rgba|hsla|color-mix|transparent|^#[0-9a-fA-F]{8}$/i;
 
 /** Which key on a theme object backs each token (for the un-overridden value). */
-const THEME_KEY = {
+const THEME_KEY: Record<string, string> = {
   "--cc-bg": "bg", "--cc-bg2": "bg2", "--cc-surface": "surface", "--cc-elev": "elev",
   "--cc-term": "term", "--cc-border": "border", "--cc-line": "line", "--cc-accent": "accent",
   "--cc-fg": "fg", "--cc-dim": "dim", "--cc-muted": "muted", "--cc-fn": "fn",
@@ -102,7 +102,7 @@ const THEME_KEY = {
  * the honest edge case (zero consumers, only this page's own preview) and was
  * removed from the token system outright rather than kept as decoration.
  */
-const TOKEN_USAGE = {
+const TOKEN_USAGE: Record<string, { files: number | null; surfaces: string[] }> = {
   "--cc-bg": { files: 8, surfaces: ["Shell", "Command bar", "Lane strip", "Settings", "Engine", "Fleet", "Dialogs"] },
   "--cc-bg2": { files: 7, surfaces: ["Rail", "Status strip", "Inspector", "Sidebar", "Settings", "Engine"] },
   "--cc-surface": { files: 24, surfaces: ["Shell", "Workspace panes", "Inspector", "Sidebar", "Settings", "Engine", "Fleet", "Dialogs"] },
@@ -147,17 +147,22 @@ const STATE_CHIPS = [
 // ── pure helpers (exported for the test suite) ────────────
 
 /** The value a token resolves to right now: override → accent → base theme. */
-export function effectiveValue(token, overrides, theme, accent) {
+export function effectiveValue(
+  token: string,
+  overrides: TokenOverrides | null | undefined,
+  theme: Theme | null | undefined,
+  accent: string | null | undefined
+): string {
   const ov = overrides && overrides[token];
   if (typeof ov === "string" && ov.length > 0) return ov;
   if ((token === "--cc-accent" || token === "--cc-working") && accent) return accent;
   const key = THEME_KEY[token];
-  const base = key && theme ? theme[key] : null;
+  const base = key && theme ? (theme as unknown as Record<string, unknown>)[key] : null;
   return typeof base === "string" && base.length > 0 ? base : "unset";
 }
 
 /** True when a value carries alpha, so its swatch needs the checkerboard read. */
-export function isTranslucent(value) {
+export function isTranslucent(value: unknown): boolean {
   return typeof value === "string" && TRANSLUCENT.test(value);
 }
 
@@ -166,8 +171,12 @@ export function isTranslucent(value) {
  * {ok: false, error}. Unknown token keys are REJECTED (not silently dropped) —
  * silently discarding half a paste looks like it worked.
  */
-export function parseImportedTheme(text) {
-  let doc;
+export type ImportedThemeResult =
+  | { ok: true; base: string | null; overrides: TokenOverrides }
+  | { ok: false; error: string };
+
+export function parseImportedTheme(text: string): ImportedThemeResult {
+  let doc: { overrides?: unknown; base?: unknown } | null;
   try {
     doc = JSON.parse(text);
   } catch {
@@ -176,7 +185,7 @@ export function parseImportedTheme(text) {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
     return { ok: false, error: "Expected a JSON object with an \"overrides\" map." };
   }
-  const raw = doc.overrides;
+  const raw = doc.overrides as Record<string, unknown> | null | undefined;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, error: "Missing an \"overrides\" object." };
   }
@@ -195,13 +204,15 @@ export function parseImportedTheme(text) {
   return {
     ok: true,
     base: typeof doc.base === "string" ? doc.base : null,
-    overrides: { ...raw },
+    overrides: { ...raw } as TokenOverrides,
   };
 }
 
 // ── primitives ────────────────────────────────────────────
 
-function GroupHeader({ label, note, dirty }) {
+type IconComponent = ComponentType<{ size?: number; color?: string; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+
+function GroupHeader({ label, note, dirty }: { label: string; note?: string; dirty?: boolean }) {
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -225,7 +236,7 @@ function GroupHeader({ label, note, dirty }) {
 }
 
 /** A color tile over a checkerboard, so alpha reads as alpha. */
-function Swatch({ token, value, size = 26 }) {
+function Swatch({ token, value, size = 26 }: { token: string; value: string; size?: number }) {
   return (
     <span
       data-testid={`swatch-${token}`}
@@ -277,7 +288,19 @@ function EditedPill() {
 }
 
 /** One token card in the 4-up grid. Clicking it selects the token for editing. */
-function TokenCard({ token, value, overridden, selected, onSelect }) {
+function TokenCard({
+  token,
+  value,
+  overridden,
+  selected,
+  onSelect,
+}: {
+  token: string;
+  value: string;
+  overridden: boolean;
+  selected: boolean;
+  onSelect: (token: string) => void;
+}) {
   return (
     <button
       type="button"
@@ -337,7 +360,23 @@ function TokenCard({ token, value, overridden, selected, onSelect }) {
 }
 
 /** A pill-shaped button used for palettes and small actions. */
-function PillButton({ children, onClick, active, testId, label, accent, icon: Icon }) {
+function PillButton({
+  children,
+  onClick,
+  active,
+  testId,
+  label,
+  accent,
+  icon: Icon,
+}: {
+  children?: ReactNode;
+  onClick?: () => void;
+  active?: boolean;
+  testId?: string;
+  label?: string;
+  accent?: boolean;
+  icon?: IconComponent;
+}) {
   return (
     <button
       type="button"
@@ -370,7 +409,17 @@ function PillButton({ children, onClick, active, testId, label, accent, icon: Ic
   );
 }
 
-function Callout({ token = "var(--cc-muted)", children, testId, role = "note" }) {
+function Callout({
+  token = "var(--cc-muted)",
+  children,
+  testId,
+  role = "note",
+}: {
+  token?: string;
+  children?: ReactNode;
+  testId?: string;
+  role?: string;
+}) {
   return (
     <div
       data-testid={testId}
@@ -391,7 +440,21 @@ function Callout({ token = "var(--cc-muted)", children, testId, role = "note" })
 }
 
 /** The per-token editor: native picker + free-text CSS color + Reset. */
-function TokenEditor({ token, value, overridden, onCommit, onClear, onClose }) {
+function TokenEditor({
+  token,
+  value,
+  overridden,
+  onCommit,
+  onClear,
+  onClose,
+}: {
+  token: string;
+  value: string;
+  overridden: boolean;
+  onCommit: (token: string, value: string) => void;
+  onClear: (token: string) => void;
+  onClose: () => void;
+}) {
   const hexish = HEX6.test(value) ? value : "#000000";
   const alpha = isTranslucent(value);
   return (
@@ -502,7 +565,7 @@ function TokenEditor({ token, value, overridden, onCommit, onClear, onClose }) {
 
 // ── right rail ────────────────────────────────────────────
 
-function PreviewPane({ glowStrength }) {
+function PreviewPane({ glowStrength }: { glowStrength: number }) {
   return (
     <div style={{ ...CARD, padding: 0, overflow: "hidden" }} data-testid="preview-pane">
       <div
@@ -611,7 +674,7 @@ function StateChips() {
   );
 }
 
-function WhereUsed({ token }) {
+function WhereUsed({ token }: { token: string | null }) {
   const usage = token ? TOKEN_USAGE[token] : null;
   return (
     <div style={CARD} data-testid="where-used">
@@ -634,7 +697,7 @@ function WhereUsed({ token }) {
               : `${token} appears in ${usage.files} component ${usage.files === 1 ? "module" : "modules"}, counted from this repo.`}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-            {usage.surfaces.map((s) => (
+            {usage.surfaces.map((s: string) => (
               <span
                 key={s}
                 style={{
@@ -659,7 +722,7 @@ function WhereUsed({ token }) {
 
 // ── page ──────────────────────────────────────────────────
 
-export default function TokensSettings({ get, setField, isDirty, deleteField }) {
+export default function TokensSettings({ get, setField, isDirty, deleteField }: SettingsPageProps) {
   const {
     themeId,
     theme,
@@ -685,20 +748,20 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
   const palettes = userPalettes || {};
   const count = typeof overrideCount === "number" ? overrideCount : Object.keys(overrides).length;
 
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
-  const [importError, setImportError] = useState(null);
-  const [notice, setNotice] = useState(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [paletteName, setPaletteName] = useState("");
-  const fileRef = useRef(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const groupDirty = Boolean(isDirty?.(TOKENS_PATH));
 
   // ── the dual write ──────────────────────────────────────
   // ALWAYS the complete map: the backend replaces appearance.token_overrides
   // wholesale, so a narrow leaf would delete every untouched sibling.
-  const commit = (name, value) => {
+  const commit = (name: string, value: string) => {
     setTokenOverride?.(name, value);
     setField(TOKENS_PATH, { ...overrides, [name]: value });
     if (name === "--cc-accent") {
@@ -707,7 +770,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
     }
   };
 
-  const clearOne = (name) => {
+  const clearOne = (name: string) => {
     clearTokenOverride?.(name);
     const next = { ...overrides };
     delete next[name]; // omitted, not nulled — the map IS the saved state
@@ -728,7 +791,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
     setNotice("All token overrides cleared. Save changes to make it stick.");
   };
 
-  const applyOverrideMap = (map, base) => {
+  const applyOverrideMap = (map: TokenOverrides, base: string | null) => {
     if (base && base !== themeId) switchTheme?.(base);
     // Replace, do not merge: an imported document describes a complete theme.
     Object.keys(overrides).forEach((k) => {
@@ -758,11 +821,11 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
       URL.revokeObjectURL(url);
       setNotice(`Exported ${Object.keys(overrides).length} override(s) as cockpit-theme-${themeId}.json`);
     } catch (err) {
-      setImportError(`Could not create the download: ${err.message}`);
+      setImportError(`Could not create the download: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
-  const handleImportApply = (text) => {
+  const handleImportApply = (text: string) => {
     const result = parseImportedTheme(text);
     if (!result.ok) {
       setImportError(result.error);
@@ -778,7 +841,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
     );
   };
 
-  const handleFile = async (event) => {
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
     try {
@@ -786,7 +849,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
       setImportText(text);
       handleImportApply(text);
     } catch (err) {
-      setImportError(`Could not read that file: ${err.message}`);
+      setImportError(`Could not read that file: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -807,7 +870,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
     setNotice(`Saved palette “${name}”. Save changes to persist it.`);
   };
 
-  const handleDeletePalette = (name) => {
+  const handleDeletePalette = (name: string) => {
     deletePalette?.(name);
     const next = { ...palettes };
     delete next[name];
@@ -815,7 +878,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
     setNotice(`Deleted palette “${name}”.`);
   };
 
-  const handleGlow = (value) => {
+  const handleGlow = (value: string | number) => {
     const n = Number(value);
     setGlowStrength?.(n);
     setField(GLOW_SIZE_PATH, n);
@@ -1026,7 +1089,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }) 
         {selected && (
           <TokenEditor
             token={selected}
-            value={selectedValue}
+            value={selectedValue ?? "unset"}
             overridden={Boolean(overrides[selected])}
             onCommit={commit}
             onClear={clearOne}

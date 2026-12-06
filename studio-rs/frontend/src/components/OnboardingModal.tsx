@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback } from "react";
 import { X, ArrowRight } from "lucide-react";
 
@@ -27,8 +26,15 @@ const STEPS = [
   },
 ];
 
+interface HeroDot {
+  glow: string;
+  dot: string;
+  alpha?: number;
+  plain?: boolean;
+}
+
 function HeroWelcome() {
-  const dots = [
+  const dots: HeroDot[] = [
     { glow: "var(--cc-working)", dot: "var(--cc-working)", alpha: 55 },
     { glow: "var(--cc-waiting)", dot: "var(--cc-waiting)", alpha: 55 },
     { glow: "var(--cc-border)", dot: "var(--cc-idle)", plain: true },
@@ -178,7 +184,11 @@ function HeroThemes() {
 
 const HEROES = [HeroWelcome, HeroLayouts, HeroBridge, HeroThemes];
 
-export default function OnboardingModal({ onDismiss }) {
+interface OnboardingModalProps {
+  onDismiss: () => void;
+}
+
+export default function OnboardingModal({ onDismiss }: OnboardingModalProps) {
   const [step, setStep] = useState(0);
   const isFirst = step === 0;
   const isLast = step === STEPS.length - 1;
@@ -207,7 +217,7 @@ export default function OnboardingModal({ onDismiss }) {
   }, [isFirst]);
 
   useEffect(() => {
-    const handler = (e) => {
+    const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") finish();
       if (e.key === "ArrowRight" || e.key === "Enter") next();
       if (e.key === "ArrowLeft") back();

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useToast } from "../components/Toast";

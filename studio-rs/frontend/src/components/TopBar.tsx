@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- MODEL_GROUPS/MODELS/isOpusModel
    are re-exported here so PaneActionsMenu.jsx reuses the exact same model list
    instead of hardcoding a second copy (see CLAUDE.md model list conventions).
@@ -6,6 +5,7 @@
    the single source for the model, permission-mode and effort vocabularies a
    session can be configured with. */
 import { useState, useEffect } from "react";
+import type { Dispatch, SetStateAction, ReactNode } from "react";
 import DictationButton from "./DictationButton";
 import { PanelLeft, PanelRight, Workflow, ChevronDown, KeyRound, Cpu, LayoutGrid, Rows3, StretchHorizontal } from "lucide-react";
 import OpenRouterModal from "./OpenRouterModal.tsx";
@@ -57,6 +57,66 @@ export { PERMISSION_MODES, EFFORT_OPTIONS };
  *  `|| modelList[0]` fallback did. */
 export const MODEL_UNKNOWN_TITLE =
   "This id is not in the model catalog. A new session will be spawned on it exactly as written.";
+
+export interface HarnessModelRow {
+  id: string;
+  label?: string;
+  efforts?: string[] | null;
+  [extra: string]: unknown;
+}
+
+export interface LocalConnectionStatus {
+  compatible?: boolean;
+  reachable?: boolean;
+  detail?: string;
+  service?: string;
+  url?: string;
+  [extra: string]: unknown;
+}
+
+export interface TopBarUser {
+  name?: string;
+  picture?: string;
+  [extra: string]: unknown;
+}
+
+export interface TopBarProps {
+  harness?: string;
+  setHarness: (id: string) => void;
+  model: string;
+  setModel: (id: string) => void;
+  permissionMode: string;
+  setPermissionMode: (id: string) => void;
+  effort: string;
+  setEffort: (id: string) => void;
+  fast?: boolean;
+  setFast: Dispatch<SetStateAction<boolean>>;
+  sidebarOpen: boolean;
+  setSidebarOpen: Dispatch<SetStateAction<boolean>>;
+  inspectorOpen: boolean;
+  setInspectorOpen: Dispatch<SetStateAction<boolean>>;
+  runDockOpen?: boolean;
+  setRunDockOpen?: Dispatch<SetStateAction<boolean>>;
+  layoutMode?: string;
+  setLayoutMode?: (mode: string) => void;
+  fillWidth?: boolean;
+  setFillWidth?: Dispatch<SetStateAction<boolean>>;
+  embedded?: boolean;
+  onPickerOpenChange?: (open: boolean) => void;
+  user?: TopBarUser | null;
+  onToast?: (message: ReactNode, type?: string) => void;
+  localEnabled?: boolean;
+  setLocalEnabled?: Dispatch<SetStateAction<boolean>>;
+  localMetrics?: Parameters<typeof laneLive>[0];
+  localStatus?: LocalConnectionStatus | null;
+  onOpenLocalBroker?: () => void;
+  localLaunchEnabled?: boolean;
+  onLoadLocalModel?: (providerId?: string, modelId?: string) => void;
+  localBusyModelId?: string | null;
+  dictationAvailable?: boolean;
+  onToggleDictation?: () => void;
+  [extra: string]: unknown;
+}
 
 export default function TopBar({
   // Which CLI a new session is spawned against ("claude-code" | "codex"). The
@@ -116,7 +176,7 @@ export default function TopBar({
   // Dictation microphone: shown only when the host says dictation is usable.
   dictationAvailable = false,
   onToggleDictation,
-}) {
+}: TopBarProps) {
   const [modelOpen, setModelOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
@@ -127,16 +187,16 @@ export default function TopBar({
   const [keysOpen, setKeysOpen] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
   // tri-state: null = not yet checked, true/false = last known GET result
-  const [openRouterConfigured, setOpenRouterConfigured] = useState(null);
+  const [openRouterConfigured, setOpenRouterConfigured] = useState<boolean | null>(null);
 
   // Plexar Harness model/effort pickers. Persisted locally like the other
   // launch levers on this bar; the model list itself is fetched, never
   // hardcoded, from GET /api/harness/models (see harness_manager.list_models).
   const [harnessModelOpen, setHarnessModelOpen] = useState(false);
   const [harnessEffortOpen, setHarnessEffortOpen] = useState(false);
-  const [harnessModels, setHarnessModels] = useState([]);
-  const [harnessModelsSource, setHarnessModelsSource] = useState(null);
-  const [harnessModelsError, setHarnessModelsError] = useState(null);
+  const [harnessModels, setHarnessModels] = useState<HarnessModelRow[]>([]);
+  const [harnessModelsSource, setHarnessModelsSource] = useState<string | null>(null);
+  const [harnessModelsError, setHarnessModelsError] = useState<string | null>(null);
   const [harnessModelsLoading, setHarnessModelsLoading] = useState(false);
   const [harnessModel, setHarnessModelState] = useState(() => {
     try { return localStorage.getItem("cockpit-harness-model") || ""; } catch { return ""; }
@@ -150,11 +210,11 @@ export default function TopBar({
     try { return localStorage.getItem("cockpit-harness-effort") !== null; } catch { return false; }
   });
 
-  const setHarnessModel = (id) => {
+  const setHarnessModel = (id: string) => {
     setHarnessModelState(id);
     try { localStorage.setItem("cockpit-harness-model", id); } catch { /* per-viewer convenience only */ }
   };
-  const setHarnessEffort = (id) => {
+  const setHarnessEffort = (id: string) => {
     setHarnessEffortState(id);
     setHarnessEffortStored(true);
     try { localStorage.setItem("cockpit-harness-effort", id); } catch { /* per-viewer convenience only */ }

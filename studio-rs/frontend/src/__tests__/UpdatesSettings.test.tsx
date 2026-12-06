@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Settings ▸ Updates.
  *
@@ -25,7 +24,7 @@ import UpdatesSettings, {
 // The updater plugin is mocked at module level; `check` is re-pointed per test.
 const check = vi.fn();
 vi.mock("@tauri-apps/plugin-updater", () => ({
-  check: (...args) => check(...args),
+  check: (...args: unknown[]) => check(...args),
 }));
 
 const VERSION_PAYLOAD = {
@@ -38,7 +37,7 @@ const VERSION_PAYLOAD = {
 function mockFetch(payload = VERSION_PAYLOAD, ok = true) {
   globalThis.fetch = vi.fn(() =>
     Promise.resolve({ ok, json: () => Promise.resolve(payload) })
-  );
+  ) as unknown as typeof fetch;
 }
 
 beforeEach(() => {
@@ -49,8 +48,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  delete window.__TAURI__;
-  delete window.__TAURI_INTERNALS__;
+  delete (window as unknown as Record<string, unknown>).__TAURI__;
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   vi.restoreAllMocks();
 });
 
@@ -79,14 +78,14 @@ describe("UpdatesSettings — version facts", () => {
   });
 
   it("reports a disagreeing server version separately", async () => {
-    mockFetch({ ...VERSION_PAYLOAD, app: "1.9.0" });
+    mockFetch({ ...VERSION_PAYLOAD, app: "1.9.0" } as never);
     render(<UpdatesSettings />);
     expect(await screen.findByTestId("fact-server-app")).toHaveTextContent("v1.9.0");
     expect(screen.getByTestId("app-version")).toHaveTextContent("v1.10.1");
   });
 
   it("keeps the headline version when the server is unreachable", async () => {
-    globalThis.fetch = vi.fn(() => Promise.reject(new Error("down")));
+    globalThis.fetch = vi.fn(() => Promise.reject(new Error("down"))) as unknown as typeof fetch;
     render(<UpdatesSettings />);
     expect(await screen.findByTestId("version-unreachable")).toBeInTheDocument();
     expect(screen.getByTestId("app-version")).toHaveTextContent("v1.10.1");
@@ -162,11 +161,11 @@ describe("UpdatesSettings — check outcomes inside Tauri", () => {
   it("runUpdateCheck reports 'unavailable' — never 'up to date' — with no updater", async () => {
     // No Tauri runtime at all: the check could not run, which is a different
     // fact from "there is no newer release".
-    delete window.__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     const outside = await runUpdateCheck();
     expect(outside.kind).toBe("unavailable");
     expect(outside.kind).not.toBe("up-to-date");
-    expect(outside.reason).toMatch(/desktop app/i);
+    expect((outside as { reason?: string }).reason).toMatch(/desktop app/i);
     expect(check).not.toHaveBeenCalled();
   });
 

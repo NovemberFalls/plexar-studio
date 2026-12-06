@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * NewSessionDialog — Phase 9 (screen 3b): the typed-path field is replaced by a
  * real folder browser, but every capability of the previous dialog survives.
@@ -55,6 +54,7 @@
  */
 
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -67,6 +67,7 @@ import {
   GitBranch,
 } from "lucide-react";
 import FolderBrowser from "./FolderBrowser";
+import type { SavedLocation } from "./FolderBrowser";
 // Shared vocabularies — see sessionVocabulary.js / modelCatalog.js. Now that
 // these selects actually drive the spawn, a list that is a subset of what a
 // session supports is not merely a menu that lies, it is a capability the user
@@ -82,8 +83,9 @@ import {
 import { normPath, baseName, parentOf } from "./folderPath";
 import { computeSelectPlacement, PANEL_MAX } from "./selectPlacement";
 import { peersApi, peerChoiceOptions } from "../utils/peers";
+import type { ChoiceOption, PeerCatalog } from "../utils/peers";
 
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
 /**
  * All four lists come from shared sources, and that mattered even while these
@@ -96,13 +98,13 @@ const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`
  * PERMISSION_OPTIONS is imported under the canonical name; the local alias is
  * kept so the JSX below is untouched.
  */
-const PERMISSION_OPTIONS = PERMISSION_MODES;
+const PERMISSION_OPTIONS = PERMISSION_MODES as ChoiceOption[];
 
 /** Plexar Harness is in the shared HARNESSES list (it also drives the TopBar
  *  pill). It is a PTY harness like codex: creation goes through the same
  *  /api/terminals POST with harness "plexar-harness"; see App.jsx's createSession. */
 const PLEXAR_HARNESS_ID = "plexar-harness";
-const HARNESS_OPTIONS = HARNESSES;
+const HARNESS_OPTIONS = HARNESSES as ChoiceOption[];
 
 /** Shown beside Model / Effort when Plexar Harness is selected — those two
  *  selects carry the Claude Code / Codex vocabulary; the harness takes its model
@@ -133,12 +135,25 @@ const PLEXAR_HARNESS_CONFIG_REASON =
  * nominal gain. Selection is conveyed with `aria-current`, which is valid on a
  * button (`aria-selected` is not).
  */
-export function ConfigSelect({ label, value, options, onChange, disabled = false, disabledReason }) {
+interface SelectOption { id: string; label: string; disabled?: boolean; reason?: string }
+
+interface SelectPos { placement: "up" | "down"; style: CSSProperties }
+
+interface ConfigSelectProps {
+  label: string;
+  value: string;
+  options: SelectOption[];
+  onChange: (id: string) => void;
+  disabled?: boolean;
+  disabledReason?: string;
+}
+
+export function ConfigSelect({ label, value, options, onChange, disabled = false, disabledReason }: ConfigSelectProps) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState(null);
+  const [pos, setPos] = useState<SelectPos | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const triggerRef = useRef(null);
-  const optionRefs = useRef([]);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // The model options come from the shared catalog rather than a literal, so an
   // empty list is reachable (a caller supplying an empty catalog). Falling back
   // to a placeholder keeps the dialog open instead of crashing it on
@@ -159,7 +174,7 @@ export function ConfigSelect({ label, value, options, onChange, disabled = false
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    setPos(computeSelectPlacement(rect, window.innerHeight || 0));
+    setPos(computeSelectPlacement(rect, window.innerHeight || 0) as unknown as SelectPos);
   }, []);
 
   useLayoutEffect(() => {
@@ -189,13 +204,13 @@ export function ConfigSelect({ label, value, options, onChange, disabled = false
     if (refocus) triggerRef.current?.focus();
   };
 
-  const openAt = (index) => {
+  const openAt = (index: number) => {
     if (options.length === 0) return;
     setOpen(true);
     setActiveIndex(Math.max(0, Math.min(options.length - 1, index)));
   };
 
-  const onTriggerKeyDown = (e) => {
+  const onTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (e.key === "Escape" && open) {
       e.preventDefault();
       e.stopPropagation();
@@ -210,7 +225,7 @@ export function ConfigSelect({ label, value, options, onChange, disabled = false
     }
   };
 
-  const onOptionKeyDown = (e, index) => {
+  const onOptionKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     // The panel is portalled, but React events still bubble up the REACT tree —
     // straight into the dialog's Escape-cancels handler. Stop them here or
     // closing the menu would close the whole New session dialog.
@@ -241,7 +256,7 @@ export function ConfigSelect({ label, value, options, onChange, disabled = false
   // Codex harness — up, publishing models, and unreachable by that CLI). It is
   // still RENDERED, because omitting it is what "down" looks like and the
   // engine is not down; it just cannot be chosen, and the row says why.
-  const select = (o) => {
+  const select = (o: SelectOption) => {
     if (o.disabled) return;
     onChange(o.id);
     close();
@@ -353,6 +368,41 @@ export function ConfigSelect({ label, value, options, onChange, disabled = false
   );
 }
 
+export interface NewSessionOverrides {
+  model: string;
+  permissionMode: string;
+  effort: string;
+  harness: string;
+  machine?: string;
+}
+
+interface Machine { id: string; label?: string }
+
+interface PeerWorkdir { path: string; source?: string }
+
+interface PeerInfo {
+  state: "idle" | "loading" | "ready" | "error";
+  catalog?: PeerCatalog;
+  workdirs?: PeerWorkdir[];
+  roots?: string[];
+  error?: string | null;
+}
+
+interface GitInfo { git?: boolean; dirty?: boolean | null; branch?: string | null }
+
+interface NewSessionDialogProps {
+  recentLocations?: string[];
+  savedLocations?: SavedLocation[];
+  defaultModel?: string;
+  defaultPermissionMode?: string;
+  defaultEffort?: string;
+  defaultHarness?: string;
+  machines?: Machine[];
+  initialMachine?: string;
+  onConfirm: (name: string, workdir: string, bypassPermissions: boolean, overrides: NewSessionOverrides) => void;
+  onCancel: () => void;
+}
+
 export default function NewSessionDialog({
   recentLocations = [],
   savedLocations = [],
@@ -371,13 +421,13 @@ export default function NewSessionDialog({
   initialMachine = "",
   onConfirm,
   onCancel,
-}) {
+}: NewSessionDialogProps) {
   const [machineSel, setMachineSel] = useState(
     initialMachine && machines.some((m) => m.id === initialMachine) ? initialMachine : "",
   );
   const machine = machines.find((m) => m.id === machineSel) || null;
   // { state: "idle"|"loading"|"ready"|"error", catalog, workdirs, roots, error }
-  const [peerInfo, setPeerInfo] = useState({ state: "idle" });
+  const [peerInfo, setPeerInfo] = useState<PeerInfo>({ state: "idle" });
   const initialDir = recentLocations[0] || "C:\\Code";
   const [workdir, setWorkdir] = useState(initialDir);
   const [browsePath, setBrowsePath] = useState(() => parentOf(initialDir) || initialDir);
@@ -420,7 +470,7 @@ export default function NewSessionDialog({
     ? peerChoiceOptions(peerInfo.catalog, harnessSel, {
         harnesses: HARNESS_OPTIONS,
         permissionModes: PERMISSION_OPTIONS,
-        efforts: EFFORT_OPTIONS,
+        efforts: EFFORT_OPTIONS as ChoiceOption[],
         machineLabel: machine.label || machine.id,
       })
     : null;
@@ -437,13 +487,13 @@ export default function NewSessionDialog({
    * speaks the Responses API, the local engines serve Chat Completions, and
    * create_terminal refuses the pair outright. See getModelHarness.
    */
-  const changeHarness = (next) => {
+  const changeHarness = (next: string) => {
     setHarnessSel(next);
     if (machine) {
       // A peer's catalog names its own default per harness; take it only when the
       // current model is not one that harness offers there.
       const opts = peerChoiceOptions(peerInfo.catalog, next, {
-        harnesses: HARNESS_OPTIONS, permissionModes: PERMISSION_OPTIONS, efforts: EFFORT_OPTIONS,
+        harnesses: HARNESS_OPTIONS, permissionModes: PERMISSION_OPTIONS, efforts: EFFORT_OPTIONS as ChoiceOption[],
       });
       if (!opts.modelOptions.some((m) => m.id === modelSel) && opts.defaultModel) setModelSel(opts.defaultModel);
       return;
@@ -471,8 +521,8 @@ export default function NewSessionDialog({
     : peerChoices.permissionOptions.find((o) => o.id === permissionSel)?.disabled ? "That machine does not offer this permission mode."
     : peerChoices.effortOptions.find((o) => o.id === effortSel)?.disabled ? "That machine does not offer this effort level."
     : "";
-  const [git, setGit] = useState(null);
-  const pathInputRef = useRef(null);
+  const [git, setGit] = useState<GitInfo | null>(null);
+  const pathInputRef = useRef<HTMLInputElement | null>(null);
   const valReqRef = useRef(0);
 
   const savedMatch = savedLocations.find((l) => normPath(l.path) === normPath(workdir));
@@ -549,7 +599,7 @@ export default function NewSessionDialog({
       if (!cat.ok) { setPeerInfo({ state: "error", error: cat.error }); return; }
       const workdirs = wd.ok && Array.isArray(wd.data?.workdirs) ? wd.data.workdirs : [];
       const roots = wd.ok && Array.isArray(wd.data?.roots) ? wd.data.roots : [];
-      setPeerInfo({ state: "ready", catalog: cat.data, workdirs, roots, error: wd.ok ? "" : wd.error });
+      setPeerInfo({ state: "ready", catalog: cat.data as PeerCatalog, workdirs, roots, error: wd.ok ? "" : wd.error });
       const first = workdirs[0]?.path || roots[0] || "";
       setWorkdir(first);
       setBrowsePath(first ? (parentOf(first) || first) : "");
@@ -557,7 +607,7 @@ export default function NewSessionDialog({
     return () => { cancelled = true; };
   }, [machineSel]);
 
-  const changeMachine = (next) => {
+  const changeMachine = (next: string) => {
     setMachineSel(next);
     setManualBypassOverride(false);
     if (!next) {
@@ -574,20 +624,20 @@ export default function NewSessionDialog({
   useEffect(() => {
     if (peerInfo.state !== "ready") return;
     const opts = peerChoiceOptions(peerInfo.catalog, harnessSel, {
-      harnesses: HARNESS_OPTIONS, permissionModes: PERMISSION_OPTIONS, efforts: EFFORT_OPTIONS,
+      harnesses: HARNESS_OPTIONS, permissionModes: PERMISSION_OPTIONS, efforts: EFFORT_OPTIONS as ChoiceOption[],
     });
     if (!opts.modelOptions.some((m) => m.id === modelSel) && opts.defaultModel) setModelSel(opts.defaultModel);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a catalog arrives
   }, [peerInfo]);
 
-  const fetchPeerListing = useCallback(async (p) => {
+  const fetchPeerListing = useCallback(async (p: string) => {
     const r = await peersApi.browse(machineSel, p);
-    if (!r.ok) throw new Error(r.error);
-    return r.data;
+    if (!r.ok) throw new Error(r.error ?? undefined);
+    return r.data ?? {};
   }, [machineSel]);
 
   const handleSubmit = useCallback(
-    (e) => {
+    (e?: SyntheticEvent) => {
       e?.preventDefault?.();
       // The 4th argument is per-session OVERRIDES. The first three are byte-for
       // -byte what they always were, so any caller that ignores the 4th keeps
@@ -604,7 +654,7 @@ export default function NewSessionDialog({
     [bypassPermissions, effortSel, harnessSel, modelSel, name, onConfirm, permissionSel, workdir, machineSel, peerBlockReason]
   );
 
-  const handleKeyDown = (e) => {
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") onCancel();
   };
 
@@ -625,7 +675,7 @@ export default function NewSessionDialog({
     pathInputRef.current?.select();
   };
 
-  const peerWorkdirs = peerInfo.state === "ready" ? peerInfo.workdirs : [];
+  const peerWorkdirs = peerInfo.state === "ready" ? (peerInfo.workdirs ?? []) : [];
   const peerSaved = peerWorkdirs.filter((w) => w.source === "saved").map((w) => ({ path: w.path, bypassPermissions: false }));
   const peerRecents = peerWorkdirs.filter((w) => w.source !== "saved").map((w) => w.path);
   const ok = validation.state === "valid";

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Hide must never end a session. App.jsx is too large to render here, so this pins
  * the shape structurally: hideSession only nulls the slot -- no fetch, no DELETE,

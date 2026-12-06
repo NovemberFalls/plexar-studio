@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect, vi } from "vitest";
 import {
   describePeerStatus, PEER_REASONS, sessionSocketPath, peerDragData, parsePeerDragData,
@@ -25,10 +24,10 @@ describe("describePeerStatus", () => {
 
 describe("sessionSocketPath", () => {
   it("local, peer and not-yet-attached", () => {
-    expect(sessionSocketPath({ terminalId: "t1" })).toBe("/ws/terminal/t1");
-    expect(sessionSocketPath({ machine: "p/1", remoteId: "s 1" })).toBe("/ws/peer/p%2F1/s%201");
-    expect(sessionSocketPath({ machine: "p", remoteId: null })).toBeNull();
-    expect(sessionSocketPath({ terminalId: null })).toBeNull();
+    expect(sessionSocketPath({ terminalId: "t1" } as never)).toBe("/ws/terminal/t1");
+    expect(sessionSocketPath({ machine: "p/1", remoteId: "s 1" } as never)).toBe("/ws/peer/p%2F1/s%201");
+    expect(sessionSocketPath({ machine: "p", remoteId: null } as never)).toBeNull();
+    expect(sessionSocketPath({ terminalId: null } as never)).toBeNull();
   });
 });
 
@@ -60,24 +59,24 @@ describe("reconcilePeerSessions", () => {
   const local = { id: 1, terminalId: "t" };
   it("drops a gone remote, follows name/state, leaves other machines alone", () => {
     const prev = [local, { id: 2, machine: "p", remoteId: "a", name: "old" }, { id: 3, machine: "p", remoteId: "gone" }, { id: 4, machine: "q", remoteId: "z" }];
-    const next = reconcilePeerSessions(prev, "p", [{ id: "a", name: "new", activity_state: "busy" }]);
+    const next = reconcilePeerSessions(prev as never, "p", [{ id: "a", name: "new", activity_state: "busy" }]);
     expect(next.map((s) => s.id)).toEqual([1, 2, 4]);
     expect(next[1]).toMatchObject({ name: "new", activityState: "busy" });
   });
   it("keeps a just-created session the list does not name yet", () => {
     const now = 1_000_000;
     const prev = [{ id: 2, machine: "p", remoteId: "new", adoptedAt: now - 10 }];
-    expect(reconcilePeerSessions(prev, "p", [], now)).toBe(prev);
-    expect(reconcilePeerSessions(prev, "p", [], now + PEER_ADOPT_GRACE_MS)).toEqual([]);
+    expect(reconcilePeerSessions(prev as never, "p", [], now)).toBe(prev);
+    expect(reconcilePeerSessions(prev as never, "p", [], now + PEER_ADOPT_GRACE_MS)).toEqual([]);
   });
   it("same array when nothing changed", () => {
     const prev = [{ id: 2, machine: "p", remoteId: "a", name: "n", activityState: "idle" }];
-    expect(reconcilePeerSessions(prev, "p", [{ id: "a", name: "n", activity_state: "idle" }])).toBe(prev);
+    expect(reconcilePeerSessions(prev as never, "p", [{ id: "a", name: "n", activity_state: "idle" }])).toBe(prev);
   });
   it("drops records of an unpaired machine only", () => {
     const prev = [local, { id: 2, machine: "p" }, { id: 3, machine: "q" }];
-    expect(dropUnpairedPeerSessions(prev, ["p"]).map((s) => s.id)).toEqual([1, 2]);
-    expect(dropUnpairedPeerSessions(prev, ["p", "q"])).toBe(prev);
+    expect(dropUnpairedPeerSessions(prev as never, ["p"]).map((s) => s.id)).toEqual([1, 2]);
+    expect(dropUnpairedPeerSessions(prev as never, ["p", "q"])).toBe(prev);
   });
 });
 
@@ -94,15 +93,15 @@ describe("peerChoiceOptions", () => {
     machineLabel: "Desk",
   };
   it("marks what the peer does not offer as not selectable, with a reason", () => {
-    const o = peerChoiceOptions(catalog, "claude-code", vocab);
+    const o = peerChoiceOptions(catalog, "claude-code", vocab as never);
     expect(o.harnessOptions.find((h) => h.id === "codex")).toMatchObject({ disabled: true, reason: expect.stringMatching(/Desk/) });
-    expect(o.permissionOptions.find((p) => p.id === "bypassPermissions").disabled).toBe(true);
-    expect(o.effortOptions.find((e) => e.id === "").disabled).toBeUndefined();
-    expect(o.effortOptions.find((e) => e.id === "max").disabled).toBe(true);
+    expect(o.permissionOptions.find((p) => p.id === "bypassPermissions")!.disabled).toBe(true);
+    expect(o.effortOptions.find((e) => e.id === "")!.disabled).toBeUndefined();
+    expect(o.effortOptions.find((e) => e.id === "max")!.disabled).toBe(true);
     expect(o.modelOptions).toEqual([{ id: "m1", label: "M1" }]);
     expect(o.defaultModel).toBe("m1");
     expect(o.harnessOffered).toBe(true);
-    expect(peerChoiceOptions(catalog, "codex", vocab).harnessOffered).toBe(false);
+    expect(peerChoiceOptions(catalog, "codex", vocab as never).harnessOffered).toBe(false);
   });
 });
 
@@ -135,16 +134,16 @@ describe("peersApi round 2", () => {
 });
 
 describe("followPeerLabels", () => {
-  const rec = (id, machine, machineLabel) => ({ id, machine, machineLabel });
+  const rec = (id: number, machine: string | null, machineLabel?: string) => ({ id, machine, machineLabel });
   it("moves a record's machineLabel onto the current peer label", () => {
     const prev = [rec(1, "p1", "Old"), rec(2, null, undefined), rec(3, "gone", "Keep")];
-    const next = followPeerLabels(prev, [{ id: "p1", label: "New" }]);
+    const next = followPeerLabels(prev as never, [{ id: "p1", label: "New" }]);
     expect(next[0].machineLabel).toBe("New");
     expect(next[1]).toBe(prev[1]);
     expect(next[2]).toBe(prev[2]);
   });
   it("returns the same array when nothing changed", () => {
     const prev = [rec(1, "p1", "Same")];
-    expect(followPeerLabels(prev, [{ id: "p1", label: "Same" }])).toBe(prev);
+    expect(followPeerLabels(prev as never, [{ id: "p1", label: "Same" }])).toBe(prev);
   });
 });

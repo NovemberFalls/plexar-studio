@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * FleetView — full-screen overlay showing all sessions at once with live usage stats.
  *
@@ -12,7 +11,53 @@
  *   onClose              — () => void
  */
 
+import type { ReactNode } from "react";
 import { X, LayoutGrid, Zap, GitBranch } from "lucide-react";
+
+export interface FleetSession {
+  id?: string | number;
+  terminalId?: string | number | null;
+  name?: string;
+  model?: string;
+  status?: string;
+  activityState?: string;
+  context_percent?: number | null;
+}
+
+export interface FleetUsage {
+  total_tokens?: number | null;
+  est_cost_usd?: number | null;
+  tokensPerSec?: number | null;
+  effort?: string | null;
+  context_percent?: number | null;
+  contextPercent?: number | null;
+}
+
+export interface FleetWorkflowSummary {
+  count?: number;
+  inProgressCount?: number;
+}
+
+export interface FleetModelStats {
+  est_cost_usd?: number | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+}
+
+export interface FleetDailyUsage {
+  est_cost_usd?: number | null;
+  by_model?: Record<string, FleetModelStats>;
+}
+
+type FleetState = "working" | "thinking" | "waiting" | "idle" | "error";
+
+interface FleetViewProps {
+  sessions?: FleetSession[] | null;
+  usageByTerminal?: Record<string, FleetUsage> | null;
+  dailyUsage?: FleetDailyUsage | null;
+  workflowsByTerminal?: Record<string, FleetWorkflowSummary> | null;
+  onClose: () => void;
+}
 
 // Model-tint sequence used for the spend-by-model stacked bar + legend swatches.
 const MODEL_TINTS = [
@@ -25,14 +70,14 @@ const MODEL_TINTS = [
 ];
 
 /** Format a token count compactly: 1.2M / 45.3k / 812 */
-function fmtTokens(n) {
+function fmtTokens(n: unknown): string {
   const num = Number(n) || 0;
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
   return `${num}`;
 }
 
-function fmtCost(n) {
+function fmtCost(n: unknown): string {
   const num = Number(n);
   if (!Number.isFinite(num)) return "$0.00";
   return `$${num.toFixed(2)}`;
@@ -40,13 +85,13 @@ function fmtCost(n) {
 
 /** Format a token count with thousands separators (used in the summary row to
  * avoid colliding with the compact per-card token text in queries/snapshots). */
-function fmtTokensFull(n) {
+function fmtTokensFull(n: unknown): string {
   const num = Number(n) || 0;
   return num.toLocaleString("en-US");
 }
 
 /** Map an activityState/status value to the shared focus-glow state vocabulary. */
-function mapState(state) {
+function mapState(state: string): FleetState {
   switch (state) {
     case "busy":
       return "working";
@@ -60,7 +105,7 @@ function mapState(state) {
   }
 }
 
-const STATE_LABEL = {
+const STATE_LABEL: Record<FleetState, string> = {
   working: "WORKING",
   thinking: "THINKING",
   waiting: "WAITING",
@@ -68,7 +113,7 @@ const STATE_LABEL = {
   error: "ERROR",
 };
 
-const STATE_COLOR_VAR = {
+const STATE_COLOR_VAR: Record<FleetState, string> = {
   working: "var(--cc-working, var(--accent))",
   thinking: "var(--cc-thinking, #7cc7ff)",
   waiting: "var(--cc-waiting, #e0b060)",
@@ -76,7 +121,16 @@ const STATE_COLOR_VAR = {
   error: "var(--cc-error, #e0698a)",
 };
 
-function SummaryCard({ label, value, valueColor, sub, subColor, children }) {
+interface SummaryCardProps {
+  label: string;
+  value?: ReactNode;
+  valueColor?: string;
+  sub?: ReactNode;
+  subColor?: string;
+  children?: ReactNode;
+}
+
+function SummaryCard({ label, value, valueColor, sub, subColor, children }: SummaryCardProps) {
   return (
     <div
       className="cc-card flex flex-col"
@@ -117,7 +171,7 @@ function SummaryCard({ label, value, valueColor, sub, subColor, children }) {
   );
 }
 
-function SpendByModelCard({ byModel }) {
+function SpendByModelCard({ byModel }: { byModel?: Record<string, FleetModelStats> | null }) {
   const entries = Object.entries(byModel || {});
   const total = entries.reduce((sum, [, stats]) => sum + (Number(stats?.est_cost_usd) || 0), 0);
 
@@ -195,7 +249,7 @@ function SpendByModelCard({ byModel }) {
   );
 }
 
-function ContextRing({ percent }) {
+function ContextRing({ percent }: { percent: number }) {
   const r = 7;
   const circumference = 2 * Math.PI * r;
   const dash = circumference * (1 - Math.min(100, Math.max(0, percent)) / 100);
@@ -218,7 +272,13 @@ function ContextRing({ percent }) {
   );
 }
 
-function SessionCard({ session, usage, workflowSummary }) {
+interface SessionCardProps {
+  session: FleetSession;
+  usage?: FleetUsage;
+  workflowSummary?: FleetWorkflowSummary;
+}
+
+function SessionCard({ session, usage, workflowSummary }: SessionCardProps) {
   const rawState = session.activityState || session.status || "idle";
   const state = mapState(rawState);
   const glowable = state === "working" || state === "thinking" || state === "waiting";
@@ -396,7 +456,7 @@ export default function FleetView({
   dailyUsage,
   workflowsByTerminal,
   onClose,
-}) {
+}: FleetViewProps) {
   const safeSessions = Array.isArray(sessions) ? sessions : [];
   const safeUsageByTerminal = usageByTerminal || {};
   const safeWorkflowsByTerminal = workflowsByTerminal || {};
@@ -415,10 +475,10 @@ export default function FleetView({
     const state = mapState(s.activityState || s.status || "idle");
     acc[state] = (acc[state] || 0) + 1;
     return acc;
-  }, {});
+  }, {} as Partial<Record<FleetState, number>>);
   const activeCount =
     (stateCounts.working || 0) + (stateCounts.thinking || 0) + (stateCounts.waiting || 0);
-  const activeBreakdown = ["working", "thinking", "waiting"]
+  const activeBreakdown = (["working", "thinking", "waiting"] as const)
     .filter((k) => stateCounts[k])
     .map((k) => `${stateCounts[k]} ${k}`)
     .join(" · ");

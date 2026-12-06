@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Reports ▸ Tools — THE FOURTH DEFECT ON THIS PANEL, and the one that survived
  * the other three.

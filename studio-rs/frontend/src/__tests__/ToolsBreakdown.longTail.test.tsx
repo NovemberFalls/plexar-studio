@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Reports ▸ Tools — the long tail, which is where the card fell apart.
  *
@@ -38,7 +37,7 @@ const BY_TOOL = [
   { tool_name: "PushNotification", calls: 1, share: 0.000172 },
 ];
 
-const widthOf = (name) =>
+const widthOf = (name: string) =>
   screen.getByTestId(`tool-bar-${name}`).style.width;
 
 describe("ToolsBreakdown — the long tail", () => {

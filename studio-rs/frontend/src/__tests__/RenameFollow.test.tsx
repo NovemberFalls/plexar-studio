@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for App.jsx's /api/terminals polling reconciliation block adopting a
  * CLI-initiated rename (SPEC §2, "Studio follows a rename made INSIDE the
@@ -45,7 +44,7 @@ function PollHarness({ pollIntervalMs = 10 }) {
         const res = await fetch("/api/terminals");
         if (!res.ok) throw new Error("not ok");
         const data = await res.json();
-        const termMap = {};
+        const termMap: Record<string, { id: string; name: string }> = {};
         for (const t of data.terminals) termMap[t.id] = t;
 
         if (cancelled) return;
@@ -102,11 +101,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function mockTerminals(terminals) {
+function mockTerminals(terminals: unknown) {
   globalThis.fetch = vi.fn().mockResolvedValue({
     ok: true,
     json: vi.fn().mockResolvedValue({ terminals }),
-  });
+  }) as unknown as typeof fetch;
 }
 
 describe("App.jsx poll rename-follow contract", () => {

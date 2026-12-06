@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * FolderBrowser — the real folder picker behind New session (Phase 9, screen 3b).
  *
@@ -37,7 +36,7 @@
  * navigates into it (and selects it). The parent owns both.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ChevronRight,
   ClipboardPaste,
@@ -61,8 +60,45 @@ import {
   parentOf,
   segmentsOf,
 } from "./folderPath";
+import type { BrowseResponse } from "./folderPath";
 
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+export interface FolderEntry {
+  name: string;
+  path: string;
+  git: boolean;
+  branch: string | null;
+  dirty: boolean | null;
+  sessionCount: number;
+  entryCount: number | null;
+  skipped: boolean;
+  hasMeta: boolean;
+}
+
+export interface SavedLocation {
+  path: string;
+  bypassPermissions?: boolean;
+}
+
+export interface SelectedGit {
+  dirty?: boolean | null;
+}
+
+type FetchListing = (path: string) => Promise<BrowseResponse>;
+
+interface FolderBrowserProps {
+  path: string;
+  onPathChange: (path: string) => void;
+  selectedPath: string;
+  onSelectPath: (path: string) => void;
+  onCreateHere?: () => void;
+  recentLocations?: string[];
+  savedLocations?: SavedLocation[];
+  selectedGit?: SelectedGit | null;
+  onPastePath?: () => void;
+  fetchListing?: FetchListing | null;
+}
+
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
 const LABEL = {
   fontSize: 9,
@@ -74,7 +110,14 @@ const LABEL = {
 
 // ── breadcrumb ────────────────────────────────────────────
 
-function Crumb({ label, current, onClick, ariaLabel }) {
+interface CrumbProps {
+  label: string;
+  current: boolean;
+  onClick: () => void;
+  ariaLabel: string;
+}
+
+function Crumb({ label, current, onClick, ariaLabel }: CrumbProps) {
   return (
     <button
       type="button"
@@ -103,7 +146,15 @@ function Crumb({ label, current, onClick, ariaLabel }) {
 
 // ── rail ──────────────────────────────────────────────────
 
-function RailRow({ label, title, active, bypass, onClick }) {
+interface RailRowProps {
+  label: string;
+  title: string;
+  active: boolean;
+  bypass?: boolean;
+  onClick: () => void;
+}
+
+function RailRow({ label, title, active, bypass, onClick }: RailRowProps) {
   return (
     <button
       type="button"
@@ -139,9 +190,18 @@ function RailRow({ label, title, active, bypass, onClick }) {
 
 // ── folder row ────────────────────────────────────────────
 
-function FolderRow({ entry, selected, dirty, rowId, onSelect, onOpen }) {
+interface FolderRowProps {
+  entry: FolderEntry;
+  selected: boolean;
+  dirty: boolean | null;
+  rowId: string;
+  onSelect: (entry: FolderEntry) => void;
+  onOpen: (entry: FolderEntry) => void;
+}
+
+function FolderRow({ entry, selected, dirty, rowId, onSelect, onOpen }: FolderRowProps) {
   const notable = entry.git || entry.sessionCount > 0;
-  const meta = [];
+  const meta: string[] = [];
   if (entry.skipped) meta.push("skipped");
   else {
     if (entry.sessionCount > 0) {
@@ -225,15 +285,15 @@ export default function FolderBrowser({
   selectedGit = null,
   onPastePath,
   fetchListing = null,
-}) {
-  const [entries, setEntries] = useState([]);
+}: FolderBrowserProps) {
+  const [entries, setEntries] = useState<FolderEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
   const [activeIdx, setActiveIdx] = useState(-1);
   const [nativeError, setNativeError] = useState("");
-  const listRef = useRef(null);
-  const filterRef = useRef(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const filterRef = useRef<HTMLInputElement | null>(null);
   const reqRef = useRef(0);
 
   const tauri = isTauriRuntime() && !fetchListing;
@@ -251,7 +311,7 @@ export default function FolderBrowser({
     setError("");
     (async () => {
       try {
-        let data;
+        let data: BrowseResponse;
         if (fetchListing) {
           data = await fetchListing(path);
         } else {
@@ -266,7 +326,7 @@ export default function FolderBrowser({
         // Explicit failure state — never an empty list that reads as a
         // legitimately empty folder.
         setEntries([]);
-        setError(err?.message || "could not read this folder");
+        setError((err as Error | null)?.message || "could not read this folder");
       } finally {
         if (reqRef.current === req) setLoading(false);
       }
@@ -298,7 +358,7 @@ export default function FolderBrowser({
   }, [visible.length]);
 
   const goTo = useCallback(
-    (dir) => {
+    (dir: string) => {
       if (!dir) return;
       onSelectPath(dir);
       onPathChange(dir);
@@ -306,14 +366,14 @@ export default function FolderBrowser({
     [onPathChange, onSelectPath]
   );
 
-  const openEntry = useCallback((entry) => goTo(entry.path), [goTo]);
+  const openEntry = useCallback((entry: FolderEntry) => goTo(entry.path), [goTo]);
 
   const doJump = useCallback(() => {
     if (jumpTarget) goTo(jumpTarget);
   }, [goTo, jumpTarget]);
 
   const handleKeyDown = useCallback(
-    (e) => {
+    (e: ReactKeyboardEvent<HTMLElement>) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         e.stopPropagation();

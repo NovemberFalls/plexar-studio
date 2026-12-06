@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 import { attachCodexHistoryScroll } from "../utils/codexHistoryScroll";
@@ -11,9 +10,9 @@ vi.mock("@xterm/xterm", async (original) => {
 });
 import { Terminal } from "@xterm/xterm";
 
-const disposables = [];
+const disposables: Array<{ dispose: () => void }> = [];
 afterEach(() => { disposables.forEach((item) => item.dispose()); disposables.length = 0; document.body.innerHTML = ""; vi.restoreAllMocks(); });
-const write = (terminal, data) => new Promise((resolve) => terminal.write(data, resolve));
+const write = (terminal: Terminal, data: string) => new Promise<void>((resolve) => terminal.write(data, () => resolve()));
 function setup() {
   const terminal = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
   const element = document.createElement("div");
@@ -31,7 +30,7 @@ describe("ordinary Codex scroll reaches durable messages", () => {
     await write(terminal, "User message\r\nAssistant reply");
     await write(terminal, "\x1b[2J\x1b[HOpenAI Codex startup");
     terminal.resize(24, 3); terminal.resize(40, 8);
-    const text = Array.from({ length: terminal.buffer.active.length }, (_, index) => terminal.buffer.active.getLine(index).translateToString(true)).join("\n");
+    const text = Array.from({ length: terminal.buffer.active.length }, (_, index) => terminal.buffer.active.getLine(index)!.translateToString(true)).join("\n");
     expect(text).toContain("OpenAI Codex startup");
     expect(text).not.toContain("User message");
     expect(onHistory).not.toHaveBeenCalled();
@@ -62,7 +61,7 @@ describe("ordinary Codex scroll reaches durable messages", () => {
 
   it("recognizes a scrollbar drag to the top without treating ordinary selection as scrolling", async () => {
     const { terminal, element, onHistory } = setup();
-    element.getBoundingClientRect = () => ({ right: 100 });
+    element.getBoundingClientRect = () => ({ right: 100 }) as DOMRect;
     await write(terminal, "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n");
     element.dispatchEvent(new MouseEvent("pointerdown", { clientX: 20, bubbles: true }));
     window.dispatchEvent(new MouseEvent("pointermove"));

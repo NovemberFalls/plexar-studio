@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * SessionDefaultsSettings — Settings ▸ Defaults & models.
  *
@@ -22,20 +21,21 @@ import { MODELS, MODEL_GROUPS } from "../components/TopBar.tsx";
 // cannot pass on a stale re-export.
 import { PERMISSION_MODES, EFFORT_OPTIONS } from "../sessionVocabulary";
 import { OPENROUTER_GROUP, ModelCatalogContext } from "../modelCatalog";
+import type { SettingsGet } from "../components/settings/SettingsNav";
 import SessionDefaultsSettings, {
   buildModelSelectGroups,
 } from "../components/settings/SessionDefaultsSettings.tsx";
 
 /** A minimal stand-in for the Settings shell's draft store. */
-function makeShell({ draft = {}, dirtyPaths = [] } = {}) {
+function makeShell({ draft = {}, dirtyPaths = [] }: { draft?: Record<string, unknown>; dirtyPaths?: string[] } = {}) {
   return {
-    get: (path, fallback) => (path in draft ? draft[path] : fallback),
+    get: (<T,>(path: string, fallback?: T) => (path in draft ? draft[path] : fallback)) as SettingsGet,
     setField: vi.fn(),
-    isDirty: (path) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
+    isDirty: (path: string) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
   };
 }
 
-function renderPage(shell, catalog) {
+function renderPage(shell: ReturnType<typeof makeShell>, catalog?: React.ContextType<typeof ModelCatalogContext>) {
   const view = catalog ? (
     <ModelCatalogContext.Provider value={catalog}>
       <SessionDefaultsSettings {...shell} />
@@ -51,7 +51,7 @@ describe("SessionDefaultsSettings — paths", () => {
     const shell = makeShell();
     renderPage(shell);
     // A real id from the shared list, not an invented one.
-    const target = MODELS.find((m) => m.id.startsWith("claude-sonnet"));
+    const target = MODELS.find((m) => m.id.startsWith("claude-sonnet"))!;
     expect(target).toBeTruthy();
     fireEvent.change(screen.getByTestId("field-sessions.model"), {
       target: { value: target.id },
@@ -78,7 +78,7 @@ describe("SessionDefaultsSettings — paths", () => {
   });
 
   it("writes fast mode to sessions.fast when the model is Opus", () => {
-    const opus = MODELS.find((m) => m.id.includes("opus"));
+    const opus = MODELS.find((m) => m.id.includes("opus"))!;
     expect(opus).toBeTruthy();
     const shell = makeShell({ draft: { "sessions.model": opus.id } });
     renderPage(shell);
@@ -107,7 +107,7 @@ describe("SessionDefaultsSettings — paths", () => {
     const auto = [...screen.getByTestId("field-sessions.effort").querySelectorAll("option")].find(
       (o) => o.textContent === "Auto"
     );
-    expect(auto.value).toBe("");
+    expect(auto!.value).toBe("");
   });
 });
 
@@ -228,7 +228,7 @@ describe("SessionDefaultsSettings — honesty", () => {
 
   it("does not offer fast mode as live for a non-Opus model", () => {
     const sonnet = MODELS.find((m) => m.id.startsWith("claude-sonnet"));
-    renderPage(makeShell({ draft: { "sessions.model": sonnet.id } }));
+    renderPage(makeShell({ draft: { "sessions.model": sonnet!.id } }));
     expect(screen.getByLabelText("Fast mode: On")).toBeDisabled();
     expect(screen.getByTestId("fast-ineligible").textContent).toMatch(/Opus models only/i);
   });

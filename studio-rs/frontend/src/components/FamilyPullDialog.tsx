@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * FamilyPullDialog — "open this parent's workers too?"
  *
@@ -12,10 +11,24 @@
  */
 import { useEffect } from "react";
 
-export default function FamilyPullDialog({ open, parentName, count, onConfirm, onCancel }) {
+export interface FamilyPullDialogProps {
+  open: boolean;
+  parentName: string;
+  count: number;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export default function FamilyPullDialog({
+  open,
+  parentName,
+  count,
+  onConfirm,
+  onCancel,
+}: FamilyPullDialogProps) {
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onCancel();
     };
     window.addEventListener("keydown", onKey);

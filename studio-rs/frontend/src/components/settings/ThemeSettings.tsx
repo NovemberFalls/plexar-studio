@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ThemeSettings — the Settings ▸ Theme & glow page.
  *
@@ -40,15 +39,16 @@
  *   isDirty(dottedPath) → bool (prefix-aware)
  */
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import { Palette, Sparkles } from "lucide-react";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 import { useTheme } from "../../hooks/useTheme.tsx";
 import { useBackgroundInfo } from "../../hooks/backgroundInfo.ts";
 
 // ── tokens / shared style fragments ───────────────────────
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
 const THEME_PATH = "appearance.theme";
 const ACCENT_PATH = "appearance.accent";
@@ -61,7 +61,7 @@ const BG_DIM_PATH = "appearance.background.dim";
 const BG_BLUR_PATH = "appearance.background.blur";
 const BG_OPACITY_PATH = "appearance.background.pane_opacity";
 const BG_SPEED_PATH = "appearance.background.speed";
-const BG_BUTTON = {
+const BG_BUTTON: CSSProperties = {
   height: 26, padding: "0 12px", borderRadius: 999, fontSize: 11, fontWeight: 600,
   fontFamily: "inherit", background: "var(--cc-elev)", border: "1px solid var(--cc-border)",
   color: "var(--cc-fg)", cursor: "pointer",
@@ -72,14 +72,14 @@ const ACCENT_PRESETS = ["#4ea1e8", "#5bbf9f", "#e0b060", "#c497d6"];
 
 const ACCENT_NOTE_ID = "theme-accent-override-note";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -89,7 +89,19 @@ const LABEL = {
 
 // ── primitives (module scope, per the project convention) ──
 
-function CardHeader({ icon: Icon, label, note, dirty }) {
+type IconComponent = ComponentType<{ size?: number; color?: string; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+
+function CardHeader({
+  icon: Icon,
+  label,
+  note,
+  dirty,
+}: {
+  icon?: IconComponent;
+  label: string;
+  note?: string;
+  dirty?: boolean;
+}) {
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
@@ -110,7 +122,19 @@ function CardHeader({ icon: Icon, label, note, dirty }) {
   );
 }
 
-function Callout({ token = "var(--cc-muted)", children, testId, role = "note", id }) {
+function Callout({
+  token = "var(--cc-muted)",
+  children,
+  testId,
+  role = "note",
+  id,
+}: {
+  token?: string;
+  children?: ReactNode;
+  testId?: string;
+  role?: string;
+  id?: string;
+}) {
   return (
     <div
       id={id}
@@ -132,7 +156,17 @@ function Callout({ token = "var(--cc-muted)", children, testId, role = "note", i
 }
 
 /** One base-palette tile. Both palettes are dark; the tile says so. */
-function PaletteTile({ palette, active, dirty, onSelect }) {
+function PaletteTile({
+  palette,
+  active,
+  dirty,
+  onSelect,
+}: {
+  palette: { id: string; label: string; group: string; [colorKey: string]: string | undefined };
+  active: boolean;
+  dirty: boolean;
+  onSelect: (id: string) => void;
+}) {
   return (
     <button
       type="button"
@@ -193,7 +227,19 @@ function PaletteTile({ palette, active, dirty, onSelect }) {
 }
 
 /** The pill toggle used for focus glow. Mirrors ThemePopover's switch. */
-function Toggle({ on, onToggle, label, testId, dirty }) {
+function Toggle({
+  on,
+  onToggle,
+  label,
+  testId,
+  dirty,
+}: {
+  on: boolean;
+  onToggle: () => void;
+  label: string;
+  testId?: string;
+  dirty?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -234,7 +280,18 @@ function Toggle({ on, onToggle, label, testId, dirty }) {
  * The supersession note plus its remedy. A warning with no way out is only half
  * a fix, so every line here carries an action.
  */
-function SupersessionNote({ accentOverride, workingOverride, onClear, error }) {
+function SupersessionNote({
+  accentOverride,
+  workingOverride,
+  onClear,
+  error,
+}: {
+  accentOverride: string | null;
+  workingOverride: string | null;
+  onClear: (token: string) => void;
+  error: string | null;
+}) {
+  type OverrideAction = { token: string; text: string; label: string };
   const actions = [
     accentOverride
       ? { token: "--cc-accent", text: "Clear token override", label: "Clear token override for --cc-accent" }
@@ -242,7 +299,7 @@ function SupersessionNote({ accentOverride, workingOverride, onClear, error }) {
     workingOverride
       ? { token: "--cc-working", text: "Clear --cc-working too", label: "Clear token override for --cc-working" }
       : null,
-  ].filter(Boolean);
+  ].filter((a): a is OverrideAction => a !== null);
 
   return (
     <div
@@ -323,7 +380,7 @@ function SupersessionNote({ accentOverride, workingOverride, onClear, error }) {
 
 // ── page ──────────────────────────────────────────────────
 
-export default function ThemeSettings({ get, setField, isDirty }) {
+export default function ThemeSettings({ get, setField, isDirty }: SettingsPageProps) {
   const {
     themeId,
     themes = [],
@@ -346,22 +403,22 @@ export default function ThemeSettings({ get, setField, isDirty }) {
     typeof overrides["--cc-working"] === "string" ? overrides["--cc-working"] : null;
   const superseded = Boolean(accentOverride);
 
-  const [clearError, setClearError] = useState(null);
-  const [bgError, setBgError] = useState(null);
+  const [clearError, setClearError] = useState<string | null>(null);
+  const [bgError, setBgError] = useState<string | null>(null);
   const [bgBusy, setBgBusy] = useState(false);
-  const bgFileRef = useRef(null);
+  const bgFileRef = useRef<HTMLInputElement | null>(null);
 
   const paletteDirty = Boolean(isDirty?.(THEME_PATH));
   const accentDirty = Boolean(isDirty?.(ACCENT_PATH));
   const glowDirty = Boolean(isDirty?.(GLOW_ENABLED_PATH) || isDirty?.(GLOW_SIZE_PATH));
 
   // ── the dual writes ─────────────────────────────────────
-  const handlePalette = (id) => {
+  const handlePalette = (id: string) => {
     switchTheme?.(id);
     setField(THEME_PATH, id);
   };
 
-  const handleAccent = (value) => {
+  const handleAccent = (value: string | null) => {
     setAccent?.(value);
     setField(ACCENT_PATH, value);
   };
@@ -372,7 +429,7 @@ export default function ThemeSettings({ get, setField, isDirty }) {
     setField(GLOW_ENABLED_PATH, next);
   };
 
-  const handleGlowSize = (raw) => {
+  const handleGlowSize = (raw: string | number) => {
     const n = Number(raw);
     if (Number.isNaN(n)) return;
     setGlowStrength?.(n);
@@ -393,12 +450,12 @@ export default function ThemeSettings({ get, setField, isDirty }) {
     : bgInfo.type && !["image/gif", "image/webp"].includes(bgInfo.type) ? "Applies to animated images"
       : bgInfo.animated === false ? "This image is not animated" : null;
   const bgDirty = Boolean(isDirty?.("appearance.background"));
-  const handleBg = (path, key, value) => {
+  const handleBg = (path: string, key: string, value: boolean | number) => {
     setBackgroundConfig?.({ [key]: value });
     setField(path, value);
   };
   const announceBackground = () => window.dispatchEvent(new Event(BACKGROUND_EVENT));
-  const handleBgFile = async (e) => {
+  const handleBgFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -437,7 +494,7 @@ export default function ThemeSettings({ get, setField, isDirty }) {
 
   // clearTokenOverride persists to settings.json and resolves {ok, error}. A
   // failure is SHOWN, never swallowed.
-  const handleClear = async (token) => {
+  const handleClear = async (token: string) => {
     setClearError(null);
     const result = await clearTokenOverride?.(token);
     if (result && result.ok === false) {
@@ -710,10 +767,10 @@ export default function ThemeSettings({ get, setField, isDirty }) {
           </span>
         </div>
         {[
-          { label: "Dim", path: BG_DIM_PATH, key: "dim", value: bgDim, min: 0, max: 0.95, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
-          { label: "Blur", path: BG_BLUR_PATH, key: "blur", value: bgBlur, min: 0, max: 40, step: 1, fmt: (v) => `${v}px` },
-          { label: "Panel opacity", path: BG_OPACITY_PATH, key: "paneOpacity", value: bgOpacity, min: 0.3, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
-          { label: "Speed", path: BG_SPEED_PATH, key: "speed", value: bgSpeed, min: 0, max: 4, step: 0.05, fmt: (v) => (v === 0 ? "Paused" : `${v.toFixed(2)}x`), reason: speedReason },
+          { label: "Dim", path: BG_DIM_PATH, key: "dim", value: bgDim, min: 0, max: 0.95, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%` },
+          { label: "Blur", path: BG_BLUR_PATH, key: "blur", value: bgBlur, min: 0, max: 40, step: 1, fmt: (v: number) => `${v}px` },
+          { label: "Panel opacity", path: BG_OPACITY_PATH, key: "paneOpacity", value: bgOpacity, min: 0.3, max: 1, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%` },
+          { label: "Speed", path: BG_SPEED_PATH, key: "speed", value: bgSpeed, min: 0, max: 4, step: 0.05, fmt: (v: number) => (v === 0 ? "Paused" : `${v.toFixed(2)}x`), reason: speedReason },
         ].map((r) => (
           <div key={r.path} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8, opacity: bgEnabled && !r.reason ? 1 : 0.45 }}>
             <span style={{ ...LABEL, width: 96, flexShrink: 0 }}>{r.label}</span>

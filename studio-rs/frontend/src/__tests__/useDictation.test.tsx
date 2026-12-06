@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   downsampleTo16k,
@@ -8,11 +8,11 @@ import {
   __resetDictation,
 } from "../hooks/useDictation";
 
-let tracks;
-let processor;
-let ctxClosed;
+let tracks: Array<{ stop: ReturnType<typeof vi.fn> }>;
+let processor: MockBag | null|null;
+let ctxClosed: boolean;
 
-function installAudio({ getUserMedia } = {}) {
+function installAudio({ getUserMedia }: { getUserMedia?: unknown } = {}) {
   tracks = [{ stop: vi.fn() }];
   ctxClosed = false;
   processor = null;
@@ -22,6 +22,8 @@ function installAudio({ getUserMedia } = {}) {
     value: { getUserMedia: getUserMedia || vi.fn().mockResolvedValue(stream) },
   });
   window.AudioContext = class {
+    sampleRate: number;
+    destination: object;
     constructor() {
       this.sampleRate = 48000;
       this.destination = {};
@@ -32,25 +34,25 @@ function installAudio({ getUserMedia } = {}) {
       return processor;
     }
     close() { ctxClosed = true; }
-  };
+  } as unknown as typeof AudioContext;
 }
 
 function frame(n = 4800, v = 0.5) {
   return { inputBuffer: { getChannelData: () => new Float32Array(n).fill(v) } };
 }
 
-function makeDeps(target = { paste: vi.fn() }) {
+function makeDeps(target: { paste: ReturnType<typeof vi.fn> } | null = { paste: vi.fn() }) {
   return { getTarget: vi.fn(() => target), toast: vi.fn(), openSettings: vi.fn(), target };
 }
 
-function reply(status, body) {
+function reply(status: number, body: unknown) {
   return vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
 }
 
-async function record(deps) {
-  await toggleDictation(deps);
-  processor.onaudioprocess(frame());
-  return toggleDictation(deps);
+async function record(deps: ReturnType<typeof makeDeps>) {
+  await toggleDictation(deps as never);
+  processor!.onaudioprocess!(frame());
+  return toggleDictation(deps as never);
 }
 
 beforeEach(() => {
@@ -78,14 +80,14 @@ describe("helpers", () => {
 
 describe("toggleDictation", () => {
   it("posts PCM and pastes text plus a space into the pane focused at start", async () => {
-    globalThis.fetch = reply(200, { ok: true, text: "hello world" });
+    globalThis.fetch = reply(200, { ok: true, text: "hello world" }) as unknown as typeof fetch;
     const deps = makeDeps();
     await record(deps);
-    const [url, init] = globalThis.fetch.mock.calls[0];
+    const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0];
     expect(url).toBe("/api/dictation/transcribe?rate=16000");
-    expect(init.method).toBe("POST");
-    expect(init.body.byteLength).toBe(1600 * 2);
-    expect(deps.target.paste).toHaveBeenCalledWith("hello world ");
+    expect(init!.method).toBe("POST");
+    expect((init!.body as ArrayBuffer).byteLength).toBe(1600 * 2);
+    expect(deps.target!.paste).toHaveBeenCalledWith("hello world ");
     expect(deps.getTarget).toHaveBeenCalledTimes(1);
     expect(tracks[0].stop).toHaveBeenCalled();
     expect(ctxClosed).toBe(true);
@@ -99,7 +101,7 @@ describe("toggleDictation", () => {
   });
 
   it("stops the tracks on a failed request", async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error("offline"));
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("offline")) as unknown as typeof fetch;
     const deps = makeDeps();
     await record(deps);
     expect(tracks[0].stop).toHaveBeenCalled();
@@ -108,7 +110,7 @@ describe("toggleDictation", () => {
   });
 
   it("stops the tracks on cancel and never transcribes", async () => {
-    globalThis.fetch = reply(200, { ok: true, text: "x" });
+    globalThis.fetch = reply(200, { ok: true, text: "x" }) as unknown as typeof fetch;
     const deps = makeDeps();
     await toggleDictation(deps);
     cancelDictation();
@@ -130,14 +132,14 @@ describe("toggleDictation", () => {
 
   it("maps each server refusal to its toast", async () => {
     let deps = makeDeps();
-    globalThis.fetch = reply(200, { ok: true, text: "", empty: "silence" });
+    globalThis.fetch = reply(200, { ok: true, text: "", empty: "silence" }) as unknown as typeof fetch;
     await record(deps);
     expect(deps.toast).toHaveBeenCalledWith("No speech heard.", "info");
-    expect(deps.target.paste).not.toHaveBeenCalled();
+    expect(deps.target!.paste).not.toHaveBeenCalled();
 
     installAudio();
     deps = makeDeps();
-    globalThis.fetch = reply(409, { ok: false, reason: "model_missing", error: "x" });
+    globalThis.fetch = reply(409, { ok: false, reason: "model_missing", error: "x" }) as unknown as typeof fetch;
     await record(deps);
     expect(deps.toast.mock.calls[0][0]).toBe("Download a dictation model first.");
     deps.toast.mock.calls[0][3].onClick();
@@ -145,13 +147,13 @@ describe("toggleDictation", () => {
 
     installAudio();
     deps = makeDeps();
-    globalThis.fetch = reply(409, { ok: false, reason: "disabled", error: "x" });
+    globalThis.fetch = reply(409, { ok: false, reason: "disabled", error: "x" }) as unknown as typeof fetch;
     await record(deps);
     expect(deps.toast.mock.calls[0][0]).toBe("Dictation is turned off in Settings.");
 
     installAudio();
     deps = makeDeps();
-    globalThis.fetch = reply(500, { ok: false, reason: "failed", error: "engine broke" });
+    globalThis.fetch = reply(500, { ok: false, reason: "failed", error: "engine broke" }) as unknown as typeof fetch;
     await record(deps);
     expect(deps.toast).toHaveBeenCalledWith("engine broke", "error");
   });
@@ -165,62 +167,62 @@ describe("toggleDictation", () => {
     expect(hints[0][0]).toContain("24 s");
     hints[0][3].onClick();
     expect(deps.openSettings).toHaveBeenCalled();
-    expect(deps.target.paste).toHaveBeenCalledTimes(2);
+    expect(deps.target!.paste).toHaveBeenCalledTimes(2);
   });
   it("records into a second session while the first clip is still transcribing", async () => {
-    const releases = [];
-    globalThis.fetch = vi.fn(() => new Promise((r) => { releases.push(r); }));
-    const ok = (text) => ({ ok: true, status: 200, json: async () => ({ ok: true, text }) });
+    const releases: Resolver[] = [];
+    globalThis.fetch = vi.fn(() => new Promise((r) => { releases.push(r); })) as unknown as typeof fetch;
+    const ok = (text: string) => ({ ok: true, status: 200, json: async () => ({ ok: true, text }) });
     const a = { ...makeDeps(), targetName: "A" };
     const b = { ...makeDeps(), targetName: "B" };
 
     await toggleDictation(a);
-    processor.onaudioprocess(frame());
+    processor!.onaudioprocess!(frame());
     const first = toggleDictation(a); // stop: clip A is now transcribing
     await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
 
     await toggleDictation(b); // the recorder is free at once
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
-    processor.onaudioprocess(frame());
+    processor!.onaudioprocess!(frame());
     const second = toggleDictation(b); // stop: clip B waits its turn
     await Promise.resolve();
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 
     releases[0](ok("first"));
     await first;
-    expect(a.target.paste).toHaveBeenCalledWith("first ");
-    expect(b.target.paste).not.toHaveBeenCalled();
+    expect(a.target!.paste).toHaveBeenCalledWith("first ");
+    expect(b.target!.paste).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
     releases[1](ok("second"));
     await second;
-    expect(b.target.paste).toHaveBeenCalledWith("second ");
-    expect(a.target.paste).toHaveBeenCalledTimes(1);
+    expect(b.target!.paste).toHaveBeenCalledWith("second ");
+    expect(a.target!.paste).toHaveBeenCalledTimes(1);
   });
 
   it("a failed clip does not block the ones behind it", async () => {
     const a = makeDeps();
     globalThis.fetch = vi.fn()
       .mockRejectedValueOnce(new Error("down"))
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true, text: "later" }) });
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true, text: "later" }) }) as unknown as typeof fetch;
     await record(a);
     await record(a);
-    expect(a.target.paste).toHaveBeenCalledTimes(1);
-    expect(a.target.paste).toHaveBeenCalledWith("later ");
+    expect(a.target!.paste).toHaveBeenCalledTimes(1);
+    expect(a.target!.paste).toHaveBeenCalledWith("later ");
   });
 
   it("Escape during a second recording leaves the first clip transcribing", async () => {
-    let release;
-    globalThis.fetch = vi.fn(() => new Promise((r) => { release = r; }));
+    let release!: Resolver;
+    globalThis.fetch = vi.fn(() => new Promise((r) => { release = r; })) as unknown as typeof fetch;
     const a = makeDeps();
     await toggleDictation(a);
-    processor.onaudioprocess(frame());
+    processor!.onaudioprocess!(frame());
     const first = toggleDictation(a);
     await toggleDictation(a);
     cancelDictation();
     await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
     release({ ok: true, status: 200, json: async () => ({ ok: true, text: "kept" }) });
     await first;
-    expect(a.target.paste).toHaveBeenCalledWith("kept ");
+    expect(a.target!.paste).toHaveBeenCalledWith("kept ");
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 });

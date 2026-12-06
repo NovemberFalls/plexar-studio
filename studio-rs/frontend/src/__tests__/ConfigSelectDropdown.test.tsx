@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ConfigSelect (NewSessionDialog) — the dropdown whose options could not be
  * selected.
@@ -69,7 +68,7 @@ describe("ConfigSelect — every option is reachable", () => {
     // dialog's overflow chain can clip it.
     expect(panel.closest("[data-testid]")).toBe(panel);
     expect(document.body.contains(panel)).toBe(true);
-    expect(trigger.parentElement.contains(panel)).toBe(false);
+    expect(trigger.parentElement!.contains(panel)).toBe(false);
   });
 
   it("stacks above the modal backdrop it is portalled out of", () => {
@@ -83,8 +82,8 @@ describe("ConfigSelect — every option is reachable", () => {
     const panelZ = Number(panel.style.zIndex);
     expect(panelZ).toBeGreaterThan(60);
     const scrim = document.querySelector('[aria-hidden="true"].fixed.inset-0');
-    expect(Number(scrim.style.zIndex)).toBeGreaterThan(60);
-    expect(panelZ).toBeGreaterThan(Number(scrim.style.zIndex));
+    expect(Number((scrim as HTMLElement).style.zIndex)).toBeGreaterThan(60);
+    expect(panelZ).toBeGreaterThan(Number((scrim as HTMLElement).style.zIndex));
   });
 
   it("bounds the panel height and scrolls when the option list is long", () => {
@@ -126,7 +125,7 @@ describe("ConfigSelect — direction follows available space", () => {
     // Same viewport, trigger low: 250 above, ~100 below -> up wins.
     const up = computeSelectPlacement(rect({ top: 260, bottom: 294 }), 400);
     expect(up.placement).toBe("up");
-    expect(up.style.bottom).toBeGreaterThan(0);
+    expect((up.style as { bottom?: number }).bottom).toBeGreaterThan(0);
   });
 });
 
@@ -150,9 +149,9 @@ describe("ConfigSelect — keyboard", () => {
   it("ArrowDown walks to the next option and Enter-equivalent click selects it", () => {
     const { onChange, trigger } = renderEffort();
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: EFFORT_OPTIONS[1].label }));
-    fireEvent.click(document.activeElement);
+    fireEvent.click(document.activeElement!);
     expect(onChange).toHaveBeenCalledWith(EFFORT_OPTIONS[1].id);
   });
 
@@ -165,7 +164,7 @@ describe("ConfigSelect — keyboard", () => {
     );
     const trigger = screen.getByRole("button", { name: "Effort" });
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByTestId("config-select-panel-effort")).not.toBeInTheDocument();
     expect(onCancel).not.toHaveBeenCalled();
   });

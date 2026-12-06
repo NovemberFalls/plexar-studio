@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Settings > Remote > "Machines this one controls": pair this Studio with another
  * machine's Studio (docs/studio-peers-v1.md), see each one's status, remove
@@ -9,12 +8,14 @@
  * every submit, so nothing typed is ever shown back. Every submit is awaited
  * and its failure rendered inline; there is no native dialog anywhere.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Monitor, TriangleAlert } from "lucide-react";
+import type { PeerEntry, PeerStatus } from "../../types/api";
+import type { PeerLive } from "../../hooks/usePeers";
 import usePeers, { refreshPeers, checkPeerStatus } from "../../hooks/usePeers";
 import { peersApi, describePeerStatus, accessPairError, parsePairingLink } from "../../utils/peers";
 
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
 const CARD = {
   borderRadius: 12,
@@ -36,7 +37,17 @@ const INPUT = {
   minWidth: 0,
 };
 
-function Button({ label, onClick, disabled, accent, danger, testId, type = "button" }) {
+interface ButtonProps {
+  label: string;
+  onClick?: () => void | Promise<unknown>;
+  disabled?: boolean;
+  accent?: boolean;
+  danger?: boolean;
+  testId?: string;
+  type?: "button" | "submit" | "reset";
+}
+
+function Button({ label, onClick, disabled, accent, danger, testId, type = "button" }: ButtonProps) {
   return (
     <button
       type={type}
@@ -63,7 +74,7 @@ function Button({ label, onClick, disabled, accent, danger, testId, type = "butt
   );
 }
 
-function InlineError({ text, testId }) {
+function InlineError({ text, testId }: { text?: string | null; testId?: string }) {
   if (!text) return null;
   return (
     <div role="alert" data-testid={testId} style={{ display: "flex", gap: 6, fontSize: 11, color: "var(--cc-error)", marginTop: 6 }}>
@@ -74,7 +85,7 @@ function InlineError({ text, testId }) {
 }
 
 /** One status line. Each reason has its own label, colour and remedy. */
-export function PeerStatusLine({ status }) {
+export function PeerStatusLine({ status }: { status: PeerStatus | null | undefined }) {
   const d = describePeerStatus(status);
   return (
     <div data-testid="peer-status" data-reason={d.reason || (d.ok ? "ok" : "checking")} style={{ fontSize: 11, lineHeight: 1.5 }}>
@@ -84,13 +95,13 @@ export function PeerStatusLine({ status }) {
   );
 }
 
-function AccessForm({ peer, onDone }) {
+function AccessForm({ peer, onDone }: { peer: PeerEntry; onDone: () => void }) {
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const submit = async (clear) => {
+  const submit = async (clear: boolean) => {
     const bad = clear ? "" : accessPairError(id, secret);
     if (bad || (!clear && !id.trim())) { setError(bad || "Give the client id and secret, or use Clear."); return; }
     setBusy(true);
@@ -100,7 +111,7 @@ function AccessForm({ peer, onDone }) {
     setBusy(false);
     setId("");
     setSecret("");
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { setError(r.error ?? ""); return; }
     await refreshPeers();
     await checkPeerStatus(peer.id);
     onDone();
@@ -114,7 +125,7 @@ function AccessForm({ peer, onDone }) {
       </div>
       <div style={{ display: "flex", gap: 6 }}>
         <Button label="Save token" accent onClick={() => submit(false)} disabled={busy} testId="peer-access-save" />
-        {peer.access_token_set && <Button label="Clear token" onClick={() => submit(true)} disabled={busy} testId="peer-access-clear" />}
+        {Boolean(peer.access_token_set) && <Button label="Clear token" onClick={() => submit(true)} disabled={busy} testId="peer-access-clear" />}
         <Button label="Cancel" onClick={onDone} disabled={busy} />
       </div>
       <InlineError text={error} testId="peer-access-error" />
@@ -122,18 +133,18 @@ function AccessForm({ peer, onDone }) {
   );
 }
 
-function RenameForm({ peer, onDone }) {
+function RenameForm({ peer, onDone }: { peer: PeerEntry; onDone: () => void }) {
   const [value, setValue] = useState(peer.label || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const save = async (e) => {
+  const save = async (e?: FormEvent) => {
     if (e) e.preventDefault();
     setBusy(true);
     setError("");
     const r = await peersApi.rename(peer.id, value.trim());
     setBusy(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { setError(r.error ?? ""); return; }
     await refreshPeers();
     onDone();
   };
@@ -159,7 +170,7 @@ function RenameForm({ peer, onDone }) {
   );
 }
 
-function PeerRow({ peer, live }) {
+function PeerRow({ peer, live }: { peer: PeerEntry; live: PeerLive | undefined }) {
   const [renameOpen, setRenameOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -171,7 +182,7 @@ function PeerRow({ peer, live }) {
     setError("");
     const r = await peersApi.remove(peer.id);
     setBusy(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { setError(r.error ?? ""); return; }
     setConfirmRemove(false);
     await refreshPeers();
   };
@@ -180,7 +191,7 @@ function PeerRow({ peer, live }) {
     <div data-testid={`peer-row-${peer.id}`} style={{ padding: "10px 0", borderBottom: "1px solid var(--cc-line)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{peer.label || peer.id}</span>
-        <span style={{ fontSize: 10, color: "var(--cc-muted)", fontFamily: "var(--font-mono, monospace)" }}>{peer.url}</span>
+        <span style={{ fontSize: 10, color: "var(--cc-muted)", fontFamily: "var(--font-mono, monospace)" }}>{String(peer.url ?? "")}</span>
         <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>
           {peer.access_token_set ? "Access token set" : "No Access token"}
         </span>
@@ -224,7 +235,7 @@ function AddPeerForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const onLink = (text) => {
+  const onLink = (text: string) => {
     setLink(text);
     if (!text.trim()) { setLinkError(""); setLinkOk(false); setLinkAccess(false); return; }
     const r = parsePairingLink(text);
@@ -236,7 +247,7 @@ function AddPeerForm() {
     setCode(r.code);
   };
 
-  const submit = async (e) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!url.trim() || !code.trim()) { setError("Paste the pairing link from the other computer's Settings > Remote, or enter its address and a pairing code by hand."); return; }
     const bad = accessPairError(cfId, cfSecret);
@@ -258,7 +269,7 @@ function AddPeerForm() {
     setLinkOk(false);
     if (!r.ok) {
       if (r.reason === "access_required" || r.reason === "access_refused") setAccessFailed(true);
-      setError(r.reason ? `${r.error}: ${describePeerStatus({ reason: r.reason }).remedy}` : r.error);
+      setError(r.reason ? `${r.error}: ${describePeerStatus({ reason: r.reason }).remedy}` : r.error ?? "");
       return;
     }
     setUrl("");
@@ -267,7 +278,8 @@ function AddPeerForm() {
     setLinkAccess(false);
     setAccessFailed(false);
     await refreshPeers();
-    if (r.data?.peer?.id) checkPeerStatus(r.data.peer.id);
+    const added = (r.data as { peer?: { id?: string } } | null)?.peer?.id;
+    if (added) checkPeerStatus(added);
   };
 
   const showFields = manual || linkOk || accessFailed;

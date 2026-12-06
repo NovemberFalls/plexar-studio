@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * LocalEnginePanel — the Reports ▸ Local engine tab, sourced from Plexar.
  *
@@ -31,10 +30,91 @@
  */
 
 import { useEffect, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { DASH, detailProse, fmtInt, isMissing, toPlexarRange } from "./format.ts";
 
-const CARD = {
+/** One Plexar report figure. */
+interface Figure {
+  key: string;
+  value?: unknown;
+  unit?: string | null;
+  source?: string | null;
+  note?: string | null;
+  window_exact?: boolean;
+}
+
+/** One time bucket of a Plexar timeseries; fields differ by source. */
+interface Bucket {
+  requests?: number | null;
+  errors?: number | null;
+  ttft_ms?: { p95?: number | null } | null;
+  tps_avg?: number | null;
+  kv_cache_pct?: { mean?: number | null } | null;
+}
+
+interface SeriesSpec {
+  key: string;
+  label: string;
+  kind: "count" | "gauge";
+  unit?: string;
+  pick: (b: Bucket) => number | null | undefined;
+}
+
+interface ReportsResponse {
+  available?: boolean;
+  reason?: string;
+  detail?: unknown;
+  figures?: Figure[];
+  engine_unknown?: { instances?: number } | null;
+}
+
+interface Instance {
+  id: string;
+  served_model_name?: string | null;
+  state?: string;
+  available?: boolean;
+  external?: boolean;
+  container?: string | null;
+  container_reason?: string | null;
+  reason?: string | null;
+  action?: string | null;
+  eta_seconds?: number | null;
+}
+
+interface InstancesResponse {
+  available?: boolean;
+  instances?: Instance[];
+}
+
+interface Gpu {
+  uuid?: string;
+  name?: string;
+  used_by_display?: boolean;
+  free_mb?: number | null;
+  total_mb?: number | null;
+}
+
+interface GpusResponse {
+  available?: boolean;
+  gpus?: Gpu[];
+}
+
+interface SeriesResponse {
+  available?: boolean;
+  truncated?: boolean;
+  series?: Record<string, { buckets?: Bucket[]; window_exact?: boolean } | undefined>;
+}
+
+interface Snapshot {
+  status: "loading" | "ready";
+  reports: ReportsResponse | null;
+  instances: InstancesResponse | null;
+  gpus: GpusResponse | null;
+  series: SeriesResponse | null;
+}
+
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -45,7 +125,7 @@ const CARD = {
 };
 
 /** Human wording for each source, shown once per group rather than per row. */
-const SOURCE_META = {
+const SOURCE_META: Record<string, { label: string; blurb: string | null }> = {
   "gateway-requests": {
     label: "Gateway requests",
     blurb: "What consumers experienced. Exact, and honours the selected range.",
@@ -71,26 +151,26 @@ const SERVABLE = new Set(["serving", "degraded"]);
  *   gauge — a line. A null BREAKS the line into a gap, because "nothing was
  *           measured" must not slope through the axis as if it were low.
  */
-const SERIES_SPECS = {
+const SERIES_SPECS: Record<string, SeriesSpec[]> = {
   "gateway-requests": [
-    { key: "requests", label: "Requests", kind: "count", pick: (b) => b.requests },
-    { key: "errors", label: "Errors", kind: "count", pick: (b) => b.errors },
+    { key: "requests", label: "Requests", kind: "count", pick: (b: Bucket) => b.requests },
+    { key: "errors", label: "Errors", kind: "count", pick: (b: Bucket) => b.errors },
     {
       key: "ttft_p95",
       label: "TTFT p95",
       kind: "gauge",
       unit: "ms",
-      pick: (b) => b.ttft_ms?.p95 ?? null,
+      pick: (b: Bucket) => b.ttft_ms?.p95 ?? null,
     },
   ],
   "vllm-prometheus": [
-    { key: "tps_avg", label: "Tokens/sec", kind: "gauge", pick: (b) => b.tps_avg },
+    { key: "tps_avg", label: "Tokens/sec", kind: "gauge", pick: (b: Bucket) => b.tps_avg },
     {
       key: "kv",
       label: "KV cache",
       kind: "gauge",
       unit: "%",
-      pick: (b) => b.kv_cache_pct?.mean ?? null,
+      pick: (b: Bucket) => b.kv_cache_pct?.mean ?? null,
     },
   ],
 };
@@ -106,19 +186,19 @@ const CHART_H = 34;
  * only pays off if the renderer honours the difference, which is the entire
  * job of the null handling below.
  */
-function MiniChart({ spec, buckets }) {
+function MiniChart({ spec, buckets }: { spec: SeriesSpec; buckets: Bucket[] }) {
   const values = buckets.map(spec.pick);
-  const known = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  const known = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
   if (known.length === 0) return null;
 
   const max = Math.max(...known, spec.kind === "count" ? 1 : 0) || 1;
   const n = values.length;
-  const x = (i) => (n === 1 ? 0 : (i / (n - 1)) * CHART_W);
-  const y = (v) => CHART_H - (v / max) * (CHART_H - 2) - 1;
+  const x = (i: number): number => (n === 1 ? 0 : (i / (n - 1)) * CHART_W);
+  const y = (v: number): number => CHART_H - (v / max) * (CHART_H - 2) - 1;
 
   // Contiguous runs of measured points. A gap between runs is a gap on screen.
-  const runs = [];
-  let run = [];
+  const runs: [number, number][][] = [];
+  let run: [number, number][] = [];
   values.forEach((v, i) => {
     if (typeof v === "number" && Number.isFinite(v)) {
       run.push([x(i), y(v)]);
@@ -190,7 +270,8 @@ function MiniChart({ spec, buckets }) {
   );
 }
 
-function StatePill({ state, available }) {
+function StatePill({ state, available }: { state?: string; available?: boolean }) {
+  state = state ?? "";
   const tone = SERVABLE.has(state)
     ? "var(--cc-idle)"
     : state === "loading"
@@ -216,7 +297,7 @@ function StatePill({ state, available }) {
   );
 }
 
-function Row({ label, value, hint }) {
+function Row({ label, value, hint }: { label: ReactNode; value: ReactNode; hint?: string }) {
   return (
     <div
       style={{
@@ -238,7 +319,7 @@ function Row({ label, value, hint }) {
 }
 
 /** A figure's value, respecting the never-fabricate-a-zero rule. */
-function figureValue(f) {
+function figureValue(f: Figure): string {
   if (isMissing(f.value)) return DASH;
   if (typeof f.value === "number") {
     return f.unit ? `${fmtInt(f.value)} ${f.unit}` : fmtInt(f.value);
@@ -254,13 +335,13 @@ function figureValue(f) {
  * fix the one thing demonstrably working. Same rule the model picker already
  * follows for 401 vs 403.
  */
-const UNAVAILABLE_TITLES = {
+const UNAVAILABLE_TITLES: Record<string, string> = {
   forbidden: "This key cannot read engine history",
   unauthorized: "Plexar did not accept the credential",
   bad_range: "Plexar refused that range",
 };
 
-const UNAVAILABLE_ACTIONS = {
+const UNAVAILABLE_ACTIONS: Record<string, string> = {
   unreachable:
     "Local-engine reporting comes from Plexar. If it is running, check COCKPIT_PLEXAR_URL.",
   forbidden:
@@ -269,7 +350,7 @@ const UNAVAILABLE_ACTIONS = {
   bad_response: "Something answered on Plexar's address but did not speak its protocol.",
 };
 
-function Unavailable({ title, reason, action }) {
+function Unavailable({ title, reason, action }: { title: string; reason: string; action?: string }) {
   return (
     <div style={{ ...CARD, padding: 18, maxWidth: 640 }}>
       <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)", marginBottom: 8 }}>
@@ -287,23 +368,23 @@ function Unavailable({ title, reason, action }) {
   );
 }
 
-export default function LocalEnginePanel({ range }) {
+export default function LocalEnginePanel({ range }: { range: string }) {
   // ONE state object, written once per load. Separate useStates meant the
   // effect touched React state before its first await, which is a cascading
   // render — and a partially-updated set of three panels is a worse thing to
   // render than a slightly stale complete one.
-  const [snap, setSnap] = useState({
+  const [snap, setSnap] = useState<Snapshot>({
     status: "loading", reports: null, instances: null, gpus: null, series: null,
   });
 
   useEffect(() => {
     let cancelled = false;
 
-    const get = async (url) => {
+    const get = async <T,>(url: string): Promise<T | null> => {
       try {
         const res = await fetch(url);
         if (!res.ok) return null;
-        return await res.json();
+        return (await res.json()) as T;
       } catch {
         return null;
       }
@@ -311,13 +392,13 @@ export default function LocalEnginePanel({ range }) {
 
     (async () => {
       const [reports, instances, gpus, series] = await Promise.all([
-        get(`/api/local/plexar-vllm/reports?range=${toPlexarRange(range)}`),
-        get("/api/local/plexar-vllm/instances"),
-        get("/api/local/plexar-vllm/gpus"),
+        get<ReportsResponse>(`/api/local/plexar-vllm/reports?range=${toPlexarRange(range)}`),
+        get<InstancesResponse>("/api/local/plexar-vllm/instances"),
+        get<GpusResponse>("/api/local/plexar-vllm/gpus"),
         // No `bucket`: Plexar derives it from the range and owns the rule that
         // refuses a series it would have to truncate. Choosing one here would
         // mean re-deriving that rule on the client, badly.
-        get(`/api/local/plexar-vllm/timeseries?range=${toPlexarRange(range)}`),
+        get<SeriesResponse>(`/api/local/plexar-vllm/timeseries?range=${toPlexarRange(range)}`),
       ]);
       // A range change that resolves after unmount (or after a newer range)
       // must not overwrite what is on screen.
@@ -345,18 +426,18 @@ export default function LocalEnginePanel({ range }) {
   if (reports?.available !== true) {
     return (
       <Unavailable
-        title={UNAVAILABLE_TITLES[reports?.reason] || "No local engine history"}
+        title={(reports?.reason ? UNAVAILABLE_TITLES[reports.reason] : undefined) || "No local engine history"}
         reason={
           detailProse(reports?.detail) ||
           "Plexar is not answering, so there is no local-engine history to show."
         }
-        action={UNAVAILABLE_ACTIONS[reports?.reason] || UNAVAILABLE_ACTIONS.unreachable}
+        action={(reports?.reason ? UNAVAILABLE_ACTIONS[reports.reason] : undefined) || UNAVAILABLE_ACTIONS.unreachable}
       />
     );
   }
 
   const figures = reports.figures || [];
-  const groups = {};
+  const groups: Record<string, Figure[]> = {};
   for (const f of figures) {
     const key = f.source || "unknown";
     (groups[key] = groups[key] || []).push(f);
@@ -365,7 +446,7 @@ export default function LocalEnginePanel({ range }) {
   // History, keyed by the SAME source names as the figures — that is what lets
   // a chart sit under the totals it belongs to without either being restated
   // in the other's terms.
-  const seriesBySource = (series?.available === true && series.series) || {};
+  const seriesBySource: NonNullable<SeriesResponse["series"]> = (series?.available === true && series.series) || {};
 
   // A source can have history without a summary figure (or the reverse), so
   // the card list is the union. Driving it from `figures` alone would silently
@@ -441,7 +522,7 @@ export default function LocalEnginePanel({ range }) {
       {/* Figures, grouped by source. Never merged into one column. */}
       {sources.map((source) => {
         const rows = groups[source] || [];
-        const meta = SOURCE_META[source] || { label: source, blurb: null };
+        const meta = (source in SOURCE_META ? SOURCE_META[source] : undefined) || { label: source, blurb: null };
         const buckets = seriesBySource[source]?.buckets || [];
         const specs = SERIES_SPECS[source] || [];
         return (
@@ -503,14 +584,14 @@ export default function LocalEnginePanel({ range }) {
           >
             GPUs
           </div>
-          {gpus.gpus.map((g) => (
+          {(gpus.gpus || []).map((g) => (
             <Row
               key={g.uuid}
               label={`${g.name}${g.used_by_display ? " · drives a display" : ""}`}
               value={
                 isMissing(g.free_mb) || isMissing(g.total_mb)
                   ? DASH
-                  : `${fmtInt(Math.round(g.free_mb))} / ${fmtInt(Math.round(g.total_mb))} MB free`
+                  : `${fmtInt(Math.round(Number(g.free_mb)))} / ${fmtInt(Math.round(Number(g.total_mb)))} MB free`
               }
             />
           ))}

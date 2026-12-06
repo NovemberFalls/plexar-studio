@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the Sidebar resources footer (web/frontend/src/components/Sidebar.jsx).
  *
@@ -13,7 +12,7 @@
  */
 
 import React from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import Sidebar from "../components/Sidebar.tsx";
@@ -51,14 +50,14 @@ describe("Sidebar — resources footer external links", () => {
     fireEvent.click(screen.getByText("Support"));
 
     expect(fetch).toHaveBeenCalledTimes(1);
-    const [path, opts] = fetch.mock.calls[0];
+    const [path, opts] = (fetch as unknown as Mock).mock.calls[0];
     expect(path).toBe("/api/open-url");
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body)).toEqual({ url: "https://desk.boord-its.com" });
   });
 
   it("Support falls back to window.open when the POST fails", async () => {
-    fetch.mockImplementation(() => Promise.reject(new Error("backend down")));
+    (fetch as unknown as Mock).mockImplementation(() => Promise.reject(new Error("backend down")));
     renderSidebar();
     fireEvent.click(screen.getByText("Support"));
 

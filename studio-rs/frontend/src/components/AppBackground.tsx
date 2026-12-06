@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * AppBackground: one user-chosen image behind the whole window.
  *
@@ -20,9 +19,17 @@ import { setBackgroundInfo } from "../hooks/backgroundInfo";
 const noop = () => {};
 const BACKGROUND_EVENT = "plexar-background-changed";
 
-function normalizeBackground(raw) {
-  const b = raw && typeof raw === "object" ? raw : {};
-  const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) && v !== null && v !== ""
+interface BackgroundSettings {
+  enabled: boolean;
+  dim: number;
+  blur: number;
+  paneOpacity: number;
+  speed: number;
+}
+
+function normalizeBackground(raw: unknown): BackgroundSettings {
+  const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const num = (v: unknown, lo: number, hi: number, d: number): number => (Number.isFinite(Number(v)) && v !== null && v !== ""
     ? Math.max(lo, Math.min(hi, Number(v))) : d);
   return {
     enabled: b.enabled === true,
@@ -39,9 +46,17 @@ const MAX_CANVAS_SIDE = 2560;
 // Plays an animated image on a canvas so its speed can be changed (a browser
 // cannot retime a GIF shown through CSS). Reports whether the image animates;
 // when it does not, or decoding fails, the parent keeps the CSS background.
-function AnimatedCanvas({ src, type, speed, blur, onResult }) {
-  const canvasRef = useRef(null);
-  const decoderRef = useRef(null);
+interface AnimatedCanvasProps {
+  src: string;
+  type: string;
+  speed: number;
+  blur: number;
+  onResult: (ok: boolean) => void;
+}
+
+function AnimatedCanvas({ src, type, speed, blur, onResult }: AnimatedCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const decoderRef = useRef<ImageDecoder | null>(null);
   const speedRef = useRef(speed);
   const [animated, setAnimated] = useState(false);
   useEffect(() => { speedRef.current = speed; }, [speed]);
@@ -87,11 +102,11 @@ function AnimatedCanvas({ src, type, speed, blur, onResult }) {
     const ctx = canvas.getContext("2d");
     if (!ctx) { onResult(false); return undefined; }
     let cancelled = false;
-    const count = decoder.tracks.selectedTrack.frameCount;
+    const count = decoder.tracks.selectedTrack?.frameCount ?? 1;
     const durations = new Array(count).fill(100);   // ms, learned as frames decode
     let shown = -1;        // frame on the canvas
     let target = 0;        // frame that should be showing now
-    let held = null;       // { index, image }: decoded ahead, not yet drawn
+    let held: { index: number; image: VideoFrame } | null = null;       // { index, image }: decoded ahead, not yet drawn
     let inflight = false;  // at most one decode at a time
 
     const size = () => {
@@ -101,11 +116,11 @@ function AnimatedCanvas({ src, type, speed, blur, onResult }) {
       canvas.width = Math.max(1, Math.round(w * scale));
       canvas.height = Math.max(1, Math.round(h * scale));
     };
-    const paint = (image) => {
+    const paint = (image: VideoFrame) => {
       const r = coverRect(image.displayWidth, image.displayHeight, canvas.width, canvas.height);
       ctx.drawImage(image, r.dx, r.dy, r.dw, r.dh);
     };
-    const fail = (err) => {
+    const fail = (err: unknown) => {
       if (cancelled) return;
       cancelled = true;
       console.warn("Animated background stopped, using the still image", err);
@@ -129,7 +144,7 @@ function AnimatedCanvas({ src, type, speed, blur, onResult }) {
       inflight = true;
       decoder.decode({ frameIndex: want }).then(({ image }) => {
         inflight = false;
-        durations[want] = frameDurationMs(image.duration);
+        durations[want] = frameDurationMs(image.duration ?? 0);
         if (cancelled) { image.close(); return; }
         if (held) held.image.close();
         held = { index: want, image };
@@ -148,13 +163,13 @@ function AnimatedCanvas({ src, type, speed, blur, onResult }) {
     pump();
 
     let progressMs = 0;
-    let lastTick = null;
-    let timer = null;
+    let lastTick: number | null = null;
+    let timer: number | ReturnType<typeof setTimeout> | null = null;
     const hasRaf = typeof requestAnimationFrame === "function";
     const schedule = () => {
       timer = hasRaf ? requestAnimationFrame(tick) : setTimeout(() => tick(performance.now()), 16);
     };
-    function tick(now) {
+    function tick(now: number) {
       if (cancelled) return;
       if (document.hidden || lastTick === null) {
         lastTick = document.hidden ? null : now;
@@ -178,7 +193,7 @@ function AnimatedCanvas({ src, type, speed, blur, onResult }) {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      if (hasRaf) cancelAnimationFrame(timer); else clearTimeout(timer);
+      if (timer !== null) { if (hasRaf) cancelAnimationFrame(timer as number); else clearTimeout(timer as ReturnType<typeof setTimeout>); }
       window.removeEventListener("resize", redraw);
       document.removeEventListener("visibilitychange", onVisible);
       if (held) { held.image.close(); held = null; }
@@ -209,10 +224,10 @@ export default function AppBackground() {
   // Tolerate a context without the background API (tests mock useTheme narrowly).
   const setBackgroundConfig = theme.setBackgroundConfig || noop;
   const setBackgroundImageSet = theme.setBackgroundImageSet || noop;
-  const [meta, setMeta] = useState({ set: false, version: null, type: null });
+  const [meta, setMeta] = useState<{ set: boolean; version: string | null; type: string | null }>({ set: false, version: null, type: null });
   // The decode verdict belongs to one image in one shown state; a new image or a
   // hidden layer makes it stale without any reset.
-  const [verdict, setVerdict] = useState({ key: null, ok: null });
+  const [verdict, setVerdict] = useState<{ key: string | null; ok: boolean | null }>({ key: null, ok: null });
 
   useEffect(() => {
     let cancelled = false;
@@ -255,9 +270,9 @@ export default function AppBackground() {
   const stillOnly = verdict.key === verdictKey && verdict.ok === false;
   const animatedOk = verdict.key === verdictKey && verdict.ok === true;
   useEffect(() => { setBackgroundInfo({ animated: null }); }, [verdictKey]);
-  const canAnimate = show && !stillOnly && ANIMATED_TYPES.includes(meta.type)
+  const canAnimate = show && !stillOnly && meta.type !== null && ANIMATED_TYPES.includes(meta.type)
     && typeof ImageDecoder !== "undefined";
-  const onResult = (ok) => {
+  const onResult = (ok: boolean) => {
     setVerdict({ key: verdictKey, ok });
     setBackgroundInfo({ animated: ok });
   };
@@ -274,7 +289,7 @@ export default function AppBackground() {
         <AnimatedCanvas
           key={src}
           src={src}
-          type={meta.type}
+          type={meta.type as string}
           speed={backgroundConfig.speed ?? 1}
           blur={blur}
           onResult={onResult}

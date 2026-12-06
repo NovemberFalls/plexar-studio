@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- rateCell, relativeStamp
    and sortModels are pure display helpers for this one page, exported only so the
    test suite can pin the null-vs-zero-vs-fallback rules directly. Same precedent
@@ -41,23 +40,23 @@
  * already on screen while surfacing the error.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { fmtCost, fmtSinceDate, isMissing, DASH } from "../reports/format.ts";
 
 // ── tokens / shared style fragments (mirrors ProvidersSettings) ──
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const WARN = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -65,7 +64,7 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-const TH = {
+const TH: CSSProperties = {
   ...LABEL,
   textAlign: "left",
   padding: "0 10px 8px",
@@ -73,7 +72,7 @@ const TH = {
   whiteSpace: "nowrap",
 };
 
-const TD = {
+const TD: CSSProperties = {
   fontSize: 12,
   padding: "7px 10px",
   borderBottom: "1px solid var(--cc-line)",
@@ -93,7 +92,35 @@ const RATE_COLUMNS = [
  * Source vocabulary. `default` is the fallback tier and the only one tinted as a
  * warning — the other two are published figures.
  */
-const SOURCE_META = {
+interface SourceMeta {
+  label: string;
+  token: string;
+  title: string;
+}
+
+/** One row of GET /api/pricing `models`. */
+export interface PricingRow {
+  provider?: string;
+  model?: string;
+  source?: string;
+  effective_from?: string | number | null;
+  input_per_mtok?: number | null;
+  output_per_mtok?: number | null;
+  cache_read_per_mtok?: number | null;
+  cache_write_per_mtok?: number | null;
+  [extra: string]: unknown;
+}
+
+/** GET /api/pricing (and POST /api/pricing/refresh) body. */
+interface PricingData {
+  models?: PricingRow[];
+  refresh_hours?: number | null;
+  last_refresh?: { openrouter?: string | null; json?: string | null } | null;
+  next_refresh?: string | null;
+  [extra: string]: unknown;
+}
+
+const SOURCE_META: Record<string, SourceMeta> = {
   openrouter: { label: "openrouter", token: "var(--cc-fn)", title: "Fetched from OpenRouter's published prices" },
   pricing_models: {
     label: "bundled",
@@ -108,23 +135,23 @@ const SOURCE_META = {
 };
 
 /** `pricing_models.json` arrives with its extension; the key does not. */
-function sourceMeta(source) {
+function sourceMeta(source: unknown): SourceMeta {
   const key = typeof source === "string" ? source.replace(/\.json$/, "") : "";
   return (
     SOURCE_META[key] || {
-      label: source || "unknown",
+      label: typeof source === "string" && source ? source : "unknown",
       token: "var(--cc-dim)",
       title: "Plexar Studio does not recognise this price source",
     }
   );
 }
 
-function isFallback(source) {
+function isFallback(source: unknown): boolean {
   return sourceMeta(source).token === WARN;
 }
 
 /** Provider families get distinct tints so real-money rows read apart from free ones. */
-const PROVIDER_TOKENS = {
+const PROVIDER_TOKENS: Record<string, string> = {
   anthropic: "var(--cc-macro)",
   openrouter: "var(--cc-fn)",
   local: "var(--cc-idle)",
@@ -133,14 +160,24 @@ const PROVIDER_TOKENS = {
   ollama: "var(--cc-idle)",
 };
 
-function providerToken(provider) {
+function providerToken(provider: unknown): string {
   const key = typeof provider === "string" ? provider.toLowerCase() : "";
   return PROVIDER_TOKENS[key] || "var(--cc-dim)";
 }
 
 // ── primitives ────────────────────────────────────────────
 
-function Badge({ children, token = "var(--cc-dim)", title, testId }) {
+function Badge({
+  children,
+  token = "var(--cc-dim)",
+  title,
+  testId,
+}: {
+  children?: ReactNode;
+  token?: string;
+  title?: string;
+  testId?: string;
+}) {
   return (
     <span
       data-testid={testId}
@@ -167,7 +204,17 @@ function Badge({ children, token = "var(--cc-dim)", title, testId }) {
 }
 
 /** Inline callout. `role="note"` — advisory, not an error. */
-function Callout({ token = "var(--cc-accent)", icon: Icon = TriangleAlert, children, testId }) {
+function Callout({
+  token = "var(--cc-accent)",
+  icon: Icon = TriangleAlert,
+  children,
+  testId,
+}: {
+  token?: string;
+  icon?: ComponentType<{ size?: number; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+  children?: ReactNode;
+  testId?: string;
+}) {
   return (
     <div
       data-testid={testId}
@@ -192,7 +239,7 @@ function Callout({ token = "var(--cc-accent)", icon: Icon = TriangleAlert, child
   );
 }
 
-function ErrorBox({ children, testId }) {
+function ErrorBox({ children, testId }: { children?: ReactNode; testId?: string }) {
   return (
     <div
       role="alert"
@@ -217,7 +264,7 @@ function ErrorBox({ children, testId }) {
   );
 }
 
-function RefreshButton({ busy, onClick }) {
+function RefreshButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -262,7 +309,7 @@ function RefreshButton({ busy, onClick }) {
  * Sub-cent rates get four decimals: fmtCost's two would render a genuine
  * $0.0004/Mtok as "$0.00", which is the same lie as showing a null as zero.
  */
-export function rateCell(value) {
+export function rateCell(value: unknown) {
   if (isMissing(value)) {
     return {
       text: "unknown",
@@ -290,7 +337,7 @@ const DAY = 24 * HOUR;
  * "4 minutes ago" / "in 2 hours" — a coarse relative stamp for the refresh line.
  * Unparseable or absent → null, so callers say "never" rather than "Invalid Date".
  */
-export function relativeStamp(iso, now = Date.now()) {
+export function relativeStamp(iso: unknown, now: number = Date.now()): string | null {
   const t = Date.parse(typeof iso === "string" ? iso : "");
   if (!Number.isFinite(t)) return null;
   const diff = t - now;
@@ -312,8 +359,8 @@ export function relativeStamp(iso, now = Date.now()) {
 }
 
 /** Sort by provider, then model — both case-insensitively, both stable. */
-export function sortModels(models) {
-  const rows = Array.isArray(models) ? models.slice() : [];
+export function sortModels(models: unknown): PricingRow[] {
+  const rows: PricingRow[] = Array.isArray(models) ? (models as PricingRow[]).slice() : [];
   rows.sort((a, b) => {
     const p = String(a?.provider || "").localeCompare(String(b?.provider || ""));
     if (p !== 0) return p;
@@ -324,7 +371,7 @@ export function sortModels(models) {
 
 // ── rows ──────────────────────────────────────────────────
 
-function ModelRow({ row }) {
+function ModelRow({ row }: { row: PricingRow }) {
   const model = row?.model || "unnamed model";
   const fallback = isFallback(row?.source);
   const source = sourceMeta(row?.source);
@@ -367,10 +414,10 @@ function ModelRow({ row }) {
 // ── page ──────────────────────────────────────────────────
 
 export default function PricingSettings() {
-  const [data, setData] = useState(null); // null until the first read resolves
+  const [data, setData] = useState<PricingData | null>(null); // null until the first read resolves
   const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState(null); // blocks the table
-  const [refreshError, setRefreshError] = useState(null); // keeps the table
+  const [fetchError, setFetchError] = useState<string | null>(null); // blocks the table
+  const [refreshError, setRefreshError] = useState<string | null>(null); // keeps the table
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
@@ -383,10 +430,10 @@ export default function PricingSettings() {
         );
         return;
       }
-      setData(await res.json());
+      setData((await res.json()) as PricingData);
       setFetchError(null);
     } catch (err) {
-      setFetchError(`Could not reach Plexar Studio's server: ${err.message}`);
+      setFetchError(`Could not reach Plexar Studio's server: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLoading(false);
     }
@@ -403,7 +450,7 @@ export default function PricingSettings() {
     setRefreshError(null);
     try {
       const res = await fetch("/api/pricing/refresh", { method: "POST" });
-      const body = await res.json().catch(() => null);
+      const body = (await res.json().catch(() => null)) as (PricingData & { error?: string }) | null;
       if (!res.ok || !body) {
         // Never fake success — a failed refresh leaves the previous table in place.
         setRefreshError(
@@ -416,7 +463,7 @@ export default function PricingSettings() {
       setFetchError(null);
     } catch (err) {
       setRefreshError(
-        `The refresh could not reach OpenRouter or Plexar Studio's server: ${err.message}. ` +
+        `The refresh could not reach OpenRouter or Plexar Studio's server: ${err instanceof Error ? err.message : String(err)}. ` +
           "The prices below are unchanged."
       );
     } finally {

@@ -1,11 +1,11 @@
-// @ts-nocheck
+import type { LucideIcon } from "lucide-react";
 import { LayoutGrid, FolderOpen, List, Cpu, ChartColumn, MessageSquare, ListChecks, Settings } from "lucide-react";
 import { LogoMark } from "../ActivityRail";
 
 // This list is RAIL ITEMS, and ONE of them is not a destination: PROJECTS
 // toggles the drawer (see isActive below) rather than replacing the content
 // area. Everything else, CHAT and TASKS included, is a real section.
-const SECTIONS = [
+const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "work", label: "WORK", icon: LayoutGrid },
   { id: "projects", label: "PROJECTS", icon: FolderOpen },
   { id: "chat", label: "CHAT", icon: MessageSquare },
@@ -19,7 +19,7 @@ const SECTIONS = [
  *  it meant "predicted wait has reached the spill trigger", and there is no
  *  trigger any more. The map is left as the ONLY list of states this dot can
  *  show, so an unknown status renders no dot rather than a stale colour. */
-const ENGINE_STATUS_COLOR = {
+const ENGINE_STATUS_COLOR: Record<string, string> = {
   serving: "var(--cc-ok)",
   down: "var(--cc-error)",
 };
@@ -29,10 +29,20 @@ const ENGINE_STATUS_COLOR = {
  *  top-right spot as `statusDot`, styled the same way (small, glowing,
  *  currentColor), just carrying a number instead of a bare dot. Omitted
  *  (hidden) rather than shown as 0, same honesty rule as `statusDot`. */
-function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }) {
+interface RailItemProps {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  active: boolean;
+  onClick?: (id: string) => void;
+  statusDot?: string | null;
+  badge?: number | null;
+}
+
+function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: RailItemProps) {
   return (
     <button
-      onClick={() => onClick(id)}
+      onClick={() => onClick?.(id)}
       title={label}
       aria-label={label}
       aria-current={active ? "page" : undefined}
@@ -108,7 +118,16 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }) 
  * the bottom, and a user avatar. Presentational only — all state and
  * navigation live in the parent (App.jsx).
  */
-export default function Rail({ activeSection, onSelectSection, engineStatus, tasksBadge = null, user, projectsDrawerOpen = false }) {
+interface RailProps {
+  activeSection?: string;
+  onSelectSection?: (id: string) => void;
+  engineStatus?: string | null;
+  tasksBadge?: number | null;
+  user?: { name?: string | null } | null;
+  projectsDrawerOpen?: boolean;
+}
+
+export default function Rail({ activeSection, onSelectSection, engineStatus, tasksBadge = null, user, projectsDrawerOpen = false }: RailProps) {
   const initial = user?.name ? user.name.trim().charAt(0).toUpperCase() || "?" : "?";
   // PROJECTS is a DRAWER toggle, not a destination — it overlays Workspace
   // rather than replacing the content area, so `activeSection` never becomes
@@ -116,7 +135,7 @@ export default function Rail({ activeSection, onSelectSection, engineStatus, tas
   // just fall out of the activeSection comparison below. Two items can therefore
   // be lit at once (e.g. WORK + PROJECTS), and that is correct: you are in
   // Workspace with the tree open.
-  const isActive = (id) => (id === "projects" ? Boolean(projectsDrawerOpen) : activeSection === id);
+  const isActive = (id: string) => (id === "projects" ? Boolean(projectsDrawerOpen) : activeSection === id);
 
   return (
     <div

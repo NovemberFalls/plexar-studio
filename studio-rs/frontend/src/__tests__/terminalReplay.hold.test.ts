@@ -1,16 +1,15 @@
-// @ts-nocheck
 import { describe, it, expect, vi } from "vitest";
 import { consumeReplayFrame, createReplayCursor, createReplayHold, REPLAY_HOLD_MAX_MS } from "../utils/terminalReplay";
 
 // Owner, 2026-11-22: changing pages made every terminal run its history from the
 // top down. A full replay is now buffered out of sight and shown at the bottom.
 
-const frame = (o) => JSON.stringify(o);
+const frame = (o: unknown) => JSON.stringify(o);
 
 function rig() {
-  const log = [];
+  const log: string[] = [];
   let pending = "";
-  let timerFn = null;
+  let timerFn: (() => void) | null = null;
   const hold = createReplayHold({
     hide: () => log.push("hide"),
     show: () => log.push("show"),
@@ -20,18 +19,18 @@ function rig() {
     setTimer: (fn, ms) => { timerFn = fn; log.push(`timer:${ms}`); return 1; },
     clearTimer: () => { timerFn = null; },
   });
-  return { hold, log, add: (d) => { pending += d; }, fire: () => timerFn?.() };
+  return { hold, log, add: (d: unknown) => { pending += d; }, fire: () => timerFn?.() };
 }
 
 describe("consumeReplayFrame begin/end", () => {
   it("reports a fresh view and a replacement snapshot as full, a reconnect delta as not", () => {
-    const seen = [];
-    const h = { reset: vi.fn(), enqueue: vi.fn(), warning: vi.fn(), begin: (b) => seen.push(b.full), end: () => seen.push("end") };
+    const seen: unknown[] = [];
+    const h = { reset: vi.fn(), enqueue: vi.fn(), warning: vi.fn(), begin: (b: { full: boolean }) => seen.push(b.full), end: () => seen.push("end") };
     const fresh = createReplayCursor();
-    consumeReplayFrame(frame({ type: "replay_start", reset: false }), fresh, h);
-    consumeReplayFrame(frame({ type: "replay_end", seq: 5 }), fresh, h);
-    consumeReplayFrame(frame({ type: "replay_start", reset: false }), fresh, h); // reconnect, cursor at 5
-    consumeReplayFrame(frame({ type: "replay_start", reset: true }), fresh, h);
+    consumeReplayFrame(frame({ type: "replay_start", reset: false }), fresh, h as never);
+    consumeReplayFrame(frame({ type: "replay_end", seq: 5 }), fresh, h as never);
+    consumeReplayFrame(frame({ type: "replay_start", reset: false }), fresh, h as never); // reconnect, cursor at 5
+    consumeReplayFrame(frame({ type: "replay_start", reset: true }), fresh, h as never);
     expect(seen).toEqual([true, "end", false, true]);
   });
 

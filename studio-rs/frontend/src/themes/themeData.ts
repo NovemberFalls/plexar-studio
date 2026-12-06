@@ -1,11 +1,30 @@
-// @ts-nocheck
 /**
  * Plexar Studio — Theme Data
  * Two palettes: Visual Assist Night (default) and Plexar Studio Blue.
  * Drives the `--cc-*` design-token custom properties consumed by index.css.
  */
 
-export const THEMES = {
+export interface Theme {
+  id: string; label: string; group: string;
+  bg: string; bg2: string; surface: string; elev: string; term: string;
+  border: string; line: string;
+  fg: string; dim: string; muted: string;
+  accent: string;
+  fn: string; type: string; ok: string; macro: string; num: string;
+  working: string; thinking: string; waiting: string; idle: string; error: string;
+}
+export type TokenOverrides = Record<string, string>;
+export interface UserPalette { base: string; overrides: TokenOverrides }
+export type UserPalettes = Record<string, UserPalette>;
+export interface ThemeApplyOptions {
+  accent?: string | null;
+  glowEnabled?: boolean;
+  glowStrength?: number;
+  tokenOverrides?: unknown;
+  background?: { active?: boolean; paneOpacity?: unknown } | null;
+}
+
+export const THEMES: Record<string, Theme> = {
   "va-night": {
     id: "va-night", label: "Visual Assist Night", group: "dark",
     bg: "#1a1a1a", bg2: "#151515", surface: "#212121", elev: "#262626", term: "#181818",
@@ -31,7 +50,7 @@ export const THEMES = {
  * exported so the tokens settings page and the sanitizers share one list —
  * anything not in here is ignored on read and never written to the DOM.
  */
-export const OVERRIDABLE_TOKENS = [
+export const OVERRIDABLE_TOKENS: string[] = [
   "--cc-bg", "--cc-bg2", "--cc-surface", "--cc-elev", "--cc-term",
   "--cc-border", "--cc-line", "--cc-accent",
   "--cc-fg", "--cc-dim", "--cc-muted", "--cc-fn",
@@ -67,11 +86,11 @@ export const TOKEN_GROUPS = [
   },
 ];
 
-const TOKEN_SET = new Set(OVERRIDABLE_TOKENS);
+const TOKEN_SET = new Set<string>(OVERRIDABLE_TOKENS);
 
 /** Drops unknown token names and non-string values. Never throws. */
-function sanitizeOverrides(raw) {
-  const out = {};
+function sanitizeOverrides(raw: unknown): TokenOverrides {
+  const out: TokenOverrides = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const [k, v] of Object.entries(raw)) {
     if (TOKEN_SET.has(k) && typeof v === "string") out[k] = v;
@@ -80,15 +99,16 @@ function sanitizeOverrides(raw) {
 }
 
 /** Drops malformed palettes and sanitizes each palette's override map. */
-function sanitizePalettes(raw) {
-  const out = {};
+function sanitizePalettes(raw: unknown): UserPalettes {
+  const out: UserPalettes = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const [name, entry] of Object.entries(raw)) {
     if (!name || typeof name !== "string") continue;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const e = entry as { base?: unknown; overrides?: unknown };
     out[name] = {
-      base: typeof entry.base === "string" ? entry.base : DEFAULT_THEME_ID,
-      overrides: sanitizeOverrides(entry.overrides),
+      base: typeof e.base === "string" ? e.base : DEFAULT_THEME_ID,
+      overrides: sanitizeOverrides(e.overrides),
     };
   }
   return out;
@@ -106,45 +126,45 @@ const USER_PALETTES_KEY = "cockpit-user-palettes";
 const DEFAULT_THEME_ID = "va-night";
 const DEFAULT_GLOW_SIZE = 30;
 
-export function getTheme(id) {
+export function getTheme(id: string): Theme | null {
   return THEMES[id] || null;
 }
 
-export function listThemes() {
+export function listThemes(): { id: string; label: string; group: string }[] {
   return Object.values(THEMES).map(({ id, label, group }) => ({ id, label, group }));
 }
 
-export function getSavedTheme() {
+export function getSavedTheme(): string | null {
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 
-export function saveTheme(id) {
+export function saveTheme(id: string): void {
   try { localStorage.setItem(STORAGE_KEY, id); } catch {}
 }
 
-export function getSavedAccent() {
+export function getSavedAccent(): string | null {
   try { return localStorage.getItem(ACCENT_KEY) || null; } catch { return null; }
 }
 
-export function saveAccent(accent) {
+export function saveAccent(accent: string | null | undefined): void {
   try {
     if (accent) localStorage.setItem(ACCENT_KEY, accent);
     else localStorage.removeItem(ACCENT_KEY);
   } catch {}
 }
 
-export function getSavedGlowEnabled() {
+export function getSavedGlowEnabled(): boolean {
   try {
     const v = localStorage.getItem(GLOW_KEY);
     return v === null ? true : v === "on";
   } catch { return true; }
 }
 
-export function saveGlowEnabled(enabled) {
+export function saveGlowEnabled(enabled: boolean): void {
   try { localStorage.setItem(GLOW_KEY, enabled ? "on" : "off"); } catch {}
 }
 
-export function getSavedGlowStrength() {
+export function getSavedGlowStrength(): number {
   try {
     const v = localStorage.getItem(GLOW_SIZE_KEY);
     const n = v === null ? DEFAULT_GLOW_SIZE : parseInt(v, 10);
@@ -152,16 +172,16 @@ export function getSavedGlowStrength() {
   } catch { return DEFAULT_GLOW_SIZE; }
 }
 
-export function saveGlowStrength(strength) {
+export function saveGlowStrength(strength: number): void {
   try { localStorage.setItem(GLOW_SIZE_KEY, String(strength)); } catch {}
 }
 
-export function getSavedTokenOverrides() {
-  try { return sanitizeOverrides(JSON.parse(localStorage.getItem(TOKEN_OVERRIDES_KEY))); }
+export function getSavedTokenOverrides(): TokenOverrides {
+  try { return sanitizeOverrides(JSON.parse(localStorage.getItem(TOKEN_OVERRIDES_KEY) as string)); }
   catch { return {}; }
 }
 
-export function saveTokenOverrides(map) {
+export function saveTokenOverrides(map: unknown): void {
   try {
     const clean = sanitizeOverrides(map);
     if (Object.keys(clean).length) localStorage.setItem(TOKEN_OVERRIDES_KEY, JSON.stringify(clean));
@@ -169,12 +189,12 @@ export function saveTokenOverrides(map) {
   } catch {}
 }
 
-export function getSavedUserPalettes() {
-  try { return sanitizePalettes(JSON.parse(localStorage.getItem(USER_PALETTES_KEY))); }
+export function getSavedUserPalettes(): UserPalettes {
+  try { return sanitizePalettes(JSON.parse(localStorage.getItem(USER_PALETTES_KEY) as string)); }
   catch { return {}; }
 }
 
-export function saveUserPalettes(map) {
+export function saveUserPalettes(map: unknown): void {
   try {
     const clean = sanitizePalettes(map);
     if (Object.keys(clean).length) localStorage.setItem(USER_PALETTES_KEY, JSON.stringify(clean));
@@ -189,7 +209,7 @@ export function saveUserPalettes(map) {
  */
 const BACKGROUND_SURFACE_TOKENS = ["--cc-bg", "--cc-bg2", "--cc-surface", "--cc-elev", "--cc-term"];
 
-export function applyThemeToDOM(theme, options = {}) {
+export function applyThemeToDOM(theme: Theme | null | undefined, options: ThemeApplyOptions = {}): void {
   if (!theme) return;
   const { accent, glowEnabled = true, glowStrength = DEFAULT_GLOW_SIZE } = options;
   const bgOpt = options.background && typeof options.background === "object" ? options.background : null;

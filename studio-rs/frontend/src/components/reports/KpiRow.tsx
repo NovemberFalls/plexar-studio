@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * KpiRow — the six-card headline row of Reports ▸ Overview (spec §8, screen 1f).
  *
@@ -13,9 +12,11 @@
  * Tone is per metric (see DELTA_RULES): not every increase is green.
  */
 
+import type { CSSProperties, ReactNode } from "react";
+import type { Delta } from "./format.ts";
 import { DELTA_TOKEN, fmtCost, fmtCount, fmtPct, isMissing, NOT_REPORTED } from "./format.ts";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -23,7 +24,7 @@ const CARD = {
   minWidth: 0,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 700,
   textTransform: "uppercase",
@@ -31,7 +32,16 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-function KpiCard({ id, label, value, missing, hint, delta }) {
+interface KpiCardProps {
+  id: string;
+  label: string;
+  value: ReactNode;
+  missing: boolean;
+  hint?: string;
+  delta?: Delta;
+}
+
+function KpiCard({ id, label, value, missing, hint, delta }: KpiCardProps) {
   return (
     <div style={CARD} data-testid={`kpi-${id}`} data-missing={missing ? "true" : "false"}>
       <div style={LABEL}>{label}</div>
@@ -68,9 +78,14 @@ function KpiCard({ id, label, value, missing, hint, delta }) {
   );
 }
 
-export default function KpiRow({ kpis, deltas }) {
-  const k = kpis && typeof kpis === "object" ? kpis : {};
-  const d = deltas && typeof deltas === "object" ? deltas : {};
+interface KpiRowProps {
+  kpis?: Record<string, unknown> | null;
+  deltas?: Record<string, Delta> | null;
+}
+
+export default function KpiRow({ kpis, deltas }: KpiRowProps) {
+  const k: Record<string, unknown> = kpis && typeof kpis === "object" ? kpis : {};
+  const d: Record<string, Delta> = deltas && typeof deltas === "object" ? deltas : {};
 
   const cards = [
     {

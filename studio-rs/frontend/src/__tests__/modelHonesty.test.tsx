@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * MODEL-SELECTION HONESTY — the regression that shipped, pinned so it cannot
  * come back.
@@ -29,13 +28,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { MockBag } from "./helpers/mockTypes";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 import NewSessionDialog from "../components/NewSessionDialog.tsx";
 // App is imported STATICALLY and vi.resetModules() is deliberately NOT used
 // here: a module reset would give App its own copy of modelCatalog.js, whose
@@ -104,13 +105,13 @@ describe("resolveModelSelection — three outcomes, never a substitute", () => {
     expect(anthropicOnly.flatMap((g) => g.models).some((m) => m.id === "gpt-5.6-terra")).toBe(false);
     const r = resolveModelSelection("gpt-5.6-terra", anthropicOnly);
     expect(r).toMatchObject({ known: true, isAlias: false, label: "GPT-5.6 Terra" });
-    expect(r.entry.id).toBe("gpt-5.6-terra");
+    expect(r.entry!.id).toBe("gpt-5.6-terra");
   });
 
   it("a catalog hit resolves to its own entry", () => {
     const r = resolveModelSelection("claude-sonnet-5", FALLBACK_MODEL_GROUPS);
     expect(r).toMatchObject({ known: true, isAlias: false, label: "Sonnet 5" });
-    expect(r.entry.id).toBe("claude-sonnet-5");
+    expect(r.entry!.id).toBe("claude-sonnet-5");
   });
 
   it("a null/empty id degrades instead of throwing — a display path must not blank the bar", () => {
@@ -149,15 +150,15 @@ describe("the fresh-install default is ONE constant", () => {
 // 2. The TopBar pill — what the user actually reads
 // ═══════════════════════════════════════════════════════════════════════════
 
-function renderTopBar({ model, catalog = liveCatalog(), ...props } = {}) {
+function renderTopBar({ model, catalog = liveCatalog(), ...props }: { model?: string; catalog?: ReturnType<typeof liveCatalog> } & Record<string, unknown> = {}) {
   globalThis.fetch = vi.fn(() =>
     Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ configured: true }) })
-  );
+  ) as unknown as typeof fetch;
   const setModel = vi.fn();
   render(
     <ThemeProvider>
       <ModelCatalogContext.Provider value={catalog}>
-        <TopBar
+        <PartialTopBar
           model={model}
           setModel={setModel}
           permissionMode="default"
@@ -239,7 +240,7 @@ const WATCHED = /^(options|MODELS|.*[Mm]odel.*)$/;
  * Exported-shaped as a pure function so the matcher itself is testable — a
  * structural guard that cannot demonstrate a red is not evidence.
  */
-function substitutionOffenders(src) {
+function substitutionOffenders(src: string) {
   const offenders = [];
   // Comments legitimately NAME the banned shape to explain why it is gone (both
   // files do, at length). Match CODE, not a mention — the same distinction
@@ -306,7 +307,7 @@ describe("STRUCTURAL — no model surface substitutes list[0] for a set value", 
 
 function dialogFetch() {
   const listing = { parent: "C:\\", entries: [], dirs: [] };
-  return vi.fn(async (url) => {
+  return vi.fn(async (url: string) => {
     const u = String(url);
     if (u.includes("/api/browse/git")) {
       return { ok: true, status: 200, json: async () => ({ git: false, branch: null, dirty: null }) };
@@ -317,7 +318,7 @@ function dialogFetch() {
 }
 
 async function renderDialog(props = {}) {
-  globalThis.fetch = dialogFetch();
+  globalThis.fetch = dialogFetch() as unknown as typeof fetch;
   const onConfirm = vi.fn();
   render(
     <ModelCatalogContext.Provider value={liveCatalog()}>
@@ -420,19 +421,19 @@ describe("NewSessionDialog — opens on the passed defaults and submits them", (
 // replica re-implements the very branches under test.
 
 if (typeof globalThis.ResizeObserver === "undefined") {
-  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 }
 if (typeof globalThis.requestAnimationFrame === "undefined") {
-  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => setTimeout(fn, 0)) as unknown as typeof requestAnimationFrame;
 }
 if (typeof globalThis.cancelAnimationFrame === "undefined") {
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
 }
 if (typeof globalThis.matchMedia === "undefined") {
-  globalThis.matchMedia = () => ({
+  globalThis.matchMedia = (() => ({
     matches: false, addListener: () => {}, removeListener: () => {},
     addEventListener: () => {}, removeEventListener: () => {},
-  });
+  })) as unknown as typeof matchMedia;
 }
 
 vi.mock("@xterm/xterm", () => ({ Terminal: vi.fn() }));
@@ -442,7 +443,7 @@ vi.mock("@xterm/xterm", () => ({ Terminal: vi.fn() }));
  * -- noise that would be read as a real failure by the next person. */
 async function stubTerminal() {
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation(() => ({
+  vi.mocked(Terminal).mockImplementation((() => ({
     loadAddon: vi.fn(), open: vi.fn(), paste: vi.fn(), clear: vi.fn(),
     write: vi.fn(), writeln: vi.fn(), onData: vi.fn(), onKey: vi.fn(),
     hasSelection: vi.fn().mockReturnValue(false),
@@ -452,7 +453,7 @@ async function stubTerminal() {
     attachCustomKeyEventHandler: vi.fn(), dispose: vi.fn(),
     options: { theme: {}, fontSize: 13 },
     _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-  }));
+  })) as never);
 }
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: vi.fn().mockImplementation(() => ({
@@ -477,6 +478,7 @@ vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 vi.mock("../components/StateIcon", () => ({ default: () => React.createElement("span", null) }));
 
 class MockWebSocket {
+  [key: string]: MockBag[string];
   constructor() {
     this.readyState = 1;
     this.send = vi.fn();
@@ -485,10 +487,10 @@ class MockWebSocket {
     this.removeEventListener = vi.fn();
   }
 }
-MockWebSocket.OPEN = 1;
-globalThis.WebSocket = MockWebSocket;
+(MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
-function jsonResponse(body) {
+function jsonResponse(body: unknown) {
   return Promise.resolve({
     ok: true, status: 200,
     json: () => Promise.resolve(body),
@@ -518,7 +520,7 @@ const MODEL_KEY = "cockpit-model";
 /** Renders the real App under a LIVE-source catalog (the migration refuses to
  *  run against `source: "fallback"`, which is what a bare render would give). */
 async function renderApp(catalog = liveCatalog()) {
-  let utils;
+  let utils!: ReturnType<typeof render>;
   await act(async () => {
     utils = render(
       <ThemeProvider>
@@ -532,14 +534,14 @@ async function renderApp(catalog = liveCatalog()) {
   return utils;
 }
 
-const storedModel = () => JSON.parse(localStorage.getItem(MODEL_KEY));
+const storedModel = () => JSON.parse(localStorage.getItem(MODEL_KEY)!);
 const migrationToasts = () => screen.queryAllByText(/is not in the catalog/i);
 
 describe("App — the one-time model migration is NARROW", () => {
   beforeEach(async () => {
     await stubTerminal();
     localStorage.clear();
-    globalThis.fetch = appFetchStub();
+    globalThis.fetch = appFetchStub() as unknown as typeof fetch;
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -613,7 +615,7 @@ describe("App — createSession honours an override of \"\"", () => {
   beforeEach(async () => {
     await stubTerminal();
     localStorage.clear();
-    globalThis.fetch = appFetchStub();
+    globalThis.fetch = appFetchStub() as unknown as typeof fetch;
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -643,11 +645,11 @@ describe("App — createSession honours an override of \"\"", () => {
       fireEvent.click(screen.getByRole("button", { name: "Create session" }));
     });
 
-    const post = globalThis.fetch.mock.calls.find(
+    const post = vi.mocked(globalThis.fetch).mock.calls.find(
       ([u, init]) => String(u) === "/api/terminals" && init?.method === "POST"
     );
     expect(post, "no POST /api/terminals was made").toBeTruthy();
-    const body = JSON.parse(post[1].body);
+    const body = JSON.parse(post![1]!.body as string);
     expect(body.effort).toBe("");
     // And the rest of the overrides travelled too, so this is not passing by a
     // coincidence of the dialog sending nothing at all.

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the terminal popout feature.
  *
@@ -35,19 +34,20 @@ import "@testing-library/jest-dom";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
-    constructor(cb) { this._cb = cb; }
+    _cb: unknown;
+    constructor(cb: unknown) { this._cb = cb; }
     observe() {}
     unobserve() {}
     disconnect() {}
-  };
+  } as unknown as typeof ResizeObserver;
 }
 
 if (typeof globalThis.requestAnimationFrame === "undefined") {
-  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => setTimeout(fn, 0)) as unknown as typeof requestAnimationFrame;
 }
 
 if (typeof globalThis.cancelAnimationFrame === "undefined") {
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
 }
 
 // ---------------------------------------------------------------------------
@@ -56,17 +56,22 @@ if (typeof globalThis.cancelAnimationFrame === "undefined") {
 // inject messages into them.
 // ---------------------------------------------------------------------------
 
-const _bcInstances = {}; // name -> [instance, ...]
+const _bcInstances: Record<string, MockBroadcastChannel[]> = {}; // name -> [instance, ...]
+
+type BcListener = (event: { data: unknown }) => void;
 
 class MockBroadcastChannel {
-  constructor(name) {
+  name: string;
+  onmessage: BcListener | null;
+  _listeners: BcListener[];
+  constructor(name: string) {
     this.name = name;
     this.onmessage = null;
     this._listeners = []; // for addEventListener-based subscribers
     if (!_bcInstances[name]) _bcInstances[name] = [];
     _bcInstances[name].push(this);
   }
-  postMessage(data) {
+  postMessage(data: unknown) {
     // Deliver to all OTHER instances on the same channel name
     (_bcInstances[this.name] || []).forEach((bc) => {
       if (bc !== this) {
@@ -76,10 +81,10 @@ class MockBroadcastChannel {
       }
     });
   }
-  addEventListener(type, fn) {
+  addEventListener(type: string, fn: BcListener) {
     if (type === "message") this._listeners.push(fn);
   }
-  removeEventListener(type, fn) {
+  removeEventListener(type: string, fn: BcListener) {
     if (type === "message") {
       const idx = this._listeners.indexOf(fn);
       if (idx !== -1) this._listeners.splice(idx, 1);
@@ -95,7 +100,7 @@ class MockBroadcastChannel {
   }
 }
 
-globalThis.BroadcastChannel = MockBroadcastChannel;
+globalThis.BroadcastChannel = MockBroadcastChannel as unknown as typeof BroadcastChannel;
 
 // ---------------------------------------------------------------------------
 // WebSocket mock
@@ -108,11 +113,11 @@ const MockWebSocket = vi.fn().mockImplementation(() => ({
   addEventListener: vi.fn(),
   removeEventListener: vi.fn(),
 }));
-MockWebSocket.OPEN = 1;
-MockWebSocket.CONNECTING = 0;
-MockWebSocket.CLOSING = 2;
-MockWebSocket.CLOSED = 3;
-globalThis.WebSocket = MockWebSocket;
+(MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+(MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+(MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+(MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
 // ---------------------------------------------------------------------------
 // Tauri API mocks — dynamic imports used in the reclaim path.
@@ -195,7 +200,7 @@ vi.mock("../hooks/useTheme", () => ({
       fontFamily: "monospace", scanlines: false,
     },
   }),
-  ThemeProvider: ({ children }) => children,
+  ThemeProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
 vi.mock("../components/StateIcon", () => ({
@@ -229,7 +234,7 @@ globalThis.fetch = vi.fn().mockResolvedValue({
   ok: false,
   status: 503,
   json: vi.fn().mockResolvedValue({}),
-});
+}) as unknown as typeof fetch;
 
 // ---------------------------------------------------------------------------
 // Set up fresh Terminal mock for each test
@@ -237,7 +242,7 @@ globalThis.fetch = vi.fn().mockResolvedValue({
 
 async function setupTerminalMock() {
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation(() => ({
+  vi.mocked(Terminal).mockImplementation((() => ({
     loadAddon: vi.fn(),
     open: vi.fn(),
     paste: vi.fn(),
@@ -260,7 +265,7 @@ async function setupTerminalMock() {
     // _core.linkifier must be truthy so the CanvasAddon guard passes (happy path).
     // Canvas regression guard tests below assert CanvasAddon IS called on mount.
     _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-  }));
+  })) as never);
 }
 
 // ---------------------------------------------------------------------------
@@ -285,7 +290,7 @@ async function renderPane(extraProps = {}) {
   await setupTerminalMock();
   const { default: TerminalPane } = await import("../components/TerminalPane.tsx");
 
-  let result;
+  let result!: ReturnType<typeof render>;
   await act(async () => {
     result = render(
       React.createElement(TerminalPane, {
@@ -372,7 +377,7 @@ describe("TerminalPane popout button", () => {
     // loadAddon must have been called at least 3 times:
     // FitAddon + WebLinksAddon + CanvasAddon (SearchAddon may also be present).
     // A regression removing the canvas loadAddon call reduces this count.
-    const termInstance = Terminal.mock.results[Terminal.mock.results.length - 1].value;
+    const termInstance = vi.mocked(Terminal).mock.results[vi.mocked(Terminal).mock.results.length - 1].value;
     expect(termInstance.loadAddon.mock.calls.length).toBeGreaterThanOrEqual(3);
 
     unmount();
@@ -386,7 +391,7 @@ describe("TerminalPane popout button", () => {
 
     const { default: PopoutTerminal } = await import("../components/PopoutTerminal.tsx");
 
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(
         React.createElement(PopoutTerminal, {
@@ -402,7 +407,7 @@ describe("TerminalPane popout button", () => {
 
     // loadAddon must have been called at least 3 times:
     // FitAddon + WebLinksAddon + CanvasAddon (PopoutTerminal has no SearchAddon).
-    const termInstance = Terminal.mock.results[Terminal.mock.results.length - 1].value;
+    const termInstance = vi.mocked(Terminal).mock.results[vi.mocked(Terminal).mock.results.length - 1].value;
     expect(termInstance.loadAddon.mock.calls.length).toBeGreaterThanOrEqual(3);
 
     result.unmount();
@@ -427,7 +432,7 @@ describe("main.jsx routing logic", () => {
   //
   //   popoutTerminalId ? <PopoutTerminal ...> : <App />
 
-  function parseMainJsxParams(search) {
+  function parseMainJsxParams(search: string) {
     const params = new URLSearchParams(search);
     const popoutTerminalId = params.get("popout");
     const popoutName = params.get("name") || "Terminal";
@@ -463,7 +468,7 @@ describe("main.jsx routing logic", () => {
   it("PopoutTerminal renders name and model from URL params", async () => {
     const { default: PopoutTerminal } = await import("../components/PopoutTerminal.tsx");
 
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(
         React.createElement(PopoutTerminal, {
@@ -511,8 +516,8 @@ describe("App BroadcastChannel CLOSED integration", () => {
     // Clear BC registry between tests
     Object.keys(_bcInstances).forEach((k) => delete _bcInstances[k]);
     // Ensure Tauri is NOT active for these tests
-    delete window.__TAURI_INTERNALS__;
-    delete window.__TAURI__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
   });
 
   afterEach(() => {
@@ -548,7 +553,7 @@ describe("App BroadcastChannel CLOSED integration", () => {
     // { terminalId: session.terminalId }, so both sides must use the same key.
     // Use distinct terminalId values here (matching SESSION.terminalId = "term-pop-1")
     // to prove the test is actually exercising the correct field.
-    function PoppedOutHarness({ initialIds }) {
+    function PoppedOutHarness({ initialIds }: { initialIds: string[] }) {
       const [poppedOutIds, setPoppedOutIds] = useState(new Set(initialIds));
 
       useEffect(() => {
@@ -578,7 +583,7 @@ describe("App BroadcastChannel CLOSED integration", () => {
     }
 
     // Seed with terminalId values (what App.jsx stores in poppedOutIds after the fix)
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(
         React.createElement(PoppedOutHarness, {
@@ -637,7 +642,7 @@ describe("App BroadcastChannel CLOSED integration", () => {
       );
     }
 
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(React.createElement(PoppedOutHarness, {}));
     });
@@ -675,19 +680,19 @@ describe("PopoutTerminal RECLAIM handler", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    delete window.__TAURI_INTERNALS__;
-    delete window.__TAURI__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
   });
 
   // 7 — Browser path: RECLAIM calls window.close() when not under Tauri
   it("RECLAIM calls window.close() in browser (non-Tauri) environment", async () => {
-    delete window.__TAURI_INTERNALS__;
-    delete window.__TAURI__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
 
     const closeSpy = vi.spyOn(window, "close").mockImplementation(() => {});
 
     const { default: PopoutTerminal } = await import("../components/PopoutTerminal.tsx");
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(
         React.createElement(PopoutTerminal, {
@@ -723,7 +728,7 @@ describe("PopoutTerminal RECLAIM handler", () => {
     const closeSpy = vi.spyOn(window, "close").mockImplementation(() => {});
 
     const { default: PopoutTerminal } = await import("../components/PopoutTerminal.tsx");
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(
         React.createElement(PopoutTerminal, {
@@ -754,13 +759,13 @@ describe("PopoutTerminal RECLAIM handler", () => {
 
   // 9 — RECLAIM for a different terminalId is ignored
   it("RECLAIM for a different terminalId does not close this window", async () => {
-    delete window.__TAURI_INTERNALS__;
-    delete window.__TAURI__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
 
     const closeSpy = vi.spyOn(window, "close").mockImplementation(() => {});
 
     const { default: PopoutTerminal } = await import("../components/PopoutTerminal.tsx");
-    let result;
+    let result!: ReturnType<typeof render>;
     await act(async () => {
       result = render(
         React.createElement(PopoutTerminal, {
@@ -801,8 +806,8 @@ describe("App reclaim button closes popout window", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    delete window.__TAURI_INTERNALS__;
-    delete window.__TAURI__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
   });
 
   // 10 — In Tauri: reclaim button calls WebviewWindow.getByLabel with the correct label

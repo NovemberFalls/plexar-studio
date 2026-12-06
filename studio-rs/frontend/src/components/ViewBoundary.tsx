@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { Component } from "react";
+import type { ErrorInfo, ReactNode } from "react";
 
 /**
  * A PER-VIEW error boundary. One per full-area destination, INSIDE the shell.
@@ -41,28 +41,39 @@ import { Component } from "react";
  * removing it would trade a bad fallback for a white screen. This one catches
  * first because it is nearer the throw.
  */
-export default class ViewBoundary extends Component {
-  constructor(props) {
+interface ViewBoundaryProps {
+  name?: string;
+  resetKey?: unknown;
+  children?: ReactNode;
+}
+interface ViewBoundaryState {
+  hasError: boolean;
+  error: Error | null;
+  lastResetKey: unknown;
+}
+
+export default class ViewBoundary extends Component<ViewBoundaryProps, ViewBoundaryState> {
+  constructor(props: ViewBoundaryProps) {
     super(props);
     this.state = { hasError: false, error: null, lastResetKey: props.resetKey };
     this.retry = this.retry.bind(this);
   }
 
-  static getDerivedStateFromError(error) {
+  static getDerivedStateFromError(error: Error) {
     return { hasError: true, error };
   }
 
   /** (b) The reset. A changed `resetKey` means the user navigated, so the old
    *  error describes a surface they are no longer looking at. Carrying it
    *  forward is the exact defect this class was written to remove. */
-  static getDerivedStateFromProps(props, state) {
+  static getDerivedStateFromProps(props: ViewBoundaryProps, state: ViewBoundaryState) {
     if (props.resetKey !== state.lastResetKey) {
       return { lastResetKey: props.resetKey, hasError: false, error: null };
     }
     return null;
   }
 
-  componentDidCatch(error, info) {
+  componentDidCatch(error: Error, info: ErrorInfo) {
     // Named, so a console report identifies the surface without a screenshot.
     console.error(`[ViewBoundary:${this.props.name}] Uncaught error:`, error, info);
   }

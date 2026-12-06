@@ -1,14 +1,13 @@
-// @ts-nocheck
 import { Minus, Plus, FlipHorizontal2, ChevronLeft, ChevronRight } from "lucide-react";
 
-function fmt(value, suffix = "") {
+function fmt(value: string | number | null | undefined, suffix = ""): string {
   return value === null || value === undefined ? "—" : `${value}${suffix}`;
 }
 
-function LayoutCell({ n, active, onClick }) {
+function LayoutCell({ n, active, onClick }: { n: number; active: boolean; onClick?: (n: number) => void }) {
   return (
     <button
-      onClick={() => onClick(n)}
+      onClick={() => onClick?.(n)}
       title={`${n} pane${n > 1 ? "s" : ""}`}
       aria-label={`${n} pane${n > 1 ? "s" : ""}`}
       aria-pressed={active}
@@ -33,6 +32,35 @@ function LayoutCell({ n, active, onClick }) {
   );
 }
 
+export interface SystemStats {
+  cpu?: number | null;
+  ramUsed?: number | null;
+  ramTotal?: number | null;
+  gpu?: number | null;
+  vramUsed?: number | null;
+  vramTotal?: number | null;
+}
+
+interface StatusStripProps {
+  connected?: boolean;
+  brokerLabel?: string | null;
+  cliVersion?: string | number | null;
+  appVersion?: string | number | null;
+  systemStats?: SystemStats | null;
+  bridgeCount?: number;
+  todayTokens?: number | string | null;
+  todayCost?: number | null;
+  zoom?: number | null;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  layout?: number;
+  onLayoutChange?: (n: number) => void;
+  page?: number;
+  pageCount?: number;
+  onPageChange?: (page: number) => void;
+  onFlip?: () => void;
+}
+
 export default function StatusStrip({
   connected,
   brokerLabel,
@@ -51,7 +79,7 @@ export default function StatusStrip({
   pageCount = 1,
   onPageChange,
   onFlip,
-}) {
+}: StatusStripProps) {
   const cpu = systemStats?.cpu ?? null;
   const ramUsed = systemStats?.ramUsed ?? null;
   const ramTotal = systemStats?.ramTotal ?? null;

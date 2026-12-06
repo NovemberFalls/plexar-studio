@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Orchestrators list + run dock: pure row matching, the list, the dock's embed
  * messaging, and the structural guarantees (iframe lives in RunDock, dock sits
@@ -13,7 +12,7 @@ import { orchestratorRows, runForSession, stageLabel, embedUrl, runningWorkerCou
 import OrchestratorsList from "../components/OrchestratorsList.tsx";
 import RunDock from "../components/RunDock.tsx";
 
-const run = (id, over = {}) => ({
+const run = (id: string, over = {}) => ({
   run_id: id, state: "FROZEN", stage: "workers", task: `task ${id}`, cwd: "C:\\Code\\Personal\\proj",
   orchestrator_session_id: null, updated_at: "2026-11-22T06:00:00-05:00", workers: [], ...over,
 });
@@ -31,12 +30,12 @@ describe("orchRuns helpers", () => {
     ], sessions);
     expect(rows.map((r) => r.run.run_id)).toEqual(["b", "c", "a"]);
     expect(rows[0].session).toBeNull();
-    expect(rows[1].session.id).toBe(2);
+    expect(rows[1].session!.id).toBe(2);
   });
 
   it("runForSession finds the run a terminal orchestrates", () => {
     const runs = [run("a", { orchestrator_session_id: "t1" })];
-    expect(runForSession(runs, "t1").run_id).toBe("a");
+    expect(runForSession(runs, "t1")!.run_id).toBe("a");
     expect(runForSession(runs, "t2")).toBeNull();
     expect(runForSession(runs, null)).toBeNull();
   });
@@ -70,7 +69,7 @@ describe("OrchestratorsList", () => {
       run("b", { cwd: "C:\\Code\\elsewhere", updated_at: "2026-11-22T05:00:00-05:00" }),
     ], sessions);
     const onPick = vi.fn();
-    render(<OrchestratorsList rows={rows} selectedRunId="a" onPick={onPick} />);
+    render(<OrchestratorsList rows={rows as never} selectedRunId="a" onPick={onPick} />);
     expect(screen.getByText("Session 1")).toBeInTheDocument();
     expect(screen.getByText("elsewhere")).toBeInTheDocument();
     expect(screen.getByText("outside Studio")).toBeInTheDocument();
@@ -86,9 +85,9 @@ describe("OrchestratorsList", () => {
 
 describe("RunDock", () => {
   const BASE = "http://127.0.0.1:8430";
-  let posted;
-  const frameWin = () => screen.getByTitle("Orchestration run").contentWindow;
-  const send = (data, { origin = BASE, source } = {}) =>
+  let posted: unknown[][];
+  const frameWin = () => (screen.getByTitle("Orchestration run") as HTMLIFrameElement).contentWindow!;
+  const send = (data: unknown, { origin = BASE, source }: { origin?: string; source?: MessageEventSource | null } = {}) =>
     act(() => {
       window.dispatchEvent(new MessageEvent("message", { data, origin, source: source ?? frameWin() }));
     });
@@ -98,10 +97,10 @@ describe("RunDock", () => {
     try { localStorage.clear(); } catch { /* ignore */ }
   });
 
-  function mount(props) {
+  function mount(props: Record<string, unknown> = {}) {
     const utils = render(<RunDock base={BASE} runId="r1" run={run("r1")} onClose={() => {}} {...props} />);
     posted.length = 0;
-    vi.spyOn(frameWin(), "postMessage").mockImplementation((...a) => { posted.push(a); });
+    vi.spyOn(frameWin(), "postMessage").mockImplementation((...a: unknown[]) => { posted.push(a); });
     return utils;
   }
 
@@ -171,7 +170,7 @@ describe("RunDock", () => {
 });
 
 describe("structure", () => {
-  const src = (p) => fs.readFileSync(`src/${p}`, "utf8");
+  const src = (p: unknown) => fs.readFileSync(`src/${p}`, "utf8");
 
   it("App.jsx has no iframe; the dock is outside the slot loop and paneOrder stays single-use", () => {
     const app = src("App.tsx");

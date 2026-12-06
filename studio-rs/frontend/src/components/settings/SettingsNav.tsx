@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- SETTINGS_GROUPS is the
    single source of truth for the section ids AND their labels; the breadcrumb
    map and the label filter are derived from it. Keeping them beside the nav that
@@ -11,8 +10,26 @@
  * are owned by the caller.
  */
 
+export interface SettingsNavItem {
+  id: string;
+  label: string;
+}
+export interface SettingsNavGroup {
+  label: string;
+  items: SettingsNavItem[];
+}
+
+/** Props every Settings content page receives from SettingsView. */
+export type SettingsGet = <T = unknown>(dottedPath: string, fallback?: T) => T;
+export interface SettingsPageProps {
+  get: SettingsGet;
+  setField: (dottedPath: string, value: unknown) => void;
+  isDirty: (dottedPath: string) => boolean;
+  deleteField?: (dottedPath: string) => void;
+}
+
 /** Groups and items exactly as specified by the redesign handoff (section 6). */
-export const SETTINGS_GROUPS = [
+export const SETTINGS_GROUPS: SettingsNavGroup[] = [
   {
     label: "Machine",
     items: [
@@ -77,7 +94,7 @@ export const SETTINGS_GROUPS = [
 ];
 
 /** Flat id -> label map so the header breadcrumb and content pages agree. */
-export const SETTINGS_SECTION_LABELS = SETTINGS_GROUPS.reduce((acc, group) => {
+export const SETTINGS_SECTION_LABELS = SETTINGS_GROUPS.reduce<Record<string, string>>((acc, group) => {
   for (const item of group.items) acc[item.id] = item.label;
   return acc;
 }, {});
@@ -103,7 +120,7 @@ export const SETTINGS_SECTION_LABELS = SETTINGS_GROUPS.reduce((acc, group) => {
 export const DEFAULT_SETTINGS_SECTION = "providers";
 
 /** Case-insensitive label filter; groups with no surviving item are dropped. */
-export function filterSettingsGroups(query) {
+export function filterSettingsGroups(query?: string | null): SettingsNavGroup[] {
   const q = (query || "").trim().toLowerCase();
   if (!q) return SETTINGS_GROUPS;
   return SETTINGS_GROUPS.map((group) => ({
@@ -114,7 +131,13 @@ export function filterSettingsGroups(query) {
   })).filter((group) => group.items.length > 0);
 }
 
-function NavItem({ item, active, onSelect }) {
+interface NavItemProps {
+  item: SettingsNavItem;
+  active: boolean;
+  onSelect?: (id: string) => void;
+}
+
+function NavItem({ item, active, onSelect }: NavItemProps) {
   return (
     <button
       type="button"
@@ -144,7 +167,14 @@ function NavItem({ item, active, onSelect }) {
   );
 }
 
-export default function SettingsNav({ section, onSelectSection, query, onImportExport }) {
+export interface SettingsNavProps {
+  section: string;
+  onSelectSection?: (id: string) => void;
+  query?: string | null;
+  onImportExport?: () => void;
+}
+
+export default function SettingsNav({ section, onSelectSection, query, onImportExport }: SettingsNavProps) {
   const groups = filterSettingsGroups(query);
 
   return (

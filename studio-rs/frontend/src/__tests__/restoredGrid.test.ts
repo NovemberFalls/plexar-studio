@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect } from "vitest";
 import { restoredGrid } from "../subsessions.ts";
 
@@ -10,10 +9,10 @@ describe("restoredGrid (reload must not flood the grid)", () => {
       { id: 3, inGrid: false, parentTerminalId: "p" },
       { id: 4, inGrid: true, parentTerminalId: "p" },
     ];
-    expect(restoredGrid(s)).toEqual([1, 4]);
+    expect(restoredGrid(s as never)).toEqual([1, 4]);
   });
 
   it("a record saved before inGrid existed restores top-level sessions, never workers", () => {
-    expect(restoredGrid([{ id: 1 }, { id: 2, parentTerminalId: "p" }, { id: 3 }])).toEqual([1, 3]);
+    expect(restoredGrid([{ id: 1 }, { id: 2, parentTerminalId: "p" }, { id: 3 }] as never)).toEqual([1, 3]);
   });
 });

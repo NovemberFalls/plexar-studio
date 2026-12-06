@@ -1,7 +1,43 @@
-// @ts-nocheck
 import { useState, useRef, useEffect, useCallback } from "react";
 import { X, AlertTriangle, Loader, Merge, Minus, Plus, Check } from "lucide-react";
 import StateIcon from "./StateIcon.tsx";
+
+type SessionId = string | number;
+
+export interface BridgeSession {
+    id: SessionId;
+    terminalId?: string | number | null;
+    name?: string;
+    model?: string;
+    status?: string;
+    activityState?: string;
+}
+
+type BusyTerminalMap = Map<string | number | null | undefined, unknown>;
+
+interface ManualSendArgs {
+    to: SessionId;
+    text: string;
+    prefix: string;
+}
+
+interface StartMailboxArgs {
+    leadId: SessionId;
+    workerIds: SessionId[];
+    topic: string;
+    maxRounds: number;
+}
+
+interface BridgeModalProps {
+    open: boolean;
+    fromSession?: BridgeSession | null;
+    allSessions: BridgeSession[];
+    busyTerminalIds?: BusyTerminalMap;
+    onSendManual: (args: ManualSendArgs) => Promise<unknown> | unknown;
+    onStartMailbox: (args: StartMailboxArgs) => Promise<{ ok?: boolean; error?: string } | null | undefined | void>;
+    onClose: () => void;
+    fetchLatestAssistant?: (terminalId: string | number) => Promise<string | null | undefined>;
+}
 
 // ---------------------------------------------------------------------------
 // Preset chips for the custom-message mode
@@ -9,7 +45,7 @@ import StateIcon from "./StateIcon.tsx";
 // Stable empty Map identity so callers that don't pass busyTerminalIds (e.g.
 // existing tests) get correct "nothing is busy" behaviour without a fresh
 // object being created on every render.
-const EMPTY_BUSY_MAP = new Map();
+const EMPTY_BUSY_MAP: BusyTerminalMap = new Map();
 
 const PRESET_CHIPS = [
     {
@@ -29,7 +65,7 @@ const PRESET_CHIPS = [
 // ---------------------------------------------------------------------------
 // SessionDot — small coloured dot keyed off activityState
 // ---------------------------------------------------------------------------
-function SessionDot({ activityState }) {
+function SessionDot({ activityState }: { activityState?: string }) {
     return (
         <StateIcon state={activityState || "idle"} />
     );
@@ -56,7 +92,21 @@ function BusyHint() {
     );
 }
 
-function PickerRow({ selected, disabled, onClick, accent, name, model, activityState, busy, shape = "radio", checked }) {
+interface PickerRowProps {
+    selected?: boolean;
+    disabled: boolean;
+    onClick: () => void;
+    accent: string;
+    name?: string;
+    model?: string;
+    activityState?: string;
+    busy: boolean;
+    busyReason?: unknown;
+    shape?: "radio" | "checkbox";
+    checked?: boolean;
+}
+
+function PickerRow({ selected, disabled, onClick, accent, name, model, activityState, busy, shape = "radio", checked }: PickerRowProps) {
     return (
         <button
             type="button"
@@ -133,7 +183,16 @@ function PickerRow({ selected, disabled, onClick, accent, name, model, activityS
     );
 }
 
-function ReceiverList({ sessions, fromSessionId, selected, onSelect, busyTerminalIds = EMPTY_BUSY_MAP, accent }) {
+interface ReceiverListProps {
+    sessions: BridgeSession[];
+    fromSessionId: SessionId;
+    selected: SessionId | null;
+    onSelect: (id: SessionId) => void;
+    busyTerminalIds?: BusyTerminalMap;
+    accent: string;
+}
+
+function ReceiverList({ sessions, fromSessionId, selected, onSelect, busyTerminalIds = EMPTY_BUSY_MAP, accent }: ReceiverListProps) {
     const eligible = sessions.filter(
         (s) =>
             s.id !== fromSessionId &&
@@ -180,7 +239,15 @@ function ReceiverList({ sessions, fromSessionId, selected, onSelect, busyTermina
 // ---------------------------------------------------------------------------
 // Stepper — small +/- control used for max-turns
 // ---------------------------------------------------------------------------
-function Stepper({ value, onDec, onInc, min, max }) {
+interface StepperProps {
+    value: number;
+    onDec: () => void;
+    onInc: () => void;
+    min: number;
+    max: number;
+}
+
+function Stepper({ value, onDec, onInc, min, max }: StepperProps) {
     return (
         <div
             className="flex items-center gap-0.5 rounded-lg"
@@ -271,10 +338,10 @@ export default function BridgeModal({
     onStartMailbox,
     onClose,
     fetchLatestAssistant,
-}) {
+}: BridgeModalProps) {
     // ---- state ----
     const [tab, setTab] = useState("manual");
-    const [toSessionId, setToSessionId] = useState(null);
+    const [toSessionId, setToSessionId] = useState<SessionId | null>(null);
     const [manualMode, setManualMode] = useState("latest");
     const [latestText, setLatestText] = useState("");
     const [latestLoading, setLatestLoading] = useState(false);
@@ -285,15 +352,15 @@ export default function BridgeModal({
     const [submitting, setSubmitting] = useState(false);
 
     // ---- bridge tab state (V4 mailbox protocol) ----
-    const [bridgeLeadId, setBridgeLeadId] = useState(null);
-    const [bridgeWorkerIds, setBridgeWorkerIds] = useState(new Set());
+    const [bridgeLeadId, setBridgeLeadId] = useState<SessionId | null>(null);
+    const [bridgeWorkerIds, setBridgeWorkerIds] = useState<Set<SessionId>>(new Set());
     const [bridgeTopic, setBridgeTopic] = useState("");
     const [bridgeMaxRounds, setBridgeMaxRounds] = useState(6);
     const [bridgeConfirmed, setBridgeConfirmed] = useState(false);
-    const [bridgeError, setBridgeError] = useState(null);
+    const [bridgeError, setBridgeError] = useState<string | null>(null);
 
-    const cardRef = useRef(null);
-    const firstFieldRef = useRef(null);
+    const cardRef = useRef<HTMLDivElement | null>(null);
+    const firstFieldRef = useRef<HTMLTextAreaElement & HTMLInputElement | null>(null);
 
     // ---- sync prefix when fromSession changes ----
     useEffect(() => {
@@ -312,7 +379,7 @@ export default function BridgeModal({
     // ---- escape key ----
     useEffect(() => {
         if (!open) return;
-        const handler = (e) => {
+        const handler = (e: KeyboardEvent) => {
             if (e.key === "Escape" && !submitting) {
                 onClose();
             }
@@ -324,8 +391,8 @@ export default function BridgeModal({
     // ---- click-outside to close ----
     useEffect(() => {
         if (!open) return;
-        const handler = (e) => {
-            if (cardRef.current && !cardRef.current.contains(e.target)) {
+        const handler = (e: MouseEvent) => {
+            if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
                 if (!submitting) onClose();
             }
         };
@@ -356,7 +423,7 @@ export default function BridgeModal({
     }, [open, tab, manualMode, toSessionId, fetchLatest]);
 
     // ---- tab switch resets the bridge confirm gate ----
-    const handleTabChange = (newTab) => {
+    const handleTabChange = (newTab: string) => {
         setTab(newTab);
         setBridgeConfirmed(false);
         setBridgeError(null);
@@ -364,35 +431,35 @@ export default function BridgeModal({
 
     // ---- receiver helpers ----
     const eligibleSessions = allSessions.filter(
-        (s) =>
+        (s: BridgeSession) =>
             s.id !== fromSession?.id &&
             s.status === "running" &&
             s.terminalId != null
     );
-    const receiverSession = eligibleSessions.find((s) => s.id === toSessionId) || null;
+    const receiverSession = eligibleSessions.find((s: BridgeSession) => s.id === toSessionId) || null;
 
     // ---- bridge session helpers ----
     // Eligible for the bridge tab (excludes modal's own session)
     const bridgeEligible = allSessions.filter(
-        (s) =>
+        (s: BridgeSession) =>
             s.id !== fromSession?.id &&
             s.status === "running" &&
             s.terminalId != null
     );
     // After a lead is chosen, workers are the remaining eligible sessions (excluding lead)
-    const bridgeWorkerEligible = bridgeEligible.filter((s) => s.id !== bridgeLeadId);
+    const bridgeWorkerEligible = bridgeEligible.filter((s: BridgeSession) => s.id !== bridgeLeadId);
 
     // ---- busy-session helper — true if the given local session id maps to a
     // terminalId currently enrolled in another live bridge. Used both
     // to disable picker rows and as a submit-time safety net in case busyness
     // changes (via polling) after a row was already selected. ----
-    const sessionIsBusy = (sessionId) => {
+    const sessionIsBusy = (sessionId: SessionId | null) => {
         if (!sessionId) return false;
-        const s = allSessions.find((x) => x.id === sessionId);
+        const s = allSessions.find((x: BridgeSession) => x.id === sessionId);
         return s ? busyTerminalIds.has(s.terminalId) : false;
     };
 
-    const toggleBridgeWorker = (sessionId) => {
+    const toggleBridgeWorker = (sessionId: SessionId) => {
         setBridgeWorkerIds((prev) => {
             const next = new Set(prev);
             if (next.has(sessionId)) next.delete(sessionId);
@@ -402,7 +469,7 @@ export default function BridgeModal({
     };
 
     // When lead changes, remove the new lead from workers if it was selected
-    const handleBridgeLeadChange = (sessionId) => {
+    const handleBridgeLeadChange = (sessionId: SessionId) => {
         setBridgeLeadId(sessionId);
         setBridgeWorkerIds((prev) => {
             const next = new Set(prev);
@@ -444,7 +511,7 @@ export default function BridgeModal({
                 return;
             }
         } catch (e) {
-            setBridgeError(e.message || "Unknown error");
+            setBridgeError((e as Error).message || "Unknown error");
             setSubmitting(false);
             return;
         }
@@ -655,7 +722,7 @@ export default function BridgeModal({
                                     sessions={allSessions}
                                     fromSessionId={fromSession.id}
                                     selected={toSessionId}
-                                    onSelect={(id) => setToSessionId(id)}
+                                    onSelect={(id: SessionId) => setToSessionId(id)}
                                     busyTerminalIds={busyTerminalIds}
                                     accent="var(--cc-error, #e0698a)"
                                 />
@@ -887,7 +954,7 @@ export default function BridgeModal({
                                         </p>
                                     ) : (
                                         <div className="flex flex-col gap-1.5 max-h-[150px] overflow-y-auto" role="radiogroup" aria-label="Lead session">
-                                            {bridgeEligible.map((s) => {
+                                            {bridgeEligible.map((s: BridgeSession) => {
                                                 const isSelected = s.id === bridgeLeadId;
                                                 const busyReason = busyTerminalIds.get(s.terminalId);
                                                 const isBusy = Boolean(busyReason);

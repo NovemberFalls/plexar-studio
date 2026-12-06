@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ChatView — Plexar Chat filling Studio's content area, like Settings does.
  *
@@ -35,6 +34,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquare, ExternalLink } from "lucide-react";
+import type { Webview } from "@tauri-apps/api/webview";
+
+interface TauriWindow {
+  __TAURI_INTERNALS__?: unknown;
+  __TAURI__?: unknown;
+}
+
+interface ChatViewProps {
+  url?: string | null;
+  onError?: (message: string) => void;
+}
 
 export const CHAT_WEBVIEW_LABEL = "plexar-chat-embedded";
 
@@ -45,15 +55,15 @@ function anyOverlayOpen() {
   return document.querySelector(".fixed.inset-0") !== null;
 }
 
-export default function ChatView({ url, onError }) {
-  const hostRef = useRef(null);
-  const viewRef = useRef(null);
+export default function ChatView({ url, onError }: ChatViewProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<Webview | null>(null);
   // Tauri detection is a render-time fact for the fallback, so it is state
   // rather than a ref: the fallback must render on the first paint.
   const [isTauri] = useState(
-    () => typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__),
+    () => typeof window !== "undefined" && Boolean((window as unknown as TauriWindow).__TAURI_INTERNALS__ || (window as unknown as TauriWindow).__TAURI__),
   );
-  const [failed, setFailed] = useState(null);
+  const [failed, setFailed] = useState<string | null>(null);
   // onError lives in a REF, never in an effect's deps. App passes an inline
   // arrow, so its identity changes every render; as a dep it re-ran the create
   // effect on every render, each failed attempt toasted, the toast re-rendered
@@ -91,7 +101,7 @@ export default function ChatView({ url, onError }) {
   useEffect(() => {
     if (!isTauri || !url) return undefined;
     let cancelled = false;
-    let view = null;
+    let view: Webview | null = null;
 
     (async () => {
       try {
@@ -109,7 +119,7 @@ export default function ChatView({ url, onError }) {
           width: Math.max(1, Math.round(r.width)),
           height: Math.max(1, Math.round(r.height)),
         });
-        view.once("tauri://error", (e) => {
+        view.once<unknown>("tauri://error", (e) => {
           const msg = typeof e?.payload === "string" ? e.payload : "the window manager refused it";
           setFailed(msg);
           onErrorRef.current?.(msg);
@@ -118,7 +128,7 @@ export default function ChatView({ url, onError }) {
         viewRef.current = view;
         sync();
       } catch (err) {
-        if (!cancelled) { setFailed(err.message); onErrorRef.current?.(err.message); }
+        if (!cancelled) { const message = err instanceof Error ? err.message : String(err); setFailed(message); onErrorRef.current?.(message); }
       }
     })();
 

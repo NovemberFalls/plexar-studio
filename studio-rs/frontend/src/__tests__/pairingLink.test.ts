@@ -1,8 +1,7 @@
-// @ts-nocheck
 import { describe, it, expect } from "vitest";
 import { parsePairingLink } from "../utils/peers";
 
-const payload = (o) => JSON.stringify(o);
+const payload = (o: unknown) => JSON.stringify(o);
 
 describe("parsePairingLink", () => {
   it("accepts a link without access", () => {
@@ -22,7 +21,7 @@ describe("parsePairingLink", () => {
   it("tolerates surrounding whitespace", () => {
     const r = parsePairingLink(`\n  ${payload({ v: 1, url: "https://s.example.com", code: "X1" })}  \t`);
     expect(r.ok).toBe(true);
-    expect(r.url).toBe("https://s.example.com");
+    expect((r as { url: string }).url).toBe("https://s.example.com");
   });
 
   it.each([
@@ -42,8 +41,8 @@ describe("parsePairingLink", () => {
   ])("refuses %s with a plain-words error and never throws", (_name, text) => {
     const r = parsePairingLink(text);
     expect(r.ok).toBe(false);
-    expect(typeof r.error).toBe("string");
-    expect(r.error.length).toBeGreaterThan(0);
+    expect(typeof (r as { error: string }).error).toBe("string");
+    expect((r as { error: string }).error.length).toBeGreaterThan(0);
   });
 
   it("does not throw on non-string input", () => {
@@ -52,6 +51,6 @@ describe("parsePairingLink", () => {
   });
 
   it("only treats access === true as access", () => {
-    expect(parsePairingLink(payload({ v: 1, url: "https://s", code: "C", access: "yes" })).access).toBe(false);
+    expect((parsePairingLink(payload({ v: 1, url: "https://s", code: "C", access: "yes" })) as { access: boolean }).access).toBe(false);
   });
 });

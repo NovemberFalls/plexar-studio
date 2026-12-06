@@ -1,12 +1,33 @@
-// @ts-nocheck
 import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
+import type { MouseEventHandler, ReactNode } from "react";
 import { Pencil, PackageMinus, Eraser, Download, Cpu, Zap, ChevronRight, ChevronDown, Maximize2 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { SessionRecord } from "../types/api";
+import type { ToastType } from "./Toast";
 import { useModelCatalog, isOpusModel } from "../modelCatalog";
 
 const BUSY_TITLE = "Session is busy — try again when it's idle.";
 
+/** The parts of POST /api/terminals/{id}/command's JSON reply this menu reads:
+ *  the busy marker (`ok: false`, the 409 race between render and click) and the
+ *  failure message. Everything else in the body is ignored. */
+interface CommandResponse {
+  ok?: boolean;
+  error?: string;
+}
+
 /** A single row in the popover — icon + label, disabled state with title tooltip. */
-const MenuButton = forwardRef(function MenuButton(
+interface MenuButtonProps {
+  icon?: LucideIcon;
+  label: string;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+  disabled?: boolean;
+  title?: string;
+  danger?: boolean;
+  ariaLabel?: string;
+}
+
+const MenuButton = forwardRef<HTMLButtonElement, MenuButtonProps>(function MenuButton(
   { icon: Icon, label, onClick, disabled, title, danger, ariaLabel },
   ref
 ) {
@@ -50,22 +71,27 @@ const MenuButton = forwardRef(function MenuButton(
  * Rename and Export are NOT gated on `busy` — neither injects a command into
  * the session's input stream (PATCH rename / GET export), so there is no
  * 409 busy-path for either on the backend contract.
- *
- * Props:
- *   session        — { terminalId, name, model }
- *   busy           — boolean, true while the session is actively generating
- *   toast          — (msg, type) => void
- *   onClose        — () => void, called on outside click / Escape / after an action
- *   onStartRename  — () => void, tells the parent pane to switch its header
- *                     name into an inline rename input
- *   onMakeFeatured — () => void | undefined, promotes this pane into the
- *                     featured (large) cell of the 3/5/7 layouts. Undefined —
- *                     and the row hidden — when the layout has no featured cell
- *                     or this pane already occupies it.
  */
-export default function PaneActionsMenu({ session, busy, toast, onClose, onStartRename, onMakeFeatured }) {
-  const menuRef = useRef(null);
-  const firstItemRef = useRef(null);
+export interface PaneActionsMenuProps {
+  /** Client-side session record — only terminalId, name and model are read here. */
+  session: SessionRecord;
+  /** True while the session is actively generating; command rows are pre-disabled. */
+  busy: boolean;
+  /** Optional toast sink `(msg, type) => void`. */
+  toast?: (message: ReactNode, type?: ToastType) => void;
+  /** Called on outside click / Escape / after an action. */
+  onClose: () => void;
+  /** Tells the parent pane to switch its header name into an inline rename input. */
+  onStartRename: () => void;
+  /** Promotes this pane into the featured (large) cell of the 3/5/7 layouts.
+   *  Undefined — and the row hidden — when the layout has no featured cell
+   *  or this pane already occupies it. */
+  onMakeFeatured?: () => void;
+}
+
+export default function PaneActionsMenu({ session, busy, toast, onClose, onStartRename, onMakeFeatured }: PaneActionsMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const firstItemRef = useRef<HTMLButtonElement | null>(null);
   const [clearConfirm, setClearConfirm] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
 
@@ -76,11 +102,11 @@ export default function PaneActionsMenu({ session, busy, toast, onClose, onStart
 
   // Escape closes; outside mousedown closes (matches BridgeModal / LocationContextMenu pattern)
   useEffect(() => {
-    const handleKey = (e) => {
+    const handleKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") onClose();
     };
-    const handleClick = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) onClose();
+    const handleClick = (e: MouseEvent): void => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node | null)) onClose();
     };
     document.addEventListener("keydown", handleKey);
     document.addEventListener("mousedown", handleClick);
@@ -91,7 +117,7 @@ export default function PaneActionsMenu({ session, busy, toast, onClose, onStart
   }, [onClose]);
 
   const sendCommand = useCallback(
-    async (command) => {
+    async (command: string): Promise<boolean> => {
       if (!session.terminalId) return false;
       try {
         const res = await fetch(`/api/terminals/${session.terminalId}/command`, {
@@ -99,18 +125,20 @@ export default function PaneActionsMenu({ session, busy, toast, onClose, onStart
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ command }),
         });
-        const data = await res.json().catch(() => ({}));
+        const data: unknown = await res.json().catch(() => ({}));
         if (res.status === 409) {
           toast?.(BUSY_TITLE, "error");
           return false;
         }
-        if (!res.ok || data.ok === false) {
-          toast?.(data.error || "Command failed", "error");
+        const payload: CommandResponse | null =
+          typeof data === "object" && data !== null ? (data as CommandResponse) : null;
+        if (!res.ok || payload?.ok === false) {
+          toast?.(payload?.error || "Command failed", "error");
           return false;
         }
         return true;
       } catch (err) {
-        toast?.(`Command failed: ${err.message}`, "error");
+        toast?.(`Command failed: ${err instanceof Error ? err.message : String(err)}`, "error");
         return false;
       }
     },

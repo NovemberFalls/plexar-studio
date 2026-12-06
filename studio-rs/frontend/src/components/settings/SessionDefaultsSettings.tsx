@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- buildModelSelectGroups
    is exported so the test suite asserts grouping against the shared model source
    directly, instead of a fixture that could drift from it. Same accommodation
@@ -42,7 +41,10 @@
  *   isDirty(dottedPath) → bool; true fields highlight in --cc-waiting
  */
 
+import type { CSSProperties, ComponentType, ReactNode } from "react";
 import { Cpu, Info, TriangleAlert } from "lucide-react";
+import type { ModelGroup } from "../../types/api";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 // Same sources the DEFAULTS pill uses. Do NOT re-declare any of these lists
 // here; a second copy is exactly the drift the owner objected to.
 //   · model list  → TopBar's documented re-export of modelCatalog
@@ -55,16 +57,16 @@ import { useModelCatalog } from "../../modelCatalog";
 // ── tokens / shared style fragments (mirrors ProvidersSettings) ────────────
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -72,7 +74,7 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-const FIELD_GRID = {
+const FIELD_GRID: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
@@ -81,7 +83,7 @@ const FIELD_GRID = {
 };
 
 /** Provider → the badge text shown beside a model option's group. */
-const PROVIDER_BADGE = {
+const PROVIDER_BADGE: Record<string, string | null> = {
   local: "local",
   openrouter: "OpenRouter",
   anthropic: null,
@@ -89,7 +91,18 @@ const PROVIDER_BADGE = {
 
 // ── primitives ────────────────────────────────────────────
 
-function SectionTitle({ children, note }) {
+type IconComponent = ComponentType<{ size?: number; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+
+interface SelectOption {
+  value: string;
+  label: string;
+}
+interface SelectGroup {
+  label: string;
+  options: SelectOption[];
+}
+
+function SectionTitle({ children, note }: { children?: ReactNode; note?: string }) {
   return (
     <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
       <span style={{ ...LABEL, fontSize: 10, color: "var(--cc-fg)" }}>{children}</span>
@@ -98,7 +111,17 @@ function SectionTitle({ children, note }) {
   );
 }
 
-function CardHeader({ icon: Icon, token, name, children }) {
+function CardHeader({
+  icon: Icon,
+  token,
+  name,
+  children,
+}: {
+  icon: IconComponent;
+  token: string;
+  name: string;
+  children?: ReactNode;
+}) {
   return (
     <div
       style={{
@@ -136,7 +159,15 @@ function CardHeader({ icon: Icon, token, name, children }) {
   );
 }
 
-function Badge({ children, token = "var(--cc-dim)", testId }) {
+function Badge({
+  children,
+  token = "var(--cc-dim)",
+  testId,
+}: {
+  children?: ReactNode;
+  token?: string;
+  testId?: string;
+}) {
   return (
     <span
       data-testid={testId}
@@ -161,7 +192,17 @@ function Badge({ children, token = "var(--cc-dim)", testId }) {
   );
 }
 
-function FieldRow({ label, hint, action, children }) {
+function FieldRow({
+  label,
+  hint,
+  action,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div style={FIELD_GRID}>
       <div style={{ minWidth: 0 }}>
@@ -175,7 +216,17 @@ function FieldRow({ label, hint, action, children }) {
 }
 
 /** Inline callout. `token` decides the tone: DIRTY for "not in force yet". */
-function Callout({ token = DIRTY, icon: Icon = TriangleAlert, children, testId }) {
+function Callout({
+  token = DIRTY,
+  icon: Icon = TriangleAlert,
+  children,
+  testId,
+}: {
+  token?: string;
+  icon?: IconComponent;
+  children?: ReactNode;
+  testId?: string;
+}) {
   return (
     <div
       data-testid={testId}
@@ -217,13 +268,22 @@ function SettingSelect({
   hint,
   action,
   mono,
+}: Pick<SettingsPageProps, "get" | "setField" | "isDirty"> & {
+  label: string;
+  path: string;
+  options?: SelectOption[];
+  groups?: SelectGroup[];
+  fallback?: string;
+  hint?: string;
+  action?: ReactNode;
+  mono?: boolean;
 }) {
   const dirty = Boolean(isDirty?.(path));
-  const raw = get(path, fallback);
+  const raw = get<string | null | undefined>(path, fallback);
   // null is how settings.json spells "not chosen"; render it as the fallback
   // rather than letting the select go uncontrolled.
   const value = raw === null || raw === undefined ? fallback : raw;
-  const renderOption = (o) => (
+  const renderOption = (o: SelectOption) => (
     <option key={`${o.value}`} value={o.value}>
       {o.label}
     </option>
@@ -251,7 +311,7 @@ function SettingSelect({
         }}
       >
         {groups
-          ? groups.map((g) => (
+          ? groups.map((g: SelectGroup) => (
               <optgroup key={g.label} label={g.label}>
                 {g.options.map(renderOption)}
               </optgroup>
@@ -274,10 +334,18 @@ function SettingToggle({
   disabled,
   onLabel = "On",
   offLabel = "Off",
+}: Pick<SettingsPageProps, "get" | "setField" | "isDirty"> & {
+  label: string;
+  path: string;
+  hint?: string;
+  title?: string;
+  disabled?: boolean;
+  onLabel?: string;
+  offLabel?: string;
 }) {
   const dirty = Boolean(isDirty?.(path));
   const on = Boolean(get(path, false));
-  const segment = (active, text, next) => (
+  const segment = (active: boolean, text: string, next: boolean) => (
     <button
       key={text}
       type="button"
@@ -343,7 +411,7 @@ function SettingToggle({
  * provider also gets that word in its optgroup label, because an optgroup is the
  * only place a native select lets us put it.
  */
-export function buildModelSelectGroups(catalogGroups) {
+export function buildModelSelectGroups(catalogGroups: ModelGroup[] | null | undefined): SelectGroup[] {
   const source =
     Array.isArray(catalogGroups) && catalogGroups.length > 0 ? catalogGroups : MODEL_GROUPS;
   return source
@@ -361,7 +429,7 @@ export function buildModelSelectGroups(catalogGroups) {
 }
 
 /** Flat list of every id the select offers — used for the fast-mode eligibility check. */
-function flatModels(catalogGroups) {
+function flatModels(catalogGroups: ModelGroup[] | null | undefined) {
   const source =
     Array.isArray(catalogGroups) && catalogGroups.length > 0 ? catalogGroups : MODEL_GROUPS;
   const models = source.flatMap((g) => (Array.isArray(g.models) ? g.models : []));
@@ -370,7 +438,7 @@ function flatModels(catalogGroups) {
 
 // ── page ──────────────────────────────────────────────────
 
-export default function SessionDefaultsSettings({ get, setField, isDirty }) {
+export default function SessionDefaultsSettings({ get, setField, isDirty }: SettingsPageProps) {
   // Same hook TopBar calls. Without a ModelCatalogProvider above us this is the
   // static fallback catalog, which is exactly what the pill falls back to too.
   const catalog = useModelCatalog();

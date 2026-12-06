@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect } from 'vitest';
 import {
   THEMES,
@@ -55,7 +54,7 @@ describe('theme properties', () => {
   it.each(themeEntries)(
     '%s id matches its key in THEMES',
     (id, theme) => {
-      expect(theme.id).toBe(id);
+      expect(theme!.id).toBe(id);
     },
   );
 });
@@ -64,7 +63,7 @@ describe('getTheme', () => {
   it('returns a theme object for a valid id', () => {
     const theme = getTheme('va-night');
     expect(theme).toBeDefined();
-    expect(theme.id).toBe('va-night');
+    expect(theme!.id).toBe('va-night');
   });
 
   it('returns null for an invalid id', () => {
@@ -150,7 +149,7 @@ describe('--cc-kw removal', () => {
 
   it('leaves the syntax group as exactly type / macro / num', () => {
     const syntax = TOKEN_GROUPS.find((g) => g.id === 'syntax');
-    expect(syntax.tokens).toEqual(['--cc-type', '--cc-macro', '--cc-num']);
+    expect(syntax!.tokens).toEqual(['--cc-type', '--cc-macro', '--cc-num']);
   });
 
   it('is absent from every palette object', () => {

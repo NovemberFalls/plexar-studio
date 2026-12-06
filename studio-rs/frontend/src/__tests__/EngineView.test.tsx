@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Engine ▸ frame tests: tab routing, the two hand-off links, the polling gate,
  * and the offline contract (unknown must never render as a measured zero).
@@ -21,7 +20,7 @@ import { useLocalModelsPoller, __resetLocalModelsStore } from "../hooks/useLocal
  * supply the shell's half of that contract, which is exactly what this harness
  * is: App, reduced to the one hook it owns.
  */
-function WithShell(props) {
+function WithShell(props: React.ComponentProps<typeof EngineView>) {
   useLocalModelsPoller({ enabled: true, provider: props.provider, watching: true });
   return <EngineView {...props} />;
 }
@@ -75,8 +74,8 @@ const PAYLOADS = {
   "/health": { broker: { reachable: true }, provider: { reachable: true, models_loaded: 1 }, ok: true },
 };
 
-function mockFetch(overrides = {}) {
-  return vi.fn((url) => {
+function mockFetch(overrides: Record<string, unknown> = {}) {
+  return vi.fn((url: string) => {
     const path = String(url).replace(/^\/api\/local\/[^/]+/, "").split("?")[0];
     if (path in overrides) {
       const v = overrides[path];
@@ -91,18 +90,19 @@ function mockFetch(overrides = {}) {
         });
       }
       // { status, body } for the refusal codes whose STATUS is the contract.
-      if (v && typeof v === "object" && typeof v.status === "number" && "body" in v) {
-        return Promise.resolve({ ok: v.status < 400, status: v.status, json: async () => v.body });
+      if (v && typeof v === "object" && typeof (v as { status?: unknown }).status === "number" && "body" in v) {
+        const r = v as { status: number; body: unknown };
+        return Promise.resolve({ ok: r.status < 400, status: r.status, json: async () => r.body });
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => v });
     }
-    const body = PAYLOADS[path];
+    const body = (PAYLOADS as Record<string, unknown>)[path];
     if (!body) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
     return Promise.resolve({ ok: true, status: 200, json: async () => body });
   });
 }
 
-const paths = (fetchMock) => fetchMock.mock.calls.map(([u]) => String(u));
+const paths = (fetchMock: unknown) => (fetchMock as ReturnType<typeof vi.fn>).mock.calls.map(([u]: unknown[]) => String(u));
 
 /** Flush the mount poll so React does not warn about an unwrapped update in
  *  tests whose assertions are all synchronous. */
@@ -111,7 +111,7 @@ const settle = () => act(async () => {});
 describe("EngineView frame", () => {
   beforeEach(() => {
     __resetLocalModelsStore();
-    globalThis.fetch = mockFetch();
+    globalThis.fetch = mockFetch() as unknown as typeof fetch;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -222,10 +222,10 @@ describe("EngineView frame", () => {
     // store (App drives the single poller) because App needs the same read for
     // the model-load busy marker. Engine asking as well was a duplicate request
     // every 10s. See useLocalModels.test.jsx for the dedup guard.
-    expect(called.some((u) => u.includes("/models"))).toBe(false);
-    expect(called.some((u) => u.includes("/metrics"))).toBe(true);
-    expect(called.some((u) => u.includes("/queue"))).toBe(false);
-    expect(called.some((u) => u.includes("/traces"))).toBe(false);
+    expect(called.some((u: string) => u.includes("/models"))).toBe(false);
+    expect(called.some((u: string) => u.includes("/metrics"))).toBe(true);
+    expect(called.some((u: string) => u.includes("/queue"))).toBe(false);
+    expect(called.some((u: string) => u.includes("/traces"))).toBe(false);
   });
 
   it("tears the poll intervals down on unmount", async () => {
@@ -234,17 +234,17 @@ describe("EngineView frame", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3100);
     });
-    const before = globalThis.fetch.mock.calls.length;
+    const before = vi.mocked(globalThis.fetch).mock.calls.length;
     expect(before).toBeGreaterThan(0);
     unmount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20000);
     });
-    expect(globalThis.fetch.mock.calls.length).toBe(before);
+    expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(before);
   });
 
   it("renders offline state rather than zeros when the engine does not answer", async () => {
-    globalThis.fetch = mockFetch({ "/metrics": "reject", "/health": "reject" });
+    globalThis.fetch = mockFetch({ "/metrics": "reject", "/health": "reject" }) as unknown as typeof fetch;
     render(<EngineView provider={PROVIDER} onNavigate={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByTestId("lane-offline")).toBeInTheDocument());
@@ -295,7 +295,7 @@ describe("EngineView frame", () => {
     expect(note).toHaveTextContent(/COCKPIT_MANAGED_VLLM/);
     expect(note).toHaveTextContent(/Restart it where you started it/i);
     // Nothing may have been POSTed to the lifecycle routes.
-    expect(paths(globalThis.fetch).some((u) => u.includes("/restart"))).toBe(false);
+    expect(paths(globalThis.fetch).some((u: string) => u.includes("/restart"))).toBe(false);
   });
 
   it("renders the working controls for a managed provider that declares model-control", async () => {
@@ -314,7 +314,7 @@ describe("EngineView frame", () => {
   });
 
   it("retracts the control on a 404 instead of reporting a failure", async () => {
-    globalThis.fetch = mockFetch({ "/restart": "notfound" });
+    globalThis.fetch = mockFetch({ "/restart": "notfound" }) as unknown as typeof fetch;
     const onToast = vi.fn();
     render(<WithShell provider={VLLM} onNavigate={vi.fn()} onToast={onToast} />);
     await waitFor(() => expect(screen.getByTestId("engine-restart")).toBeEnabled());
@@ -334,7 +334,7 @@ describe("EngineView frame", () => {
     const REFUSAL =
       "vLLM is external — Plexar Studio can't restart it. Set COCKPIT_MANAGED_VLLM=1 and restart Plexar Studio " +
       "to let it own the container.";
-    globalThis.fetch = mockFetch({ "/restart": { status: 409, body: { error: REFUSAL, managed: false, env: "COCKPIT_MANAGED_VLLM" } } });
+    globalThis.fetch = mockFetch({ "/restart": { status: 409, body: { error: REFUSAL, managed: false, env: "COCKPIT_MANAGED_VLLM" } } }) as unknown as typeof fetch;
     const onToast = vi.fn();
     render(<WithShell provider={VLLM} onNavigate={vi.fn()} onToast={onToast} />);
     await waitFor(() => expect(screen.getByTestId("engine-restart")).toBeEnabled());
@@ -360,23 +360,23 @@ describe("EngineView frame", () => {
   it("confirm-gates Restart before touching the engine", async () => {
     render(<WithShell provider={VLLM} onNavigate={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("engine-restart")).toBeEnabled());
-    const before = globalThis.fetch.mock.calls.length;
+    const before = vi.mocked(globalThis.fetch).mock.calls.length;
 
     fireEvent.click(screen.getByTestId("engine-restart"));
     expect(screen.getByTestId("engine-restart-confirm")).toBeInTheDocument();
     // First click must not have fired anything.
     expect(
-      paths(globalThis.fetch).slice(before).some((u) => u.includes("/restart"))
+      paths(globalThis.fetch).slice(before).some((u: string) => u.includes("/restart"))
     ).toBe(false);
 
     fireEvent.click(screen.getByTestId("engine-restart-confirm"));
     await waitFor(() =>
-      expect(paths(globalThis.fetch).some((u) => u.includes("/restart"))).toBe(true)
+      expect(paths(globalThis.fetch).some((u: string) => u.includes("/restart"))).toBe(true)
     );
   });
 
   it("treats a 404 from load as not-offered and retracts the row buttons", async () => {
-    globalThis.fetch = mockFetch({ "/models/qwen3-coder-30b-awq/unload": "notfound" });
+    globalThis.fetch = mockFetch({ "/models/qwen3-coder-30b-awq/unload": "notfound" }) as unknown as typeof fetch;
     const onToast = vi.fn();
     render(<WithShell provider={VLLM} tab="models" onNavigate={vi.fn()} onToast={onToast} />);
     const btn = await waitFor(() => screen.getByRole("button", { name: /^Unload qwen3-coder-30b-awq$/i }));
@@ -391,7 +391,7 @@ describe("EngineView frame", () => {
     const REFUSAL = "lms CLI not found on PATH — install it or set COCKPIT_LMS_PATH.";
     globalThis.fetch = mockFetch({
       "/models/qwen3-coder-30b-awq/unload": { status: 409, body: { error: REFUSAL } },
-    });
+    }) as unknown as typeof fetch;
     const onToast = vi.fn();
     render(<WithShell provider={VLLM} tab="models" onNavigate={vi.fn()} onToast={onToast} />);
     const btn = await waitFor(() => screen.getByRole("button", { name: /^Unload qwen3-coder-30b-awq$/i }));

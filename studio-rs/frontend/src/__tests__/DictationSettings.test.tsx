@@ -1,11 +1,10 @@
-// @ts-nocheck
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import DictationSettings from "../components/settings/DictationSettings.tsx";
 import { SETTINGS_GROUPS, SETTINGS_SECTION_LABELS } from "../components/settings/SettingsNav.tsx";
 
-function model(id, state, extra = {}) {
+function model(id: string, state: unknown, extra = {}) {
   return {
     id,
     label: `Label ${id}`,
@@ -43,8 +42,8 @@ function statusBody(over = {}) {
   };
 }
 
-let body;
-let calls;
+let body: Record<string, unknown>;
+let calls: Array<{ url: string; method: string }>;
 
 function installFetch() {
   calls = [];
@@ -54,12 +53,12 @@ function installFetch() {
       return { ok: true, status: 200, json: async () => body };
     }
     return { ok: true, status: 200, json: async () => ({ state: "absent" }) };
-  });
+  }) as unknown as typeof fetch;
 }
 
-function renderPage(values = {}) {
+function renderPage(values: Record<string, unknown> = {}) {
   const setField = vi.fn();
-  const get = (path, fb) => (path in values ? values[path] : fb);
+  const get = (<T,>(path: string, fb?: T) => (path in values ? (values as Record<string, unknown>)[path] : fb) as T);
   const utils = render(<DictationSettings get={get} setField={setField} isDirty={() => false} />);
   return { setField, ...utils };
 }
@@ -268,17 +267,17 @@ describe("DictationSettings polling", () => {
 describe("Dictation nav entry", () => {
   it("is in the System group right after keybindings", () => {
     const system = SETTINGS_GROUPS.find((g) => g.label === "System");
-    const ids = system.items.map((i) => i.id);
+    const ids = system!.items.map((i) => i.id);
     expect(ids[ids.indexOf("keybindings") + 1]).toBe("dictation");
     expect(SETTINGS_SECTION_LABELS.dictation).toBe("Dictation");
   });
 
   it("routes to the page rather than the not-built panel", async () => {
     const { default: SettingsView } = await import("../components/settings/SettingsView.tsx");
-    globalThis.fetch = vi.fn(async (url) => {
+    globalThis.fetch = vi.fn(async (url: string) => {
       if (url === "/api/dictation/status") return { ok: true, status: 200, json: async () => body };
       return { ok: true, status: 200, json: async () => ({ path: "p", settings: {} }) };
-    });
+    }) as unknown as typeof fetch;
     render(<SettingsView section="dictation" onSelectSection={() => {}} />);
     expect(await screen.findByTestId("dictation-settings")).toBeInTheDocument();
     expect(screen.queryByTestId("not-built-panel")).not.toBeInTheDocument();

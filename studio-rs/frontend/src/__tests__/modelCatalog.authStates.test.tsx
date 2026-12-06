@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * S9 UI arm — the model picker must render THREE distinguishable states.
  *
@@ -20,10 +19,10 @@ import {
   NO_MODEL_LIST_NOTE,
 } from "../modelCatalog.ts";
 
-const PROVIDER = { id: "plexar-vllm", label: "Plexar-vLLM", capabilities: ["models"] };
+const PROVIDER = { id: "plexar-vllm", label: "Plexar-vLLM", capabilities: ["models"] } as unknown as NonNullable<Parameters<typeof buildLocalGroups>[0]>[number];
 
-function groupsFor(resp) {
-  return buildLocalGroups([PROVIDER], { "plexar-vllm": resp });
+function groupsFor(resp: unknown) {
+  return buildLocalGroups([PROVIDER], { "plexar-vllm": resp as never });
 }
 
 describe("model picker: reachable, refused and down are three different things", () => {
@@ -84,7 +83,7 @@ describe("model picker: reachable, refused and down are three different things",
     const refused = groupsFor({ reachable: true, authorized: false, models: [], reason: "unauthorized" });
     const down = groupsFor({ reachable: false });
 
-    const shape = (g) => JSON.stringify([g.length, g[0]?.note ?? null, g[0]?.models?.length ?? null]);
+    const shape = (g: ReturnType<typeof buildLocalGroups>) => JSON.stringify([g.length, g[0]?.note ?? null, g[0]?.models?.length ?? null]);
     expect(shape(up)).not.toBe(shape(refused));
     expect(shape(up)).not.toBe(shape(down));
     // The one that was broken: refused and down were both "nothing at all".
@@ -94,7 +93,7 @@ describe("model picker: reachable, refused and down are three different things",
   it("does not disturb the existing no-capability rendering", () => {
     // A provider without `models` is healthy and must keep its own note --
     // regression guard on the precedent this fix was modelled on.
-    const groups = buildLocalGroups([{ id: "x", label: "X", capabilities: [] }], {});
+    const groups = buildLocalGroups([{ id: "x", label: "X", capabilities: [] } as unknown as NonNullable<Parameters<typeof buildLocalGroups>[0]>[number]], {});
     expect(groups[0].note).toBe(NO_MODEL_LIST_NOTE);
     expect(groups[0].note).not.toBe(UNAUTHORIZED_NOTE);
   });

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * reports/format.js — formatters and pure data helpers for the Reports section.
  *
@@ -18,6 +17,36 @@
  * recently, so a long range can span turns that predate the recording. That is
  * what `tool_events_since` and `toolCoverage()` below are for.
  */
+
+/** A loosely-typed server row (usage session, by_day entry, kpis...). Values are unknown until narrowed. */
+export type Row = Record<string, unknown>;
+
+export interface ToolCoverageArgs {
+  range?: string;
+  generatedAt?: unknown;
+  byDay?: unknown;
+  toolEventsSince?: unknown;
+}
+export interface ToolCoverage {
+  state: "none" | "partial" | "full";
+  since: string | null;
+}
+export interface CostBasisSummary {
+  exact: number;
+  backfilled: number;
+  unpriced: number;
+  total: number;
+}
+export interface DeltaRule {
+  key: string;
+  mode: "count" | "cost" | "points";
+  up: string;
+  down: string;
+}
+export interface Delta {
+  tone: string;
+  text: string;
+}
 
 export const NOT_REPORTED = "not reported";
 export const DASH = "—";
@@ -60,18 +89,18 @@ export const DAY_SERIES = [
  * Lives here rather than in the panel because a file that exports both a
  * component and a helper breaks fast refresh.
  */
-export function toPlexarRange(range) {
+export function toPlexarRange(range: string): string {
   return range === "all" ? "lifetime" : range;
 }
 
 /** null / undefined / NaN / Infinity all mean "no value", never zero. */
-export function isMissing(v) {
+export function isMissing(v: unknown): boolean {
   if (v === null || v === undefined) return true;
   return typeof v === "number" && !Number.isFinite(v);
 }
 
 /** A number we can arithmetic on, or null. Never coerces a missing value to 0. */
-export function num(v) {
+export function num(v: unknown): number | null {
   return isMissing(v) ? null : Number(v);
 }
 
@@ -85,18 +114,18 @@ export function num(v) {
  * differs: that one renders `String(Math.round(n))` with no separators for
  * tight live-telemetry stats. Two names, two jobs, no accidental unification.
  */
-export function fmtInt(n) {
+export function fmtInt(n: unknown): string {
   if (typeof n !== "number" || !isFinite(n)) return "—";
   return n.toLocaleString();
 }
 
 /** Missing-safe integer with thousands separators. */
-export function fmtCount(n, missing = NOT_REPORTED) {
+export function fmtCount(n: unknown, missing: string = NOT_REPORTED): string {
   return isMissing(n) ? missing : fmtInt(Number(n));
 }
 
 /** Cost, always two decimals per the spec. Missing is not $0.00. */
-export function fmtCost(n, missing = NOT_REPORTED) {
+export function fmtCost(n: unknown, missing: string = NOT_REPORTED): string {
   if (isMissing(n)) return missing;
   const v = Number(n);
   const sign = v < 0 ? "-" : "";
@@ -109,7 +138,7 @@ export function fmtCost(n, missing = NOT_REPORTED) {
  * 0..1 are read as fractions and anything above 1 is taken as already being a
  * percent. Either way we never invent a number for a null.
  */
-export function fmtPct(n, missing = NOT_REPORTED) {
+export function fmtPct(n: unknown, missing: string = NOT_REPORTED): string {
   if (isMissing(n)) return missing;
   const v = Number(n);
   const scaled = v > 1 ? v : v * 100;
@@ -123,7 +152,7 @@ export function fmtPct(n, missing = NOT_REPORTED) {
 }
 
 /** 0..1 fraction for bar widths, from the same ambiguous share encoding. */
-export function shareFraction(n) {
+export function shareFraction(n: unknown): number {
   if (isMissing(n)) return 0;
   const v = Number(n);
   const f = v > 1 ? v / 100 : v;
@@ -135,7 +164,7 @@ export function shareFraction(n) {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "Jul 30" — a short day label for the chart's x axis. */
-export function dayLabel(iso) {
+export function dayLabel(iso: unknown): string {
   const s = typeof iso === "string" ? iso : "";
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
   if (!m) return s || DASH;
@@ -145,7 +174,7 @@ export function dayLabel(iso) {
 }
 
 /** "Jul 29, 2026" — a dated label for prose, read straight off the ISO string. */
-export function fmtSinceDate(iso) {
+export function fmtSinceDate(iso: unknown): string {
   const s = typeof iso === "string" ? iso : "";
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
   if (!m) return s || DASH;
@@ -156,7 +185,7 @@ export function fmtSinceDate(iso) {
 // ── tool-call coverage ────────────────────────────────────
 
 /** Window length of each bounded range, in ms. `all` is deliberately absent. */
-const RANGE_MS = {
+const RANGE_MS: Record<string, number> = {
   "24h": 24 * 60 * 60 * 1000,
   "7d": 7 * 24 * 60 * 60 * 1000,
   "30d": 30 * 24 * 60 * 60 * 1000,
@@ -171,12 +200,12 @@ const RANGE_MS = {
  * the server actually reported (`by_day` is gap-filled, so that IS the start of
  * the data); with no days at all the range is unbounded and returns null.
  */
-export function rangeStartMs(range, generatedAt, byDay) {
-  const span = RANGE_MS[range];
+export function rangeStartMs(range: string | undefined, generatedAt: unknown, byDay: unknown): number | null {
+  const span = range ? RANGE_MS[range] : undefined;
   const now = Date.parse(typeof generatedAt === "string" ? generatedAt : "");
   if (span && Number.isFinite(now)) return now - span;
-  let earliest = null;
-  for (const d of Array.isArray(byDay) ? byDay : []) {
+  let earliest: number | null = null;
+  for (const d of (Array.isArray(byDay) ? byDay : []) as Row[]) {
     const t = Date.parse(`${String(d?.day || "")}T00:00:00Z`);
     if (Number.isFinite(t) && (earliest === null || t < earliest)) earliest = t;
   }
@@ -201,7 +230,7 @@ export function rangeStartMs(range, generatedAt, byDay) {
  * definition. Erring toward "partial" is the safe direction: the failure to
  * avoid is presenting an undercount as a total.
  */
-export function toolCoverage({ range, generatedAt, byDay, toolEventsSince } = {}) {
+export function toolCoverage({ range, generatedAt, byDay, toolEventsSince }: ToolCoverageArgs = {}): ToolCoverage {
   if (typeof toolEventsSince !== "string" || toolEventsSince.length === 0) {
     return { state: "none", since: null };
   }
@@ -227,7 +256,7 @@ export function toolCoverage({ range, generatedAt, byDay, toolEventsSince } = {}
  * silence. Also false when total_tokens is null: a null already renders as "not
  * reported" and needs no second explanation.
  */
-export function tokensUnreported(kpis, sessions) {
+export function tokensUnreported(kpis: Row | null | undefined, sessions: unknown): boolean {
   const tokens = num(kpis?.total_tokens);
   if (tokens === null || tokens !== 0) return false;
   const turns = num(kpis?.turns);
@@ -252,11 +281,12 @@ export function tokensUnreported(kpis, sessions) {
  * users learn to skip — which would waste it for the ranges that need it. As
  * new turns are priced at ingest this note retires itself.
  */
-export function costBasisSummary(basis) {
+export function costBasisSummary(basis: unknown): CostBasisSummary | null {
   if (!basis || typeof basis !== "object") return null;
-  const exact = num(basis.exact);
-  const backfilled = num(basis.backfilled);
-  const unpriced = num(basis.unpriced);
+  const bo = basis as Row;
+  const exact = num(bo.exact);
+  const backfilled = num(bo.backfilled);
+  const unpriced = num(bo.unpriced);
   if (exact === null && backfilled === null && unpriced === null) return null;
   const e = Math.max(0, exact || 0);
   const b = Math.max(0, backfilled || 0);
@@ -272,7 +302,7 @@ export function costBasisSummary(basis) {
  * in a large window is a footnote, whereas a whole history priced retroactively
  * changes what the headline figure means.
  */
-export function proportionPhrase(count, total) {
+export function proportionPhrase(count: unknown, total: unknown): string {
   const c = num(count);
   const t = num(total);
   if (c === null) return DASH;
@@ -288,7 +318,7 @@ export function proportionPhrase(count, total) {
  * worth noticing, `flat` is neutral. Lives here rather than in KpiRow so the
  * mapping is assertable without importing a component.
  */
-export const DELTA_TOKEN = {
+export const DELTA_TOKEN: Record<string, string> = {
   good: "var(--cc-ok)",
   cost: "var(--cc-waiting)",
   flat: "var(--cc-dim)",
@@ -312,7 +342,7 @@ export const DELTA_TOKEN = {
  *   - local share: up is good (it displaced API spend), down flat. A drop is
  *     usually just a deliberate model choice, not a regression to flag.
  */
-export const DELTA_RULES = {
+export const DELTA_RULES: Record<string, DeltaRule> = {
   "total-tokens": { key: "total_tokens", mode: "count", up: "flat", down: "flat" },
   cost: { key: "cost", mode: "cost", up: "cost", down: "good" },
   "cache-hit-rate": { key: "cache_hit_rate", mode: "points", up: "good", down: "cost" },
@@ -322,13 +352,13 @@ export const DELTA_RULES = {
 };
 
 /** A rate as percentage points, using the same fraction-or-percent reading as fmtPct. */
-function pctPoints(v) {
+function pctPoints(v: unknown): number | null {
   const n = num(v);
   if (n === null) return null;
   return n > 1 ? n : n * 100;
 }
 
-const SIGN = (n) => (n > 0 ? "+" : "-");
+const SIGN = (n: number): string => (n > 0 ? "+" : "-");
 
 /**
  * Build the KpiRow `deltas` map from `previous`.
@@ -342,14 +372,15 @@ const SIGN = (n) => (n > 0 ? "+" : "-");
  * with the prior figure spelled out, because "+∞%" and "NaN%" are worse than
  * verbose.
  */
-export function buildDeltas(kpis, previous, range) {
-  if (!previous || previous.available !== true) return {};
-  const prev = previous.kpis && typeof previous.kpis === "object" ? previous.kpis : null;
+export function buildDeltas(kpis: unknown, previous: unknown, range: string): Record<string, Delta> {
+  const pv = previous as Row | null | undefined;
+  if (!pv || pv.available !== true) return {};
+  const prev = pv.kpis && typeof pv.kpis === "object" ? (pv.kpis as Row) : null;
   if (!prev) return {};
-  const cur = kpis && typeof kpis === "object" ? kpis : {};
+  const cur: Row = kpis && typeof kpis === "object" ? (kpis as Row) : {};
   const label = `previous ${RANGES.find((r) => r.id === range)?.label || range || "period"}`;
 
-  const out = {};
+  const out: Record<string, Delta> = {};
   for (const [id, rule] of Object.entries(DELTA_RULES)) {
     const isPoints = rule.mode === "points";
     const now = isPoints ? pctPoints(cur[rule.key]) : num(cur[rule.key]);
@@ -365,7 +396,7 @@ export function buildDeltas(kpis, previous, range) {
     const sign = SIGN(diff);
     const mag = Math.abs(diff);
 
-    let text;
+    let text: string;
     if (isPoints) {
       text = `${sign}${mag.toFixed(1)} pts vs ${label}`;
     } else if (was === 0) {
@@ -388,8 +419,8 @@ export function buildDeltas(kpis, previous, range) {
  * the sum of the rows that do report it. `missing` counts the rows excluded so
  * the footer can say the total is partial instead of silently understating it.
  */
-export function sumColumn(rows, key) {
-  const list = Array.isArray(rows) ? rows : [];
+export function sumColumn(rows: unknown, key: string): { value: number | null; missing: number; counted: number } {
+  const list = (Array.isArray(rows) ? rows : []) as Row[];
   let total = 0;
   let counted = 0;
   let missing = 0;
@@ -409,12 +440,12 @@ export function sumColumn(rows, key) {
  * that is no longer live — the usage DB has no name column — so fall back to
  * the terminal id, then the project, rather than leaving a blank gap.
  */
-export function sessionLabel(row) {
-  return row?.name || row?.terminal_id || row?.project || "unnamed session";
+export function sessionLabel(row: Row | null | undefined): string {
+  return String(row?.name || row?.terminal_id || row?.project || "unnamed session");
 }
 
 /** Total tokens for one by_day row, preferring the server's own `total`. */
-export function dayTotal(day) {
+export function dayTotal(day: Row | null | undefined): number | null {
   const given = num(day?.total);
   if (given !== null) return given;
   let sum = 0;
@@ -430,9 +461,9 @@ export function dayTotal(day) {
 }
 
 /** Distinct non-empty values of `key` across rows, sorted, for the filter pills. */
-export function filterOptions(rows, key) {
-  const seen = new Set();
-  for (const r of Array.isArray(rows) ? rows : []) {
+export function filterOptions(rows: unknown, key: string): string[] {
+  const seen = new Set<string>();
+  for (const r of (Array.isArray(rows) ? rows : []) as Row[]) {
     const v = r?.[key];
     if (typeof v === "string" && v.length > 0) seen.add(v);
   }
@@ -440,8 +471,8 @@ export function filterOptions(rows, key) {
 }
 
 /** Apply the active project/model filter pills to the session rows. */
-export function applyFilters(rows, { project, model } = {}) {
-  let out = Array.isArray(rows) ? rows : [];
+export function applyFilters(rows: unknown, { project, model }: { project?: string | null; model?: string | null } = {}): Row[] {
+  let out = (Array.isArray(rows) ? rows : []) as Row[];
   if (project) out = out.filter((r) => r?.project === project);
   if (model) out = out.filter((r) => r?.model === model);
   return out;
@@ -450,7 +481,7 @@ export function applyFilters(rows, { project, model } = {}) {
 // ── CSV export ────────────────────────────────────────────
 
 /** Columns of the sessions table, in display order. Header row of the CSV. */
-export const CSV_COLUMNS = [
+export const CSV_COLUMNS: [string, (r: Row | null | undefined) => unknown][] = [
   ["session", (r) => r?.name || r?.terminal_id || ""],
   ["project", (r) => r?.project || ""],
   ["model", (r) => r?.model || ""],
@@ -465,7 +496,7 @@ export const CSV_COLUMNS = [
 ];
 
 /** RFC4180-ish escaping: quote when the value contains a comma, quote or newline. */
-function csvCell(value) {
+function csvCell(value: unknown): string {
   if (isMissing(value)) return ""; // an empty cell, NOT a zero
   const s = String(value);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -476,8 +507,8 @@ function csvCell(value) {
  * the already-filtered rows, so the export honours the active range and the
  * project/model pills. Missing values are empty cells, never 0.
  */
-export function buildSessionsCsv(rows) {
-  const list = Array.isArray(rows) ? rows : [];
+export function buildSessionsCsv(rows: unknown): string {
+  const list = (Array.isArray(rows) ? rows : []) as Row[];
   const lines = [CSV_COLUMNS.map(([name]) => name).join(",")];
   for (const r of list) {
     lines.push(CSV_COLUMNS.map(([, read]) => csvCell(read(r))).join(","));
@@ -486,7 +517,7 @@ export function buildSessionsCsv(rows) {
 }
 
 /** `cockpit-usage-7d-2026-07-30.csv` */
-export function csvFilename(range, generatedAt) {
+export function csvFilename(range: string | null | undefined, generatedAt: unknown): string {
   const iso = typeof generatedAt === "string" ? generatedAt.slice(0, 10) : "";
   const stamp = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : new Date().toISOString().slice(0, 10);
   return `cockpit-usage-${range || "all"}-${stamp}.csv`;
@@ -506,12 +537,13 @@ export function csvFilename(range, generatedAt) {
  * A dropped detail would be worse than a wrong one -- an empty reason reads as
  * "nothing was wrong" -- so an unparseable shape is stringified, not discarded.
  */
-export function detailProse(raw) {
+export function detailProse(raw: unknown): string | null {
   if (raw == null) return null;
   if (typeof raw === "string") return raw || null;
   if (typeof raw === "object") {
     for (const key of ["message", "detail", "error", "reason"]) {
-      if (typeof raw[key] === "string" && raw[key]) return raw[key];
+      const v = (raw as Row)[key];
+      if (typeof v === "string" && v) return v;
     }
   }
   try {

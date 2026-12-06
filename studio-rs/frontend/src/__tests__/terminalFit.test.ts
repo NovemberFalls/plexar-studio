@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Unit tests for web/frontend/src/utils/terminalFit.js — the pure helpers
  * extracted from TerminalPane.jsx / PopoutTerminal.jsx's resize-notify path

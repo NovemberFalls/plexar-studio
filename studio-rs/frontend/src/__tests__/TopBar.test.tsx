@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for TopBar model picker — verifies the Opus family group appears
  * and that families are ordered Opus, Sonnet, Haiku, Fable.
@@ -12,14 +11,15 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
 // lucide-react icons render as real SVGs — no mock needed.
 
 function renderTopBar(modelOverride = "claude-opus-4-7") {
   return render(
     <ThemeProvider>
-      <TopBar
+      <PartialTopBar
         model={modelOverride}
         setModel={vi.fn()}
         sidebarOpen={false}

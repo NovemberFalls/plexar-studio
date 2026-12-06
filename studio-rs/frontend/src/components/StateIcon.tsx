@@ -1,7 +1,13 @@
-// @ts-nocheck
+import type { LucideIcon } from "lucide-react";
 import { Pencil, Brain, CircleHelp, CircleCheck, CircleX, Loader, Clock } from "lucide-react";
 
-const stateIconMap = {
+interface StateIconEntry {
+  icon: LucideIcon;
+  color: string;
+  className: string;
+}
+
+const stateIconMap: Record<string, StateIconEntry> = {
   busy: { icon: Pencil, color: "var(--accent)", className: "state-icon-busy" },
   thinking: { icon: Brain, color: "var(--accent)", className: "state-icon-busy" },
   waiting: { icon: CircleHelp, color: "var(--yellow)", className: "" },
@@ -12,8 +18,14 @@ const stateIconMap = {
   starting: { icon: Loader, color: "var(--text-muted)", className: "state-icon-spin" },
 };
 
-export default function StateIcon({ state, size = 12, color }) {
-  const entry = stateIconMap[state] || stateIconMap.idle;
+interface StateIconProps {
+  state?: string | null;
+  size?: number;
+  color?: string;
+}
+
+export default function StateIcon({ state, size = 12, color }: StateIconProps) {
+  const entry = (state ? stateIconMap[state] : undefined) ?? stateIconMap.idle;
   const Icon = entry.icon;
   return (
     <Icon

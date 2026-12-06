@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for TopBar spawn-time levers: permission mode, effort, fast toggle.
  *
@@ -11,7 +10,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
 // ---------------------------------------------------------------------------
 // Helper — renders TopBar with all lever props supplied as spies
@@ -33,7 +33,7 @@ function renderTopBar({
 
   render(
     <ThemeProvider>
-      <TopBar
+      <PartialTopBar
         model={model}
         setModel={spies.setModel}
         permissionMode={permissionMode}

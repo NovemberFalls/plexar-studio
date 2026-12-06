@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Agent-spawned worker sessions ("Session 3.1 … 3.8").
  *
@@ -16,11 +15,13 @@
  */
 
 /** @returns the same array when nothing changed, so React can bail out. */
-export function reconcileWorkers(prev, terminals, makeId) {
-  const byTid = new Map((terminals || []).map((t) => [t.id, t]));
+import type { SessionRecord, TerminalListItem } from "./types/api";
+
+export function reconcileWorkers(prev: SessionRecord[], terminals: TerminalListItem[] | null | undefined, makeId: () => string): SessionRecord[] {
+  const byTid = new Map<string, TerminalListItem>((terminals || []).map((t) => [t.id, t]));
   let changed = false;
 
-  const kept = [];
+  const kept: SessionRecord[] = [];
   for (const s of prev) {
     if ((s.parentTerminalId || s.fromPhone) && s.terminalId && !byTid.has(s.terminalId)) {
       changed = true;
@@ -36,7 +37,7 @@ export function reconcileWorkers(prev, terminals, makeId) {
     }
   }
 
-  const known = new Set(kept.map((s) => s.terminalId).filter(Boolean));
+  const known = new Set<string>(kept.map((s) => s.terminalId).filter((x): x is string => !!x));
   for (const t of terminals || []) {
     if (!t.alive || known.has(t.id)) continue;
     const isWorker = !!t.parent_id && known.has(t.parent_id);
@@ -69,10 +70,10 @@ export function reconcileWorkers(prev, terminals, makeId) {
 /** Split a flat session list into top-level rows plus a parent→workers map. A worker
  *  whose parent is not in `sessions` (filtered out, or closed) is shown top-level so it
  *  never disappears from the sidebar. */
-export function groupWorkers(sessions) {
-  const present = new Set(sessions.map((s) => s.terminalId).filter(Boolean));
-  const workersOf = {};
-  const top = [];
+export function groupWorkers(sessions: SessionRecord[]): { top: SessionRecord[]; workersOf: Record<string, SessionRecord[]> } {
+  const present = new Set<string>(sessions.map((s) => s.terminalId).filter((x): x is string => !!x));
+  const workersOf: Record<string, SessionRecord[]> = {};
+  const top: SessionRecord[] = [];
   for (const s of sessions) {
     if (s.parentTerminalId && present.has(s.parentTerminalId)) {
       (workersOf[s.parentTerminalId] ||= []).push(s);
@@ -85,7 +86,7 @@ export function groupWorkers(sessions) {
 
 /** Which reattached sessions go back on screen: exactly those that were, or for a
  *  record saved before `inGrid` existed, every session that is not a worker. */
-export function restoredGrid(reattached) {
+export function restoredGrid(reattached: SessionRecord[]): string[] {
   return reattached
     .filter((s) => (s.inGrid === undefined ? !s.parentTerminalId : s.inGrid))
     .map((s) => s.id);

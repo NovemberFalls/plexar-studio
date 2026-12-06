@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * EngineLive — Engine ▸ Live (screen 2b). What the engine is doing RIGHT NOW.
  *
@@ -21,6 +20,7 @@
  * mechanism that no longer exists still claims the mechanism exists.
  */
 import { useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { Cpu, Gauge, Route, RefreshCw } from "lucide-react";
 
 import { laneLive, fmtEta } from "../../utils/laneMath.ts";
@@ -39,6 +39,9 @@ import {
   fmtPct,
   tint,
 } from "./ui.tsx";
+import type { EngineMetrics, EngineModelRow, EngineProvider, EngineSharedProps } from "./ui.tsx";
+import type { LocalModelsResponse } from "../../types/api";
+import type { ToastFn } from "../../hooks/useLocalModels.ts";
 
 const VRAM_UNKNOWN =
   "No endpoint reports VRAM. vLLM's /metrics exposes KV-cache utilisation but not device memory, " +
@@ -57,7 +60,7 @@ const RESTART_ONLY_VLLM =
  * symptom. `managed` (new on GET /api/local/providers) is the same determination
  * the server refuses on, so the explanation and the refusal cannot disagree.
  */
-function controlUnavailableReason(provider) {
+function controlUnavailableReason(provider: EngineProvider | null | undefined): string {
   const isVllm = provider?.kind === "vllm";
   const managed = provider?.managed === true;
   if (isVllm && !managed) {
@@ -84,13 +87,13 @@ function controlUnavailableReason(provider) {
 /** The engine identity line: label plus whatever endpoint the server is willing
  *  to name. Provider URLs are server-side by design (SSRF stance), so an absent
  *  hint is expected and gets said out loud rather than guessed. */
-function endpointLine(provider) {
+function endpointLine(provider: EngineProvider | null | undefined): string {
   if (provider?.endpoint_hint) return provider.endpoint_hint;
   return "endpoint kept server-side";
 }
 
-function loadedModelName(models, metrics) {
-  const list = Array.isArray(models?.models) ? models.models : [];
+function loadedModelName(models: LocalModelsResponse | undefined, metrics: EngineMetrics | null | undefined): string | null {
+  const list = (Array.isArray(models?.models) ? models.models : []) as EngineModelRow[];
   const loaded = list.find((m) => m.state === "loaded");
   if (loaded) return loaded.name || loaded.id || UNKNOWN;
   const served = metrics && metrics.reachable !== false ? metrics.served_model : null;
@@ -102,16 +105,22 @@ function loadedModelName(models, metrics) {
  * dialog, and both writes are confirm-gated: a restart tears down in-flight
  * inference, which is destructive even though it is routine.
  */
-function LoadedModelCard({ provider, models, metrics, caps, onToast }) {
+function LoadedModelCard({ provider, models, metrics, caps, onToast }: {
+  provider: EngineProvider | null | undefined;
+  models: LocalModelsResponse | undefined;
+  metrics: EngineMetrics | null | undefined;
+  caps: ReadonlySet<string> | undefined;
+  onToast?: ToastFn;
+}) {
   const [swapOpen, setSwapOpen] = useState(false);
-  const [target, setTarget] = useState("");
-  const [confirm, setConfirm] = useState(null); // "swap" | "restart" | null
+  const [target, setTarget] = useState<string>("");
+  const [confirm, setConfirm] = useState<"swap" | "restart" | null>(null); // "swap" | "restart" | null
   const [busy, setBusy] = useState(false);
   // A 404 from a write means "capability not available" — the affordance should
   // not have been there. Correct the affordance instead of shouting an error.
   const [controlLost, setControlLost] = useState(false);
 
-  const list = Array.isArray(models?.models) ? models.models : [];
+  const list = (Array.isArray(models?.models) ? models.models : []) as EngineModelRow[];
   const loadedName = loadedModelName(models, metrics);
   const loaded = list.find((m) => m.state === "loaded") || null;
   const engine = metrics && metrics.reachable !== false ? metrics.engine : null;
@@ -121,7 +130,7 @@ function LoadedModelCard({ provider, models, metrics, caps, onToast }) {
   const canControl = Boolean(caps?.has("model-control")) && !controlLost;
   const currentTarget = loaded ? loaded.container_path || loaded.id : "";
 
-  const post = async (url, body) => {
+  const post = async (url: string, body?: Record<string, string>): Promise<boolean> => {
     setBusy(true);
     try {
       const res = await fetch(url, {
@@ -129,7 +138,7 @@ function LoadedModelCard({ provider, models, metrics, caps, onToast }) {
         headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
       });
-      const payload = await res.json().catch(() => ({}));
+      const payload: { ok?: boolean; error?: string } = await res.json().catch(() => ({}));
       // 404 = "capability not available". Not a failure to report: the control
       // should never have been offered, so retract it and explain in place.
       if (res.status === 404) {
@@ -153,8 +162,8 @@ function LoadedModelCard({ provider, models, metrics, caps, onToast }) {
     }
   };
 
-  const doRestart = async (model) => {
-    const id = encodeURIComponent(provider.id);
+  const doRestart = async (model?: string) => {
+    const id = encodeURIComponent(provider?.id ?? "");
     const chosen = (model || currentTarget || "").trim();
     if (!chosen) {
       onToast?.("Pick a model first — restart needs a model path", "error");
@@ -166,8 +175,8 @@ function LoadedModelCard({ provider, models, metrics, caps, onToast }) {
     }
   };
 
-  const doLoad = async (model) => {
-    const id = encodeURIComponent(provider.id);
+  const doLoad = async (model?: string) => {
+    const id = encodeURIComponent(provider?.id ?? "");
     if (!model) {
       onToast?.("Pick a model to load", "error");
       return;
@@ -341,7 +350,7 @@ function LoadedModelCard({ provider, models, metrics, caps, onToast }) {
 }
 
 /** Live lane: four stats, a 60s decode sparkline, and the drain estimate. */
-function LaneCard({ metrics, series }) {
+function LaneCard({ metrics, series }: { metrics: EngineMetrics | null | undefined; series: (number | null)[] }) {
   const unread = metrics === undefined;
   const live = laneLive(metrics);
   const eta = live?.etaSec ?? null;
@@ -409,7 +418,11 @@ function LaneCard({ metrics, series }) {
  * this card used to report was removed 2026-08-03, and Plexar Studio does not
  * replace a removed control with a placeholder for one.
  */
-function RoutingCard({ metrics, localEnabled, setLocalEnabled }) {
+function RoutingCard({ metrics, localEnabled, setLocalEnabled }: {
+  metrics: EngineMetrics | null | undefined;
+  localEnabled: boolean | undefined;
+  setLocalEnabled?: Dispatch<SetStateAction<boolean>>;
+}) {
   const runs = metrics && metrics.reachable !== false ? metrics.runs_total : null;
   const canToggle = typeof setLocalEnabled === "function";
 
@@ -474,9 +487,9 @@ function RoutingCard({ metrics, localEnabled, setLocalEnabled }) {
 }
 
 /** Footer facts. Three of the four are honestly unavailable today. */
-function LaneFooter({ metrics }) {
+function LaneFooter({ metrics }: { metrics: EngineMetrics | null | undefined }) {
   const runs = metrics && metrics.reachable !== false ? metrics.runs_total : null;
-  const item = (label, value, title) => (
+  const item = (label: string, value: string, title: string) => (
     <span title={title} style={{ fontSize: 10, color: "var(--cc-muted)", whiteSpace: "nowrap" }}>
       {label}{" "}
       <span style={{ color: value === UNKNOWN ? "var(--cc-muted)" : "var(--cc-fg)", fontWeight: 700 }}>{value}</span>
@@ -501,6 +514,13 @@ function LaneFooter({ metrics }) {
   );
 }
 
+interface EngineLiveProps extends Partial<EngineSharedProps> {
+  series: (number | null)[];
+  setLocalEnabled?: Dispatch<SetStateAction<boolean>>;
+  active?: boolean;
+  onOpenTab?: (tab: string) => void;
+}
+
 export default function EngineLive({
   provider,
   caps,
@@ -509,7 +529,7 @@ export default function EngineLive({
   localEnabled,
   setLocalEnabled,
   onToast,
-}) {
+}: EngineLiveProps) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: "16px 18px", minWidth: 0 }}>
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", minWidth: 0 }}>

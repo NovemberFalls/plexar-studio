@@ -1,12 +1,19 @@
-// @ts-nocheck
 import React from "react";
 import { cwdFolderName, runningWorkerCount, stageLabel } from "../utils/orchRuns";
+import type { OrchRun, OrchestratorRow } from "../utils/orchRuns";
+import type { SessionRecord } from "../types/api";
+
+interface OrchestratorsListProps {
+  rows: OrchestratorRow<SessionRecord>[];
+  selectedRunId?: string | null;
+  onPick: (run: OrchRun, session: SessionRecord | null) => void;
+}
 
 /**
  * Sessions that have an open orchestration run, above the folder tree. Renders
  * nothing at all when no run is open. Module scope: everything arrives by props.
  */
-export default function OrchestratorsList({ rows, selectedRunId, onPick }) {
+export default function OrchestratorsList({ rows, selectedRunId, onPick }: OrchestratorsListProps) {
   if (!Array.isArray(rows) || rows.length === 0) return null;
   return (
     <div className="mb-2" style={{ padding: "0 2px" }} data-testid="orchestrators-list">
@@ -45,7 +52,7 @@ export default function OrchestratorsList({ rows, selectedRunId, onPick }) {
                   </span>
                 )}
               </span>
-              <span className="truncate" style={{ fontSize: 10, color: "var(--cc-dim)" }}>{run.task}</span>
+              <span className="truncate" style={{ fontSize: 10, color: "var(--cc-dim)" }}>{String(run.task ?? "")}</span>
             </button>
           );
         })}

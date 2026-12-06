@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SettingsGet } from "../components/settings/SettingsNav";
 /**
  * ThemeSettings — Settings ▸ Theme & glow page.
  *
@@ -18,6 +18,7 @@
  *
  * useTheme is mocked so the page is testable without the theming plumbing.
  */
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
@@ -48,7 +49,7 @@ const PALETTES = [
   },
 ];
 
-let themeApi;
+let themeApi: MockBag;
 
 vi.mock("../hooks/useTheme.tsx", () => ({
   useTheme: () => themeApi,
@@ -79,11 +80,11 @@ function makeTheme({
 }
 
 /** A minimal stand-in for the Settings shell's draft store. */
-function makeShell({ draft = {}, dirtyPaths = [] } = {}) {
+function makeShell({ draft = {}, dirtyPaths = [] }: { draft?: Record<string, unknown>; dirtyPaths?: string[] } = {}) {
   return {
-    get: (path, fallback) => (path in draft ? draft[path] : fallback),
+    get: (<T,>(path: string, fallback?: T) => (path in draft ? draft[path] : fallback)) as SettingsGet,
     setField: vi.fn(),
-    isDirty: (path) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
+    isDirty: (path: string) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
   };
 }
 
@@ -95,8 +96,8 @@ function setup({ theme = {}, shell = {} } = {}) {
 }
 
 /** The last value written to a given settings path. */
-function lastWrite(setField, path) {
-  const calls = setField.mock.calls.filter((c) => c[0] === path);
+function lastWrite(setField: ReturnType<typeof vi.fn>, path: string) {
+  const calls = setField.mock.calls.filter((c: unknown[]) => c[0] === path);
   return calls.length ? calls[calls.length - 1][1] : undefined;
 }
 

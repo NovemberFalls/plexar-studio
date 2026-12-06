@@ -1,6 +1,6 @@
-// @ts-nocheck
 import { useState, useRef, useEffect, useCallback } from "react";
 import { X, Eye, EyeOff, Loader } from "lucide-react";
+import type { JsonValue, JsonObject } from "../types/api";
 
 // ---------------------------------------------------------------------------
 // OpenRouterModal — lets a user save/replace/remove their OpenRouter API key.
@@ -16,7 +16,7 @@ import { X, Eye, EyeOff, Loader } from "lucide-react";
 // value; it only ever holds what the user is currently typing.
 // ---------------------------------------------------------------------------
 
-function statusText(configured, source, masked) {
+function statusText(configured: boolean, source: string | null, masked: string | null): string {
     if (!configured || !source) return "Not configured";
     if (source === "ui") {
         return masked ? `Connected — UI key ${masked}` : "Connected — UI key";
@@ -25,13 +25,28 @@ function statusText(configured, source, masked) {
     return masked ? `Using environment key ${masked}` : "Using environment key";
 }
 
-export default function OpenRouterModal({ open, onClose, onToast }) {
+/** The parsed body of any of the three routes as a plain object. A body that
+ *  is missing, unparseable, an array, or null reads as an empty object — the
+ *  same thing every property read on it would have produced anyway. */
+function asJsonObject(value: JsonValue): JsonObject {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+        ? value
+        : {};
+}
+
+interface OpenRouterModalProps {
+    open: boolean;
+    onClose: () => void;
+    onToast?: (message: string, type?: string) => void;
+}
+
+export default function OpenRouterModal({ open, onClose, onToast }: OpenRouterModalProps) {
     // ---- status (from GET, refreshed after POST/DELETE) ----
     const [configured, setConfigured] = useState(false);
-    const [source, setSource] = useState(null);
-    const [masked, setMasked] = useState(null);
+    const [source, setSource] = useState<string | null>(null);
+    const [masked, setMasked] = useState<string | null>(null);
     const [loadingStatus, setLoadingStatus] = useState(false);
-    const [statusError, setStatusError] = useState(null);
+    const [statusError, setStatusError] = useState<string | null>(null);
 
     // ---- new-key input ----
     const [keyInput, setKeyInput] = useState("");
@@ -40,11 +55,11 @@ export default function OpenRouterModal({ open, onClose, onToast }) {
     // ---- in-flight / result state ----
     const [validating, setValidating] = useState(false);
     const [removing, setRemoving] = useState(false);
-    const [inlineError, setInlineError] = useState(null);
-    const [creditsRemaining, setCreditsRemaining] = useState(null);
+    const [inlineError, setInlineError] = useState<string | null>(null);
+    const [creditsRemaining, setCreditsRemaining] = useState<number | null>(null);
 
-    const cardRef = useRef(null);
-    const firstFieldRef = useRef(null);
+    const cardRef = useRef<HTMLDivElement | null>(null);
+    const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
     const busy = validating || removing;
 
@@ -54,16 +69,21 @@ export default function OpenRouterModal({ open, onClose, onToast }) {
         setStatusError(null);
         try {
             const res = await fetch("/api/settings/openrouter");
-            const data = await res.json().catch(() => ({}));
+            const body: JsonValue = await res.json().catch(() => ({}));
+            const data = asJsonObject(body);
             if (res.ok) {
                 setConfigured(Boolean(data.configured));
-                setSource(data.source ?? null);
-                setMasked(data.masked ?? null);
+                setSource(typeof data.source === "string" ? data.source : null);
+                setMasked(typeof data.masked === "string" ? data.masked : null);
             } else {
-                setStatusError(data.error || "Failed to load OpenRouter status");
+                setStatusError(
+                    typeof data.error === "string" && data.error
+                        ? data.error
+                        : "Failed to load OpenRouter status"
+                );
             }
         } catch (err) {
-            setStatusError(`Could not reach the server: ${err.message}`);
+            setStatusError(`Could not reach the server: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
             setLoadingStatus(false);
         }
@@ -89,7 +109,7 @@ export default function OpenRouterModal({ open, onClose, onToast }) {
     // ---- escape key ----
     useEffect(() => {
         if (!open) return;
-        const handler = (e) => {
+        const handler = (e: KeyboardEvent) => {
             if (e.key === "Escape" && !busy) {
                 onClose();
             }
@@ -101,8 +121,8 @@ export default function OpenRouterModal({ open, onClose, onToast }) {
     // ---- click-outside to close ----
     useEffect(() => {
         if (!open) return;
-        const handler = (e) => {
-            if (cardRef.current && !cardRef.current.contains(e.target)) {
+        const handler = (e: MouseEvent) => {
+            if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
                 if (!busy) onClose();
             }
         };
@@ -131,26 +151,30 @@ export default function OpenRouterModal({ open, onClose, onToast }) {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ key: keyInput }),
             });
-            const data = await res.json().catch(() => ({}));
+            const body: JsonValue = await res.json().catch(() => ({}));
+            const data = asJsonObject(body);
             if (res.ok && data.ok) {
                 setConfigured(true);
                 setSource("ui");
-                setMasked(data.masked ?? null);
+                setMasked(typeof data.masked === "string" ? data.masked : null);
                 setCreditsRemaining(
                     typeof data.credits_remaining === "number" ? data.credits_remaining : null
                 );
                 setKeyInput("");
                 onToast?.(
-                    `OpenRouter key saved${data.masked ? ` — ${data.masked}` : ""}`,
+                    `OpenRouter key saved${typeof data.masked === "string" && data.masked ? ` — ${data.masked}` : ""}`,
                     "success"
                 );
             } else {
-                const errMsg = data.error || "Failed to save the key";
+                const errMsg =
+                    typeof data.error === "string" && data.error
+                        ? data.error
+                        : "Failed to save the key";
                 setInlineError(errMsg);
                 onToast?.(errMsg, "error");
             }
         } catch (err) {
-            const errMsg = `Could not reach the server: ${err.message}`;
+            const errMsg = `Could not reach the server: ${err instanceof Error ? err.message : String(err)}`;
             setInlineError(errMsg);
             onToast?.(errMsg, "error");
         } finally {
@@ -165,20 +189,24 @@ export default function OpenRouterModal({ open, onClose, onToast }) {
         setRemoving(true);
         try {
             const res = await fetch("/api/settings/openrouter", { method: "DELETE" });
-            const data = await res.json().catch(() => ({}));
+            const body: JsonValue = await res.json().catch(() => ({}));
+            const data = asJsonObject(body);
             if (res.ok && data.ok) {
                 setConfigured(Boolean(data.configured));
-                setSource(data.source ?? null);
-                setMasked(data.masked ?? null);
+                setSource(typeof data.source === "string" ? data.source : null);
+                setMasked(typeof data.masked === "string" ? data.masked : null);
                 setCreditsRemaining(null);
                 onToast?.("OpenRouter key removed", "info");
             } else {
-                const errMsg = data.error || "Failed to remove the key";
+                const errMsg =
+                    typeof data.error === "string" && data.error
+                        ? data.error
+                        : "Failed to remove the key";
                 setInlineError(errMsg);
                 onToast?.(errMsg, "error");
             }
         } catch (err) {
-            const errMsg = `Could not reach the server: ${err.message}`;
+            const errMsg = `Could not reach the server: ${err instanceof Error ? err.message : String(err)}`;
             setInlineError(errMsg);
             onToast?.(errMsg, "error");
         } finally {

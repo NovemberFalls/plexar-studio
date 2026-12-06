@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useRef, useEffect, useCallback } from "react";
 import { X, Eye, EyeOff, Loader } from "lucide-react";
 
@@ -29,7 +28,7 @@ import { X, Eye, EyeOff, Loader } from "lucide-react";
 // "configured is not accepted" separation the GET route's docstring insists on.
 // ---------------------------------------------------------------------------
 
-function statusText(configured, source, masked, baseUrl) {
+function statusText(configured: boolean, source: string | null, masked: string | null, baseUrl: string): string {
   const where = baseUrl ? ` at ${baseUrl}` : "";
   if (!configured || !source) {
     return `No key configured${where}. A loopback rig that requires no credential works as-is.`;
@@ -38,24 +37,39 @@ function statusText(configured, source, masked, baseUrl) {
   return `Using environment key${masked ? ` ${masked}` : ""}${where}`;
 }
 
-export default function PlexarKeyModal({ open, onClose, onToast }) {
+interface PlexarSettingsResponse {
+  ok?: boolean;
+  error?: string;
+  base_url?: string;
+  configured?: boolean;
+  source?: string | null;
+  masked?: string | null;
+}
+
+interface PlexarKeyModalProps {
+  open: boolean;
+  onClose: () => void;
+  onToast?: (message: string, type?: string) => void;
+}
+
+export default function PlexarKeyModal({ open, onClose, onToast }: PlexarKeyModalProps) {
   const [baseUrl, setBaseUrl] = useState("");
   const [urlInput, setUrlInput] = useState("");
   const [configured, setConfigured] = useState(false);
-  const [source, setSource] = useState(null);
-  const [masked, setMasked] = useState(null);
+  const [source, setSource] = useState<string | null>(null);
+  const [masked, setMasked] = useState<string | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
-  const [statusError, setStatusError] = useState(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   const [keyInput, setKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [inlineError, setInlineError] = useState(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
-  const cardRef = useRef(null);
-  const firstFieldRef = useRef(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
   const busy = saving || removing;
 
@@ -64,7 +78,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
     setStatusError(null);
     try {
       const res = await fetch("/api/settings/plexar");
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as PlexarSettingsResponse;
       if (res.ok) {
         setBaseUrl(data.base_url || "");
         setUrlInput(data.base_url || "");
@@ -75,7 +89,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
         setStatusError(data.error || "Failed to load Plexar status");
       }
     } catch (err) {
-      setStatusError(`Could not reach the server: ${err.message}`);
+      setStatusError(`Could not reach the server: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLoadingStatus(false);
     }
@@ -95,7 +109,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
 
   useEffect(() => {
     if (!open) return;
-    const handler = (e) => {
+    const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) onClose();
     };
     document.addEventListener("keydown", handler);
@@ -104,8 +118,8 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
 
   useEffect(() => {
     if (!open) return;
-    const handler = (e) => {
-      if (cardRef.current && !cardRef.current.contains(e.target) && !busy) onClose();
+    const handler = (e: MouseEvent) => {
+      if (cardRef.current && !cardRef.current.contains(e.target as Node) && !busy) onClose();
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
@@ -133,7 +147,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
       return;
     }
 
-    const body = { base_url: url };
+    const body: { base_url: string; key?: string } = { base_url: url };
     if (key) body.key = key;
 
     setSaving(true);
@@ -143,7 +157,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as PlexarSettingsResponse;
       if (res.ok && data.ok) {
         setBaseUrl(data.base_url || "");
         setUrlInput(data.base_url || "");
@@ -158,7 +172,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
         onToast?.(errMsg, "error");
       }
     } catch (err) {
-      const errMsg = `Could not reach the server: ${err.message}`;
+      const errMsg = `Could not reach the server: ${err instanceof Error ? err.message : String(err)}`;
       setInlineError(errMsg);
       onToast?.(errMsg, "error");
     } finally {
@@ -172,7 +186,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
     setRemoving(true);
     try {
       const res = await fetch("/api/settings/plexar", { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as PlexarSettingsResponse;
       if (res.ok && data.ok) {
         setConfigured(Boolean(data.configured));
         setSource(data.source ?? null);
@@ -186,7 +200,7 @@ export default function PlexarKeyModal({ open, onClose, onToast }) {
         onToast?.(errMsg, "error");
       }
     } catch (err) {
-      const errMsg = `Could not reach the server: ${err.message}`;
+      const errMsg = `Could not reach the server: ${err instanceof Error ? err.message : String(err)}`;
       setInlineError(errMsg);
       onToast?.(errMsg, "error");
     } finally {

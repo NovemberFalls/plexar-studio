@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * RemoteSettings — the Settings ▸ Remote page (Studio Remote / Plexar Mobile pairing).
  *
@@ -30,12 +29,81 @@
  *   - revokes a device via an in-app confirm (never window.confirm) that AWAITS
  *     DELETE /api/remote/devices/{id} and only removes the row on success.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import { Cloud, Copy, RadioTower, QrCode, ShieldOff, Smartphone, TriangleAlert } from "lucide-react";
 import QRCode from "qrcode";
 import PeersCard from "./PeersCard";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 
-const PROBE_HINTS = {
+/** One paired device in GET /api/remote/status. */
+interface RemoteDevice {
+  id: string;
+  name?: string;
+  created_at?: string | null;
+  last_seen?: string | null;
+  revoked_at?: string | null;
+  [extra: string]: unknown;
+}
+
+/** GET /api/remote/status. */
+interface RemoteStatus {
+  enabled?: boolean;
+  hostname?: string | null;
+  devices: RemoteDevice[];
+  lan?: { enabled?: boolean; error?: string | null; port?: number; running?: boolean; url?: string | null } | null;
+  [extra: string]: unknown;
+}
+
+/** GET /api/remote/cloudflared. */
+interface CloudflaredStatus {
+  installed?: boolean;
+  running?: boolean;
+  version?: string | null;
+  [extra: string]: unknown;
+}
+
+/** GET /api/remote/cloudflared-config. */
+interface CloudflaredConfig {
+  config_yml?: string;
+  commands?: string[];
+  [extra: string]: unknown;
+}
+
+/** POST /api/remote/probe. */
+interface ProbeResult {
+  classification?: string;
+  [extra: string]: unknown;
+}
+
+/** POST /api/remote/pairings. */
+interface PairingInfo {
+  code?: string;
+  expires_at?: number;
+  url?: string;
+  qr_payload?: string;
+  [extra: string]: unknown;
+}
+
+/** GET /api/remote/tunnel (the token itself is never returned). */
+interface TunnelInfo {
+  state?: string;
+  installed?: boolean;
+  token_set?: boolean;
+  autostart?: boolean;
+  enabled?: boolean;
+  binary?: string | null;
+  connections?: number;
+  foreign_running?: boolean;
+  last_error?: string | null;
+  log_tail?: string[];
+  restarts?: number;
+  [extra: string]: unknown;
+}
+
+type ErrorBody = { error?: string };
+type IconComponent = ComponentType<{ size?: number; color?: string; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+
+const PROBE_HINTS: Record<string, string> = {
   access: "Cloudflare Access answered — the tunnel is up and gated by Access.",
   guarded: "Studio answered through the tunnel and refused the request — the tunnel is up.",
   disabled: "The tunnel reached this machine, but remote access is off. Enable it above and save.",
@@ -44,7 +112,7 @@ const PROBE_HINTS = {
 };
 
 /** Connector state → the token its dot and word are painted in. */
-const TUNNEL_STATE_TOKEN = {
+const TUNNEL_STATE_TOKEN: Record<string, string> = {
   running: "var(--cc-idle)",
   starting: "var(--cc-working)",
   stopping: "var(--cc-working)",
@@ -59,7 +127,7 @@ const STALE_AFTER_DAYS = 30;
 
 // Which tab was open last. A per-viewer convenience, not a setting.
 const TAB_KEY = "plexar-remote-tab";
-function readTab() {
+function readTab(): "control" | "host" {
   try {
     return localStorage.getItem(TAB_KEY) === "control" ? "control" : "host";
   } catch {
@@ -70,16 +138,16 @@ function readTab() {
 const WINGET_LINE = "winget install --id Cloudflare.cloudflared";
 
 const ACCENT_FG = "#0f1216";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -87,7 +155,17 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-function CardHeader({ icon: Icon, token, name, children }) {
+function CardHeader({
+  icon: Icon,
+  token,
+  name,
+  children,
+}: {
+  icon: IconComponent;
+  token: string;
+  name: string;
+  children?: ReactNode;
+}) {
   return (
     <div
       style={{
@@ -125,7 +203,19 @@ function CardHeader({ icon: Icon, token, name, children }) {
   );
 }
 
-function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, children, testId, alert }) {
+function Callout({
+  token = "var(--cc-waiting)",
+  icon: Icon = TriangleAlert,
+  children,
+  testId,
+  alert,
+}: {
+  token?: string;
+  icon?: IconComponent;
+  children?: ReactNode;
+  testId?: string;
+  alert?: boolean;
+}) {
   return (
     <div
       data-testid={testId}
@@ -150,7 +240,25 @@ function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, chil
   );
 }
 
-function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon, danger }) {
+function ActionButton({
+  label,
+  onClick,
+  disabled,
+  title,
+  accent,
+  testId,
+  icon: Icon,
+  danger,
+}: {
+  label: string;
+  onClick?: () => void | Promise<unknown>;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  testId?: string;
+  icon?: IconComponent;
+  danger?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -183,9 +291,9 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
 }
 
 /** Copy-to-clipboard button with an inline "Copied" confirmation / error — no native dialogs. */
-function CopyButton({ text, testId, label = "Copy" }) {
+function CopyButton({ text, testId, label = "Copy" }: { text?: string | null; testId?: string; label?: string }) {
   const [state, setState] = useState("idle"); // idle | copied | error
-  const timer = useRef(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
     () => () => {
@@ -223,7 +331,7 @@ function CopyButton({ text, testId, label = "Copy" }) {
   );
 }
 
-function fmtTime(iso) {
+function fmtTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   try {
     return new Date(iso).toLocaleString();
@@ -232,13 +340,25 @@ function fmtTime(iso) {
   }
 }
 
-function secondsLeft(expiresAt, now) {
+function secondsLeft(expiresAt: unknown, now: number): number {
   if (typeof expiresAt !== "number") return 0;
   return Math.max(0, Math.round(expiresAt - now / 1000));
 }
 
 /** In-app confirm dialog — NEVER window.confirm. Awaits the caller's action. */
-function RevokeConfirm({ device, onCancel, onConfirm, busy, error }) {
+function RevokeConfirm({
+  device,
+  onCancel,
+  onConfirm,
+  busy,
+  error,
+}: {
+  device: RemoteDevice;
+  onCancel: () => void;
+  onConfirm: () => void | Promise<unknown>;
+  busy: boolean;
+  error: string | null;
+}) {
   return (
     <div
       role="dialog"
@@ -294,13 +414,21 @@ function RevokeConfirm({ device, onCancel, onConfirm, busy, error }) {
 }
 
 /** Whole days since `iso`, or null when it is missing or unreadable. */
-function daysSince(iso, now) {
+function daysSince(iso: string | null | undefined, now: number): number | null {
   const t = Date.parse(iso || "");
   if (Number.isNaN(t)) return null;
   return Math.floor((now - t) / 86400000);
 }
 
-function DevicesTable({ devices, onRevokeRequest, now }) {
+function DevicesTable({
+  devices,
+  onRevokeRequest,
+  now,
+}: {
+  devices: RemoteDevice[] | null | undefined;
+  onRevokeRequest: (device: RemoteDevice) => void;
+  now: number;
+}) {
   const [showRevoked, setShowRevoked] = useState(false);
   const all = devices || [];
   if (all.length === 0) {
@@ -310,7 +438,7 @@ function DevicesTable({ devices, onRevokeRequest, now }) {
       </div>
     );
   }
-  const seen = (d) => Date.parse(d.last_seen || d.created_at || "") || 0;
+  const seen = (d: RemoteDevice) => Date.parse(d.last_seen || d.created_at || "") || 0;
   // Most recently seen first: the device in use is the one being looked for.
   const active = all.filter((d) => !d.revoked_at).sort((a, b) => seen(b) - seen(a));
   const revoked = all.filter((d) => d.revoked_at);
@@ -388,22 +516,22 @@ function DevicesTable({ devices, onRevokeRequest, now }) {
   );
 }
 
-export default function RemoteSettings({ get, setField }) {
+export default function RemoteSettings({ get, setField }: SettingsPageProps) {
   const enabledDraft = Boolean(get("remote.enabled", false));
   // The address devices use. The setting key is `remote.hostname`.
-  const hostnameDraft = get("remote.hostname", "") || "";
+  const hostnameDraft = get<string | null>("remote.hostname", "") || "";
   const accessRequiredDraft = Boolean(get("remote.access_required", false));
 
-  const [cfStatus, setCfStatus] = useState(null); // {installed, path, version, running}
-  const [cfStatusError, setCfStatusError] = useState(null);
+  const [cfStatus, setCfStatus] = useState<CloudflaredStatus | null>(null); // {installed, path, version, running}
+  const [cfStatusError, setCfStatusError] = useState<string | null>(null);
 
   // Which "how do devices reach me" answer is showing. null = not chosen yet, so
   // it follows what the connector says; choosing writes NO setting.
-  const [reach, setReach] = useState(null);
+  const [reach, setReach] = useState<string | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
 
-  const [tab, setTab] = useState(readTab);
-  const chooseTab = useCallback((next) => {
+  const [tab, setTab] = useState<string>(readTab);
+  const chooseTab = useCallback((next: string) => {
     setTab(next);
     try {
       localStorage.setItem(TAB_KEY, next);
@@ -412,42 +540,42 @@ export default function RemoteSettings({ get, setField }) {
     }
   }, []);
   // null = follow the saved state: steps 1 and 2 fold away once both are saved.
-  const [setupOpen, setSetupOpen] = useState(null);
+  const [setupOpen, setSetupOpen] = useState<boolean | null>(null);
 
-  const [cfConfig, setCfConfig] = useState(null); // {hostname, config_yml, commands}
-  const [cfConfigError, setCfConfigError] = useState(null);
+  const [cfConfig, setCfConfig] = useState<CloudflaredConfig | null>(null); // {hostname, config_yml, commands}
+  const [cfConfigError, setCfConfigError] = useState<string | null>(null);
   const [cfConfigBusy, setCfConfigBusy] = useState(false);
 
-  const [probeResult, setProbeResult] = useState(null); // {hostname, classification, status}
-  const [probeError, setProbeError] = useState(null);
+  const [probeResult, setProbeResult] = useState<ProbeResult | null>(null); // {hostname, classification, status}
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [probeBusy, setProbeBusy] = useState(false);
 
-  const [status, setStatus] = useState(null); // {enabled, hostname, protocol, devices}
-  const [statusError, setStatusError] = useState(null);
+  const [status, setStatus] = useState<RemoteStatus | null>(null); // {enabled, hostname, protocol, devices}
+  const [statusError, setStatusError] = useState<string | null>(null);
 
-  const [pairing, setPairing] = useState(null); // {code, expires_at, url, qr_payload}
-  const [pairingError, setPairingError] = useState(null);
+  const [pairing, setPairing] = useState<PairingInfo | null>(null); // {code, expires_at, url, qr_payload}
+  const [pairingError, setPairingError] = useState<string | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   // ── Studio-managed connector ───────────────────────────
   // `tokenDraft` is the ONLY place the token ever lives in this component, and
   // it is cleared the moment the PUT lands. Nothing reads it back from the
   // server — the server never returns it.
-  const [tunnel, setTunnel] = useState(null);
-  const [tunnelError, setTunnelError] = useState(null);
+  const [tunnel, setTunnel] = useState<TunnelInfo | null>(null);
+  const [tunnelError, setTunnelError] = useState<string | null>(null);
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
   const [tokenEditing, setTokenEditing] = useState(false);
-  const [tokenError, setTokenError] = useState(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
-  const [autostartError, setAutostartError] = useState(null);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
 
   const [now, setNow] = useState(Date.now());
-  const [revokeTarget, setRevokeTarget] = useState(null);
+  const [revokeTarget, setRevokeTarget] = useState<RemoteDevice | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
-  const [revokeError, setRevokeError] = useState(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const mounted = useRef(true);
   useEffect(() => {
@@ -460,13 +588,13 @@ export default function RemoteSettings({ get, setField }) {
   const loadStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/remote/status");
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!mounted.current) return;
       if (!res.ok) {
         setStatusError(data?.error || "Could not load remote status");
         return;
       }
-      setStatus(data);
+      setStatus(data as RemoteStatus);
       setStatusError(null);
     } catch {
       if (mounted.current) setStatusError("Could not load remote status");
@@ -484,13 +612,13 @@ export default function RemoteSettings({ get, setField }) {
   const loadCloudflaredStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/remote/cloudflared");
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!mounted.current) return;
       if (!res.ok) {
         setCfStatusError(data?.error || "Could not read cloudflared status");
         return;
       }
-      setCfStatus(data);
+      setCfStatus(data as CloudflaredStatus);
       setCfStatusError(null);
     } catch {
       if (mounted.current) setCfStatusError("Could not read cloudflared status");
@@ -508,13 +636,13 @@ export default function RemoteSettings({ get, setField }) {
       const res = await fetch(
         `/api/remote/cloudflared-config?hostname=${encodeURIComponent(hostnameDraft)}`
       );
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!res.ok) {
         setCfConfigError(data?.error || "Could not generate config");
         setCfConfig(null);
         return;
       }
-      setCfConfig(data);
+      setCfConfig(data as CloudflaredConfig);
     } catch {
       setCfConfigError("Could not generate config");
       setCfConfig(null);
@@ -532,13 +660,13 @@ export default function RemoteSettings({ get, setField }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ hostname: hostnameDraft }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!res.ok) {
         setProbeError(data?.error || "Could not test public URL");
         setProbeResult(null);
         return;
       }
-      setProbeResult(data);
+      setProbeResult(data as ProbeResult);
     } catch {
       setProbeError("Could not test public URL");
       setProbeResult(null);
@@ -550,13 +678,13 @@ export default function RemoteSettings({ get, setField }) {
   const loadTunnel = useCallback(async () => {
     try {
       const res = await fetch("/api/remote/tunnel");
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!mounted.current) return;
       if (!res.ok) {
         setTunnelError(data?.error || "Could not read the connector status");
         return;
       }
-      setTunnel(data);
+      setTunnel(data as TunnelInfo);
       setTunnelError(null);
     } catch {
       if (mounted.current) setTunnelError("Could not read the connector status");
@@ -573,17 +701,17 @@ export default function RemoteSettings({ get, setField }) {
   }, [loadTunnel]);
 
   const tunnelAction = useCallback(
-    async (path, failure) => {
+    async (path: string, failure: string) => {
       setTunnelBusy(true);
       setTunnelError(null);
       try {
         const res = await fetch(path, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
         if (!res.ok) {
           setTunnelError(data?.error || failure);
           return;
         }
-        setTunnel(data);
+        setTunnel(data as TunnelInfo);
       } catch {
         setTunnelError(failure);
       } finally {
@@ -608,7 +736,7 @@ export default function RemoteSettings({ get, setField }) {
         body: JSON.stringify({ token: value }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
         setTokenError(data?.error || "Could not save the token");
         return;
       }
@@ -631,7 +759,7 @@ export default function RemoteSettings({ get, setField }) {
   // tunnel status right away, plus once more shortly after, so the state dot
   // moves within about a second instead of waiting for the next 3s tick.
   const toggleAutostart = useCallback(
-    async (checked) => {
+    async (checked: boolean) => {
       setField("remote.tunnel.autostart", checked);
       setField("remote.tunnel.enabled", checked);
       setAutostartBusy(true);
@@ -643,7 +771,7 @@ export default function RemoteSettings({ get, setField }) {
           body: JSON.stringify({ remote: { tunnel: { autostart: checked, enabled: checked } } }),
         });
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
+          const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
           setAutostartError(data?.error || "Could not save");
           return;
         }
@@ -664,7 +792,7 @@ export default function RemoteSettings({ get, setField }) {
     try {
       const res = await fetch("/api/remote/tunnel/token", { method: "DELETE" });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
         setTokenError(data?.error || "Could not remove the token");
         return;
       }
@@ -709,13 +837,13 @@ export default function RemoteSettings({ get, setField }) {
     setPairingError(null);
     try {
       const res = await fetch("/api/remote/pairings", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!res.ok) {
         setPairingError(data?.error || "Could not start pairing");
         setPairing(null);
         return;
       }
-      setPairing(data);
+      setPairing(data as PairingInfo);
     } catch {
       setPairingError("Could not start pairing");
       setPairing(null);
@@ -724,7 +852,7 @@ export default function RemoteSettings({ get, setField }) {
     }
   }, []);
 
-  const requestRevoke = useCallback((device) => {
+  const requestRevoke = useCallback((device: RemoteDevice) => {
     setRevokeTarget(device);
     setRevokeError(null);
   }, []);
@@ -743,7 +871,7 @@ export default function RemoteSettings({ get, setField }) {
       const res = await fetch(`/api/remote/devices/${encodeURIComponent(revokeTarget.id)}`, {
         method: "DELETE",
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ErrorBody & Record<string, unknown>;
       if (!res.ok) {
         setRevokeError(data?.error || "Could not revoke this device");
         return;
@@ -782,11 +910,11 @@ export default function RemoteSettings({ get, setField }) {
   const logTail = (tunnel?.log_tail || []).slice(-20);
   const defaultReach = tokenSet || Boolean(get("remote.tunnel.enabled", false)) ? "studio-tunnel" : "own-address";
   const lanDraft = Boolean(get("remote.lan.enabled", false));
-  const lanPortDraft = get("remote.lan.port", 8421);
+  const lanPortDraft = get<number>("remote.lan.port", 8421);
   const reachChoice = lanDraft ? "lan" : reach ?? defaultReach;
   // Only the local-network answer is a setting; the other two are just which
   // fields to show, so choosing between them writes nothing.
-  const chooseReach = (id) => {
+  const chooseReach = (id: string) => {
     if (id === "lan") {
       if (!lanDraft) setField("remote.lan.enabled", true);
       return;
@@ -879,7 +1007,7 @@ export default function RemoteSettings({ get, setField }) {
             {probeResult.classification}
           </div>
           <p style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-dim)", margin: "4px 0 0" }}>
-            {PROBE_HINTS[probeResult.classification] || "Unrecognized classification."}
+            {PROBE_HINTS[probeResult.classification ?? ""] || "Unrecognized classification."}
           </p>
         </div>
       )}
@@ -936,7 +1064,7 @@ export default function RemoteSettings({ get, setField }) {
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-idle)" }}>Remote access is on</span>
             <span data-testid="setup-summary-address" style={{ fontSize: 12, color: "var(--cc-fg)", overflowWrap: "anywhere" }}>
-              {lanMode ? lan.url : status.hostname}
+              {lanMode ? lan?.url : status?.hostname}
             </span>
             {lanMode && (
               <span data-testid="setup-summary-lan" style={{ fontSize: 11, color: "var(--cc-dim)" }}>

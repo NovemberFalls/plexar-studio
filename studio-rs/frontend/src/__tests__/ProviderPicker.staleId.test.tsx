@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ProviderPicker — surviving a provider id that no longer exists.
  *
@@ -31,7 +30,7 @@ const PROVIDERS = [
 beforeEach(() => {
   globalThis.fetch = vi.fn(() =>
     Promise.resolve({ ok: true, json: () => Promise.resolve({ providers: PROVIDERS }) })
-  );
+  ) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -48,8 +47,8 @@ describe("ProviderPicker — stale selection", () => {
     render(<ProviderPicker enabled onSelect={onSelect} />);
 
     const select = await screen.findByLabelText("Local model provider");
-    await waitFor(() => expect(select.value).toBe("lmstudio-local"));
-    expect(select.value).not.toBe("plexar", "a dead id would render a blank select");
+    await waitFor(() => expect((select as HTMLInputElement).value).toBe("lmstudio-local"));
+    expect((select as HTMLInputElement).value).not.toBe("plexar");
   });
 
   it("tells the parent about the provider it actually settled on", async () => {
@@ -72,7 +71,7 @@ describe("ProviderPicker — stale selection", () => {
     render(<ProviderPicker enabled onSelect={vi.fn()} />);
 
     const select = await screen.findByLabelText("Local model provider");
-    await waitFor(() => expect(select.value).toBe("plexar-vllm"));
+    await waitFor(() => expect((select as HTMLInputElement).value).toBe("plexar-vllm"));
   });
 
   it("renders the renamed label", async () => {

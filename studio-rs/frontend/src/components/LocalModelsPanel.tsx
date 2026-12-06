@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * LocalModelsPanel — list of models known to the selected provider's
  * management API.
@@ -17,7 +16,31 @@
  *   onLoad(modelId) / onUnload(modelId) — control handlers
  */
 
-function fmtCtx(n) {
+export interface LocalModel {
+  id?: string | null;
+  state?: string | null;
+  arch?: string | null;
+  quantization?: string | null;
+  loaded_context_length?: number | null;
+  max_context_length?: number | null;
+}
+
+export interface LocalModelsResponse {
+  reachable?: boolean;
+  reason?: string | null;
+  models?: LocalModel[];
+}
+
+interface LocalModelsPanelProps {
+  models?: LocalModelsResponse | null;
+  providerKind?: string | null;
+  controlEnabled?: boolean;
+  busyModelId?: string | null;
+  onLoad?: (modelId: string) => void;
+  onUnload?: (modelId: string) => void;
+}
+
+function fmtCtx(n: number | null | undefined): string {
   if (typeof n !== "number" || !isFinite(n)) return "—";
   if (n >= 1000) return (n % 1000 === 0 ? n / 1000 : (n / 1000).toFixed(1)) + "k";
   return String(n);
@@ -30,8 +53,8 @@ export default function LocalModelsPanel({
   busyModelId = null,
   onLoad,
   onUnload,
-}) {
-  const list = Array.isArray(models?.models) ? models.models : [];
+}: LocalModelsPanelProps) {
+  const list: LocalModel[] = Array.isArray(models?.models) ? models.models : [];
   // vLLM can return HTTP 200 with reachable:false when the server is down but
   // its models folder scanned fine — those disk-only entries are still worth
   // showing so the user can start one. Only treat this as a true "no data"
@@ -122,7 +145,7 @@ export default function LocalModelsPanel({
                   <button
                     type="button"
                     disabled={busy || !m.id}
-                    onClick={() => (loaded ? onUnload?.(m.id) : onLoad?.(m.id))}
+                    onClick={() => (loaded ? onUnload?.(m.id as string) : onLoad?.(m.id as string))}
                     className="hover-bg-surface"
                     style={{
                       fontSize: 10,

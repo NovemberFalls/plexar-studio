@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Why a surface is empty, and where the information lives today.
  *
@@ -23,4 +22,9 @@
 
 /** Tabs that genuinely have no implementation. Empty today — kept because the
  *  panel that renders it is still the right shape for the next one. */
-export const NOT_BUILT_TABS = {};
+export interface NotBuiltTab {
+  will?: string;
+  today?: string;
+}
+
+export const NOT_BUILT_TABS: Record<string, NotBuiltTab> = {};

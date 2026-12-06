@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Agent-spawned workers: adoption from /api/terminals (subsessions.js) and nesting
  * under the parent in the Sidebar.
@@ -11,45 +10,45 @@ import Sidebar from "../components/Sidebar.tsx";
 import { reconcileWorkers, groupWorkers } from "../subsessions.ts";
 
 const parent = { id: 1, name: "Session 3", terminalId: "p1", workdir: "C:\\repo", status: "running" };
-const term = (id, extra = {}) => ({ id, name: id, alive: true, model: "sonnet", working_dir: "C:\\repo", ...extra });
+const term = (id: string, extra = {}) => ({ id, name: id, alive: true, model: "sonnet", working_dir: "C:\\repo", ...extra });
 
 describe("reconcileWorkers", () => {
   it("adopts a live terminal whose parent is a known session", () => {
     let n = 10;
-    const out = reconcileWorkers([parent], [term("p1"), term("c1", { name: "Session 3.1", parent_id: "p1" })], () => n++);
+    const out = reconcileWorkers([parent] as never, [term("p1"), term("c1", { name: "Session 3.1", parent_id: "p1" })], (() => n++) as never);
     expect(out).toHaveLength(2);
     expect(out[1]).toMatchObject({ id: 10, name: "Session 3.1", terminalId: "c1", parentTerminalId: "p1" });
   });
 
   it("ignores workers of an unknown parent and dead terminals", () => {
     const prev = [parent];
-    const out = reconcileWorkers(prev, [term("p1"), term("c1", { parent_id: "zz" }), term("c2", { parent_id: "p1", alive: false })], () => 1);
+    const out = reconcileWorkers(prev as never, [term("p1"), term("c1", { parent_id: "zz" }), term("c2", { parent_id: "p1", alive: false })], (() => 1) as never);
     expect(out).toBe(prev);
   });
 
   it("returns the same array when nothing changed (lets React bail out)", () => {
     const prev = [parent, { id: 2, name: "w", terminalId: "c1", parentTerminalId: "p1" }];
-    expect(reconcileWorkers(prev, [term("p1"), term("c1", { parent_id: "p1" })], () => 9)).toBe(prev);
+    expect(reconcileWorkers(prev as never, [term("p1"), term("c1", { parent_id: "p1" })], (() => 9) as never)).toBe(prev);
   });
 
   it("drops a worker whose terminal is gone, but never a user session", () => {
     const user = { id: 3, name: "mine", terminalId: "u1" };
     const prev = [parent, user, { id: 2, name: "w", terminalId: "c1", parentTerminalId: "p1" }];
-    const out = reconcileWorkers(prev, [term("p1")], () => 9);
+    const out = reconcileWorkers(prev as never, [term("p1")], (() => 9) as never);
     expect(out.map((s) => s.id)).toEqual([1, 3]);
   });
 
   it("does not adopt the same terminal twice", () => {
     let n = 10;
     const terms = [term("p1"), term("c1", { parent_id: "p1" })];
-    const once = reconcileWorkers([parent], terms, () => n++);
-    expect(reconcileWorkers(once, terms, () => n++)).toBe(once);
+    const once = reconcileWorkers([parent] as never, terms, (() => n++) as never);
+    expect(reconcileWorkers(once as never, terms, (() => n++) as never)).toBe(once);
   });
 });
 
 describe("groupWorkers", () => {
   it("shows an orphaned worker top-level so it never vanishes", () => {
-    const { top, workersOf } = groupWorkers([{ id: 2, terminalId: "c1", parentTerminalId: "gone" }]);
+    const { top, workersOf } = groupWorkers([{ id: 2, terminalId: "c1", parentTerminalId: "gone" }] as never);
     expect(top).toHaveLength(1);
     expect(workersOf).toEqual({});
   });
@@ -103,7 +102,7 @@ describe("Sidebar: Claude Code's in-process agents (read-only)", () => {
     ],
   };
 
-  function renderAgents(fetchImpl) {
+  function renderAgents(fetchImpl?: unknown) {
     vi.stubGlobal("fetch", fetchImpl || vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ text: "STATUS: DONE" }) })));
     return render(
       <Sidebar sessions={[parent3]} subagentsByTerminal={agents} activeIds={[]} onSelect={vi.fn()} onNew={vi.fn()}
@@ -146,7 +145,7 @@ describe("Sidebar: Claude Code's in-process agents (read-only)", () => {
 
 describe("reconcileWorkers — phone-created sessions", () => {
   it("adopts a live remote-origin terminal as a top-level fromPhone session", () => {
-    const out = reconcileWorkers([], [{ id: "r1", name: "Phone", alive: true, origin: "remote" }], () => 7);
+    const out = reconcileWorkers([], [{ id: "r1", name: "Phone", alive: true, origin: "remote" }], (() => 7) as never);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ id: 7, terminalId: "r1", fromPhone: true });
     expect(out[0].parentTerminalId).toBeUndefined();
@@ -154,6 +153,6 @@ describe("reconcileWorkers — phone-created sessions", () => {
 
   it("drops a fromPhone session whose terminal is gone", () => {
     const prev = [{ id: 7, name: "Phone", terminalId: "r1", fromPhone: true }];
-    expect(reconcileWorkers(prev, [], () => 8)).toEqual([]);
+    expect(reconcileWorkers(prev as never, [], (() => 8) as never)).toEqual([]);
   });
 });

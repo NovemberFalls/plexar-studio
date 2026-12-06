@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * useLocalModels — the shared /models poller and the load busy marker.
  *
@@ -47,7 +46,7 @@ const EXTERNAL_VLLM = {
 /** A provider that does not advertise `models` — must never be asked for one. */
 const NO_MODELS = { id: "bare", label: "Bare", kind: "other", scope: "local", capabilities: ["queue"] };
 
-const LIST = (state) => ({
+const LIST = (state: unknown) => ({
   reachable: true,
   models: [{ id: "qwen3-coder", state, arch: "qwen3", quantization: "AWQ" }],
 });
@@ -66,12 +65,12 @@ function mockFetch(initial = LIST("not-loaded")) {
     }
     return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
   });
-  globalThis.fetch = fn;
+  globalThis.fetch = fn as unknown as typeof fetch;
   return { fn, box };
 }
 
-const modelsCalls = (fn) => fn.mock.calls.map(([u]) => String(u)).filter((u) => /\/models$/.test(u));
-const callsFor = (fn, providerId) => modelsCalls(fn).filter((u) => u.includes(`/${providerId}/`));
+const modelsCalls = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.map(([u]: unknown[]) => String(u)).filter((u: string) => /\/models$/.test(u));
+const callsFor = (fn: ReturnType<typeof vi.fn>, providerId: string) => modelsCalls(fn).filter((u: string) => u.includes(`/${providerId}/`));
 
 /**
  * A realistic 3-provider registry, one of which does NOT declare `models`. This
@@ -95,12 +94,12 @@ function mockRegistryFetch(providers = REGISTRY) {
     }
     return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
   });
-  globalThis.fetch = fn;
+  globalThis.fetch = fn as unknown as typeof fetch;
   return fn;
 }
 
 /** Stands in for ModelCatalogProvider. */
-function Catalog({ children }) {
+function Catalog({ children }: { children?: React.ReactNode }) {
   const { providers, byProvider } = useLocalModelsCatalog();
   const groups = providers ? buildLocalGroups(providers, byProvider) : [];
   return (
@@ -113,7 +112,7 @@ function Catalog({ children }) {
 }
 
 /** Stands in for App: the one component that owns the poller. */
-function Shell({ provider = PROVIDER, enabled = true, watching = true, onToast, loadFrom, children }) {
+function Shell({ provider = PROVIDER, enabled = true, watching = true, onToast, loadFrom, children }: { provider?: typeof PROVIDER | null; enabled?: boolean; watching?: boolean; onToast?: (msg: string, kind?: string) => void; loadFrom?: string; children?: React.ReactNode }) {
   const { models, busyModelId, loadOrRestartModel } = useLocalModelsPoller({
     enabled,
     provider,
@@ -210,7 +209,7 @@ describe("useLocalModels", () => {
         return Promise.resolve({ ok: true, status: 200, json: async () => LIST("not-loaded") });
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
-    });
+    }) as unknown as typeof fetch;
     await act(async () => {
       screen.getByTestId("topbar-load").click();
     });
@@ -221,7 +220,7 @@ describe("useLocalModels", () => {
     });
     // 6s at the busy cadence = the immediate re-read plus 3 ticks; at the idle
     // 10s cadence it would have been the re-read alone.
-    expect(modelsCalls(globalThis.fetch).length).toBeGreaterThanOrEqual(3);
+    expect(modelsCalls(globalThis.fetch as unknown as ReturnType<typeof vi.fn>).length).toBeGreaterThanOrEqual(3);
     expect(before).toBe(1);
   });
 
@@ -236,7 +235,7 @@ describe("useLocalModels", () => {
         return new Promise(() => {});
       }
       return base(url, init);
-    });
+    }) as unknown as typeof fetch;
 
     render(<Shell />);
     await act(async () => {});
@@ -260,7 +259,7 @@ describe("useLocalModels", () => {
     globalThis.fetch = vi.fn((url, init) => {
       if (String(url).includes("/models/") && init?.method === "POST") return new Promise(() => {});
       return base(url, init);
-    });
+    }) as unknown as typeof fetch;
     render(<Shell />);
     await act(async () => {});
     await act(async () => {
@@ -283,13 +282,13 @@ describe("useLocalModels", () => {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => LIST("not-loaded") });
-    });
+    }) as unknown as typeof fetch;
     render(<Shell onToast={onToast} />);
     await act(async () => {});
     await act(async () => {
       screen.getByTestId("topbar-load").click();
     });
-    expect(globalThis.fetch.mock.calls.some(([u]) => String(u).endsWith("/restart"))).toBe(true);
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([u]) => String(u).endsWith("/restart"))).toBe(true);
     expect(onToast).toHaveBeenCalledWith("Restarting with qwen3-coder…", "info");
   });
 
@@ -300,7 +299,7 @@ describe("useLocalModels", () => {
         return Promise.reject(new Error("offline"));
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => LIST("not-loaded") });
-    });
+    }) as unknown as typeof fetch;
     render(<Shell onToast={onToast} />);
     await act(async () => {});
     await act(async () => {
@@ -320,7 +319,7 @@ describe("useLocalModels", () => {
         return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => LIST("not-loaded") });
-    });
+    }) as unknown as typeof fetch;
     render(<Shell provider={EXTERNAL_VLLM} onToast={onToast} loadFrom={EXTERNAL_VLLM.id} />);
     await act(async () => {});
     await act(async () => {
@@ -378,10 +377,10 @@ describe("useLocalModels", () => {
     globalThis.fetch = vi.fn((url, init) => {
       if (String(url).includes("/models/") && init?.method === "POST") return new Promise(() => {});
       return Promise.resolve({ ok: true, status: 200, json: async () => LIST("not-loaded") });
-    });
+    }) as unknown as typeof fetch;
     render(<Shell watching={false} />);
     await act(async () => {});
-    expect(modelsCalls(globalThis.fetch)).toHaveLength(0);
+    expect(modelsCalls(globalThis.fetch as unknown as ReturnType<typeof vi.fn>)).toHaveLength(0);
 
     await act(async () => {
       screen.getByTestId("topbar-load").click();
@@ -389,7 +388,7 @@ describe("useLocalModels", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(modelsCalls(globalThis.fetch).length).toBeGreaterThanOrEqual(2);
+    expect(modelsCalls(globalThis.fetch as unknown as ReturnType<typeof vi.fn>).length).toBeGreaterThanOrEqual(2);
   });
 
   it("tears the interval down on unmount", async () => {
@@ -407,25 +406,25 @@ describe("useLocalModels", () => {
   it("aborts a read that is still in flight at unmount", async () => {
     // The read must actually be OUTSTANDING for an abort to mean anything —
     // aborting an already-settled request proves nothing.
-    const aborted = [];
+    const aborted: string[] = [];
     globalThis.fetch = vi.fn((url, init) => {
       init?.signal?.addEventListener("abort", () => aborted.push(String(url)));
       return new Promise(() => {});
-    });
+    }) as unknown as typeof fetch;
     const { unmount } = render(<Shell />);
     await act(async () => {});
-    expect(modelsCalls(globalThis.fetch)).toHaveLength(1);
+    expect(modelsCalls(globalThis.fetch as unknown as ReturnType<typeof vi.fn>)).toHaveLength(1);
     expect(aborted).toHaveLength(0);
     unmount();
     expect(aborted.some((u) => /\/models$/.test(u))).toBe(true);
   });
 
   it("aborts the outgoing read when the selected provider changes", async () => {
-    const aborted = [];
+    const aborted: string[] = [];
     globalThis.fetch = vi.fn((url, init) => {
       init?.signal?.addEventListener("abort", () => aborted.push(String(url)));
       return new Promise(() => {});
-    });
+    }) as unknown as typeof fetch;
     const { rerender } = render(<Shell />);
     await act(async () => {});
     rerender(<Shell provider={{ ...PROVIDER, id: "other-local" }} />);
@@ -437,7 +436,7 @@ describe("useLocalModels", () => {
     globalThis.fetch = vi.fn((url, init) => {
       if (String(url).includes("/models/") && init?.method === "POST") return new Promise(() => {});
       return Promise.resolve({ ok: true, status: 200, json: async () => LIST("not-loaded") });
-    });
+    }) as unknown as typeof fetch;
     render(
       <Shell>
         <EngineModels provider={PROVIDER} caps={new Set(["models", "model-control"])} data={{}} />
@@ -498,7 +497,7 @@ describe("useLocalModels", () => {
     localStorage.setItem("cockpit-local-enabled", "true");
     const fn = mockRegistryFetch();
     // Never-settling write so the marker is held for the whole window.
-    fn.mockImplementation((url, init) => {
+    fn.mockImplementation((url: string, init?: RequestInit) => {
       const u = String(url);
       if (u.includes("/models/") && init?.method === "POST") return new Promise(() => {});
       if (u === "/api/local/providers") {
@@ -605,7 +604,7 @@ describe("useLocalModels", () => {
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
     });
-    globalThis.fetch = fn;
+    globalThis.fetch = fn as unknown as typeof fetch;
 
     // Rendered into the DOM rather than captured into an outer variable:
     // assigning during render is a side effect and the repo's lint rules

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Loader, ExternalLink } from "lucide-react";
 import TopBar, { getModelProvider, MODELS } from "./components/TopBar";
@@ -24,6 +23,9 @@ import FleetView from "./components/FleetView";
 // One boundary PER full-area view. The root ErrorBoundary in main.jsx is
 // full-screen and never resets, so a fault in any one view took the whole
 // product AND then blamed every view visited afterwards. See ViewBoundary.
+import type { SessionRecord, PeerEntry, RemoteSessionRow } from "./types/api";
+import type { TerminalPaneHandle } from "./components/TerminalPane";
+import type { DictationTarget } from "./hooks/useDictation";
 import ViewBoundary from "./components/ViewBoundary";
 import ProviderPicker from "./components/ProviderPicker";
 import EngineView from "./components/engine/EngineView";
@@ -96,12 +98,66 @@ const GROUP_ORDER_KEY = "cockpit-group-order";
  *  destroying live scrollback and tearing down the WebSocket, which is exactly
  *  what App.jsx's "terminals never unmount" rule exists to prevent. Group
  *  headers are therefore siblings of the panes, never their parents. */
+/** Dynamic JSON boundary: wire shapes this file reads field-by-field that have no named contract type yet. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Dyn = Record<string, any>;
+
+/** Client-side session record. Extends the shared wire record with the local-only
+ *  fields App stores; `id` is a local number for sessions not yet bound to a terminal. */
+interface Session {
+  id: number | string;
+  name: string;
+  terminalId: string | null;
+  model?: string;
+  status?: string;
+  workdir?: string;
+  harness?: string;
+  permissionMode?: string;
+  effort?: string;
+  fast?: boolean;
+  codex_session_id?: string | null;
+  claude_session_id?: string | null;
+  bypassPermissions?: boolean;
+  backendName?: string;
+  parentTerminalId?: string | null;
+  fromPhone?: boolean;
+  machine?: string | null;
+  machineLabel?: string;
+  remoteId?: string | null;
+  activityState?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [extra: string]: any;
+}
+export type { SessionRecord };
+
+/** Tauri injects these on `window` in the desktop shell. */
+/** Session[] <-> SessionRecord[]: the sibling modules type ids as strings, but local ids are numbers until a terminal binds. */
+const toRecords = (x: Session[]): SessionRecord[] => x as unknown as SessionRecord[];
+
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+interface TauriWindow extends Window { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown }
+
+interface CreateOptions {
+  model?: string;
+  machine?: string;
+  harness?: string;
+  permissionMode?: string;
+  effort?: string;
+  fast?: boolean;
+  bypassPermissions?: boolean;
+  continueSession?: boolean;
+  resumeSessionId?: string | null;
+}
+
+interface SavedLocation { path: string; name?: string; bypassPermissions?: boolean; [extra: string]: unknown }
+
 const LAYOUT_MODES = new Set(["grid", "scroll"]);
 
 /** Greatest common divisor / least common multiple, for the fill-width track
  *  count below. */
-function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
-function lcm(a, b) { return (a * b) / gcd(a, b); }
+function gcd(a: number, b: number): number { return b === 0 ? a : gcd(b, a % b); }
+function lcm(a: number, b: number): number { return (a * b) / gcd(a, b); }
 
 /**
  * Scroll mode's grid track count, and each group's per-pane span.
@@ -122,7 +178,7 @@ function lcm(a, b) { return (a * b) / gcd(a, b); }
  * accepting the ragged edge rather than making the browser lay out 840 tracks.
  */
 const MAX_FILL_TRACKS = 120;
-function computeFillTracks(layout, groupSizes) {
+function computeFillTracks(layout: number, groupSizes: number[]): { tracks: number; exact: boolean } {
   const cols = groupSizes.map((n) => Math.min(Math.max(1, n), layout));
   let tracks = layout;
   for (const c of cols) {
@@ -138,7 +194,7 @@ function computeFillTracks(layout, groupSizes) {
  *  `workdir` silently misses whenever the path uses forward slashes or ends in a
  *  separator, which is how the Inspector lost its git row while the sidebar kept
  *  showing one for the same folder. */
-function normalizeWorkdir(dir) {
+function normalizeWorkdir(dir: unknown): string {
   if (typeof dir !== "string" || !dir) return "";
   return dir.replace(/\//g, "\\").replace(/\\$/, "");
 }
@@ -172,8 +228,8 @@ const APP_VERSION = import.meta.env?.VITE_APP_VERSION || null;
  * CSS grid-column / grid-row shorthand strings. `flip` mirrors the
  * featured column for n ∈ {3,5,7}.
  */
-function computeLayout(n, flip) {
-  const A = (col, row) => ({ col, row });
+function computeLayout(n: number, flip: boolean) {
+  const A = (col: string, row: string) => ({ col, row });
   switch (n) {
     case 1:
       return { cols: "1fr", rows: "1fr", areas: [A("1 / 2", "1 / 2")] };
@@ -217,25 +273,25 @@ function computeLayout(n, flip) {
 }
 
 /** Safe localStorage helpers — silently swallow quota/security errors */
-function lsLoad(key, fallback = []) {
+function lsLoad<T = unknown[]>(key: string, fallback: T = [] as unknown as T): T {
   try { return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback)); }
   catch (_) { return fallback; }
 }
-function lsSave(key, value) {
+function lsSave(key: string, value: unknown): void {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
 }
 
 /** Identity of a saved location. Two spellings of one folder ("C:/x/" and
  *  "C:\x") used to be two sidebar rows, each listing the same sessions.
  *  Windows drive paths are case-insensitive, so those compare lowercased. */
-function locationKey(dir) {
+function locationKey(dir: unknown): string {
   const n = normalizeWorkdir(dir);
   return /^[A-Za-z]:/.test(n) ? n.toLowerCase() : n;
 }
 
 /** Drop later duplicates by locationKey; the first entry (and its bypass flag) wins. */
-function dedupeLocations(locations) {
-  const seen = new Set();
+function dedupeLocations(locations: SavedLocation[]): SavedLocation[] {
+  const seen = new Set<string>();
   return locations.filter((loc) => {
     const key = locationKey(loc?.path);
     if (!key || seen.has(key)) return false;
@@ -245,19 +301,19 @@ function dedupeLocations(locations) {
 }
 
 function loadSavedLocations() {
-  const raw = lsLoad(LOCATIONS_KEY);
+  const raw = lsLoad<(string | SavedLocation)[]>(LOCATIONS_KEY);
   return dedupeLocations(raw.map((item) =>
     typeof item === "string" ? { path: item, bypassPermissions: false } : item
   ));
 }
 
-function loadSavedSessions() {
-  return lsLoad(SESSIONS_KEY).map((s) => ({ ...s, harness: s.harness || getModelHarness(s.model) }));
+function loadSavedSessions(): Session[] {
+  return lsLoad<Session[]>(SESSIONS_KEY).map((s) => ({ ...s, harness: s.harness || getModelHarness(s.model) }));
 }
 
 /** `inGrid` records whether the pane was on screen, so a reload restores the grid the
  *  user left rather than every live session (workers and hidden panes included). */
-function saveSessions(sessions, activeIds = []) {
+function saveSessions(sessions: Session[], activeIds: (string | number | null | undefined)[] = []): void {
   const shown = new Set(activeIds.filter((id) => id != null));
   const toSave = sessions
     .filter((s) => s.status !== "history")
@@ -272,7 +328,7 @@ function saveSessions(sessions, activeIds = []) {
 }
 
 /** Send a desktop notification if the window is not focused */
-function notifyActivityChange(name, terminalId, prevState, currState) {
+function notifyActivityChange(name: string, terminalId: string, prevState: string | undefined, currState: string | undefined): void {
   if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
   if (!prevState || !currState) return;
   if (currState === "waiting" && prevState !== "waiting") {
@@ -291,9 +347,9 @@ let nextLocalId = 1;
 // New session / sidebar select: the first empty slot on the CURRENT page (from =
 // its page start), else the first empty one after it, which may start a new page.
 // "First empty at or after the page start" is both rules at once.
-function placeInView(ids, id, from) {
+function placeInView(ids: (string | number | null)[], id: string | number, from: number): (string | number | null)[] {
   if (ids.includes(id)) return ids;
-  const slot = firstEmptySlot(ids, from);
+  const slot = firstEmptySlot(ids as (string | null)[], from);
   const next = [...ids];
   while (next.length <= slot) next.push(null);
   next[slot] = id;
@@ -307,15 +363,15 @@ export default function App() {
     const v = parseInt(localStorage.getItem("cockpit-sidebar-width") || "", 10);
     return Number.isFinite(v) ? Math.min(520, Math.max(236, v)) : 236;
   });
-  const startSidebarResize = useCallback((e) => {
+  const startSidebarResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = sidebarWidth;
-    const onMove = (ev) => {
+    const onMove = (ev: MouseEvent) => {
       const w = Math.min(520, Math.max(236, startW + (ev.clientX - startX)));
       setSidebarWidth(w);
     };
-    const onUp = (ev) => {
+    const onUp = (ev: MouseEvent) => {
       const w = Math.min(520, Math.max(236, startW + (ev.clientX - startX)));
       localStorage.setItem("cockpit-sidebar-width", String(w));
       document.removeEventListener("mousemove", onMove);
@@ -324,13 +380,13 @@ export default function App() {
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
   }, [sidebarWidth]);
-  const [terminalZoom, setTerminalZoom] = useState(() => {
-    const saved = lsLoad(ZOOM_STORAGE_KEY, DEFAULT_ZOOM);
+  const [terminalZoom, setTerminalZoom] = useState<number>(() => {
+    const saved = lsLoad<number>(ZOOM_STORAGE_KEY, DEFAULT_ZOOM);
     return (saved >= MIN_ZOOM && saved <= MAX_ZOOM) ? saved : DEFAULT_ZOOM;
   });
-  const [zoomToast, setZoomToast] = useState(null);
-  const zoomToastTimer = useRef(null);
-  const [model, setModel] = useState(() => lsLoad(MODEL_KEY, DEFAULT_MODEL_ID));
+  const [zoomToast, setZoomToast] = useState<number | null>(null);
+  const zoomToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [model, setModel] = useState<string>(() => lsLoad<string>(MODEL_KEY, DEFAULT_MODEL_ID));
   useEffect(() => { lsSave(MODEL_KEY, model); }, [model]);
   // The live catalog, read here ONLY to sanity-check the persisted selection —
   // the picker itself still owns display. `source` is what makes the check safe
@@ -367,12 +423,12 @@ export default function App() {
     // be a SECOND migration, which the ref already forbids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelCatalogSource, modelGroups, model]);
-  const [harness, setHarness] = useState(() => lsLoad(HARNESS_KEY, DEFAULT_HARNESS));
+  const [harness, setHarness] = useState<string>(() => lsLoad<string>(HARNESS_KEY, DEFAULT_HARNESS));
   useEffect(() => { lsSave(HARNESS_KEY, harness); }, [harness]);
   // Switching harness carries NO correction of its own — see the reconciler
   // effect below, which owns that rule for every path that can move either
   // half of the pair.
-  const selectHarness = useCallback((next) => { setHarness(next); }, []);
+  const selectHarness = useCallback((next: string) => { setHarness(next); }, []);
 
   /* THE HARNESS/MODEL COHERENCE CHOKE POINT.
    *
@@ -407,18 +463,18 @@ export default function App() {
     setModel(fixed);
     toast(`Model reset to ${fixed} — the previous model does not run on this harness`, "info");
   }, [model, harness, toast]);
-  const [permissionMode, setPermissionMode] = useState(() => lsLoad(PERMISSION_MODE_KEY, "default"));
+  const [permissionMode, setPermissionMode] = useState<string>(() => lsLoad<string>(PERMISSION_MODE_KEY, "default"));
   useEffect(() => { lsSave(PERMISSION_MODE_KEY, permissionMode); }, [permissionMode]);
-  const [effort, setEffort] = useState(() => lsLoad(EFFORT_KEY, ""));
+  const [effort, setEffort] = useState<string>(() => lsLoad<string>(EFFORT_KEY, ""));
   useEffect(() => { lsSave(EFFORT_KEY, effort); }, [effort]);
-  const [fast, setFast] = useState(() => lsLoad(FAST_KEY, false));
+  const [fast, setFast] = useState<boolean>(() => lsLoad<boolean>(FAST_KEY, false));
   useEffect(() => { lsSave(FAST_KEY, fast); }, [fast]);
   const [layout, setLayout] = useState(() => {
-    const v = lsLoad(LAYOUT_KEY, 4);
+    const v = lsLoad<unknown>(LAYOUT_KEY, 4);
     return typeof v === "number" && v >= 1 && v <= 8 ? v : 4;
   });
   useEffect(() => { lsSave(LAYOUT_KEY, layout); }, [layout]);
-  const [flipLayout, setFlipLayout] = useState(() => lsLoad(FLIP_KEY, false) === true);
+  const [flipLayout, setFlipLayout] = useState(() => lsLoad<unknown>(FLIP_KEY, false) === true);
   useEffect(() => { lsSave(FLIP_KEY, flipLayout); }, [flipLayout]);
   // Focus: which pane the user last clicked into. Drives the Inspector
   // ("INSPECTOR · follows focus") and nothing about grid geometry.
@@ -440,29 +496,29 @@ export default function App() {
   useEffect(() => {
     setFeaturedIndex((prev) => clampFeatured(prev, layout));
   }, [layout]);
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState<Dyn | null>(null);
   const [backendReady, setBackendReady] = useState(false);
   const [backendError, setBackendError] = useState(false);
 
   // Sessions: { id (local), name, terminalId (backend), model, status, workdir }
-  const [sessions, setSessions] = useState([]);
-  const [activeIds, setActiveIds] = useState([]);
-  const [savedLocations, setSavedLocations] = useState(loadSavedLocations);
-  const [recentLocations, setRecentLocations] = useState(() => lsLoad(RECENTS_KEY));
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeIds, setActiveIds] = useState<(string | number | null)[]>([]);
+  const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(loadSavedLocations);
+  const [recentLocations, setRecentLocations] = useState<string[]>(() => lsLoad<string[]>(RECENTS_KEY));
   const [showNewDialog, setShowNewDialog] = useState(false);
   const [newDialogMachine, setNewDialogMachine] = useState("");
-  const [gitStatuses, setGitStatuses] = useState({});
-  const [bridgeModal, setBridgeModal] = useState({ open: false, fromSessionId: null });
-  const [mailboxes, setMailboxes] = useState([]); // array of V4 mailbox-bridge dicts from /api/bridge/mb
+  const [gitStatuses, setGitStatuses] = useState<Dyn>({});
+  const [bridgeModal, setBridgeModal] = useState<{ open: boolean; fromSessionId: string | number | null }>({ open: false, fromSessionId: null });
+  const [mailboxes, setMailboxes] = useState<Dyn[]>([]); // array of V4 mailbox-bridge dicts from /api/bridge/mb
   // Set of TERMINAL IDs (backend strings), NOT local session ids. The comment
   // here used to say "session IDs", which is how a consumer came to call
   // .has(session.id) — always false, since session.id is a local number. Every
   // read must use session.terminalId.
-  const [poppedOutIds, setPoppedOutIds] = useState(new Set());
-  const [subagentsByTerminal, setSubagentsByTerminal] = useState({}); // Claude Agent-tool subagents, read-only
-  const [workflowsByTerminal, setWorkflowsByTerminal] = useState({}); // { [terminalId]: { count, inProgressCount, items } }
-  const [usageByTerminal, setUsageByTerminal] = useState({}); // { [terminalId]: { ...session_summary, effort, tokensPerSec } }
-  const [dailyUsage, setDailyUsage] = useState(null); // usage_tracker.daily_summary() shape
+  const [poppedOutIds, setPoppedOutIds] = useState<Set<string | null>>(new Set());
+  const [subagentsByTerminal, setSubagentsByTerminal] = useState<Dyn>({}); // Claude Agent-tool subagents, read-only
+  const [workflowsByTerminal, setWorkflowsByTerminal] = useState<Dyn>({}); // { [terminalId]: { count, inProgressCount, items } }
+  const [usageByTerminal, setUsageByTerminal] = useState<Dyn>({}); // { [terminalId]: { ...session_summary, effort, tokensPerSec } }
+  const [dailyUsage, setDailyUsage] = useState<Dyn | null>(null); // usage_tracker.daily_summary() shape
   // ── Shell navigation ──────────────────────────────────────────────────────
   // ONE source of truth for which destination is showing. The legacy
   // showFleetView / showLocalBroker booleans are DERIVED from it below, so
@@ -474,20 +530,20 @@ export default function App() {
   // Which Settings page is showing. Kept in App rather than inside SettingsView
   // so it survives navigating away to Workspace and back, and so a future
   // command-palette deep link ("go to Settings > Design tokens") can set it.
-  const [settingsSection, setSettingsSection] = useState(DEFAULT_SETTINGS_SECTION);
+  const [settingsSection, setSettingsSection] = useState<string>(DEFAULT_SETTINGS_SECTION);
   // Inspector visibility. Persisted for the same reason layout/flip/featured
   // are: it is part of "how my workspace is arranged", and a panel the user
   // deliberately closed should not be back on the next launch. Defaults OPEN,
   // so only an explicit `false` on disk hides it.
   const [inspectorOpen, setInspectorOpen] = useState(
-    () => lsLoad(INSPECTOR_KEY, true) !== false,
+    () => lsLoad<unknown>(INSPECTOR_KEY, true) !== false,
   );
   useEffect(() => { lsSave(INSPECTOR_KEY, inspectorOpen); }, [inspectorOpen]);
   // Grid vs scroll. Persisted beside layout/flip/featured/inspector because all
   // five are one "how my workspace is arranged" decision — restoring four of
   // five is a partial restore, which reads as a bug rather than as a default.
   const [layoutMode, setLayoutMode] = useState(() => {
-    const v = lsLoad(LAYOUT_MODE_KEY, "grid");
+    const v = lsLoad<string>(LAYOUT_MODE_KEY, "grid");
     return LAYOUT_MODES.has(v) ? v : "grid";
   });
   useEffect(() => { lsSave(LAYOUT_MODE_KEY, layoutMode); }, [layoutMode]);
@@ -497,7 +553,7 @@ export default function App() {
    *  gets the whole row rather than 1/layout of it with dead space beside it.
    *  Off restores the shared rhythm, which is easier to scan across folders --
    *  hence a toggle rather than a ruling. */
-  const [fillWidth, setFillWidth] = useState(() => lsLoad(FILL_WIDTH_KEY, true) !== false);
+  const [fillWidth, setFillWidth] = useState(() => lsLoad<unknown>(FILL_WIDTH_KEY, true) !== false);
   useEffect(() => { lsSave(FILL_WIDTH_KEY, fillWidth); }, [fillWidth]);
   /**
    * User-chosen order of the folder groups, as normalized workdir keys.
@@ -513,30 +569,30 @@ export default function App() {
    * folder whose sessions all close leaves its position behind for when it
    * comes back.
    */
-  const [groupOrder, setGroupOrder] = useState(() => {
-    const v = lsLoad(GROUP_ORDER_KEY, []);
+  const [groupOrder, setGroupOrder] = useState<string[]>(() => {
+    const v = lsLoad<string[]>(GROUP_ORDER_KEY, []);
     return Array.isArray(v) ? v.filter((k) => typeof k === "string") : [];
   });
   useEffect(() => { lsSave(GROUP_ORDER_KEY, groupOrder); }, [groupOrder]);
   /** Folder key currently being dragged by its header, or null. */
-  const [dragGroup, setDragGroup] = useState(null);
-  const [dragOverGroup, setDragOverGroup] = useState(null);
+  const [dragGroup, setDragGroup] = useState<string | null>(null);
+  const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
   /** The pane container, so a folder click can scroll it. */
-  const stageRef = useRef(null);
-  const [visibleFolder, setVisibleFolder] = useState(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [visibleFolder, setVisibleFolder] = useState<string | null>(null);
   // Grid paging. There is NO slot ceiling anywhere: the grid shows `layout`
   // panes per page and the rest live on later pages. `page` is deliberately not
   // persisted (a restart opens on page 0). `idx` everywhere else stays the
   // GLOBAL slot; only the rendered window moves with `pageStart`.
   const [page, setPage] = useState(0);
   const pageStart = scrollMode ? 0 : page * layout;
-  const gridPageCount = pageCount(activeIds, layout);
+  const gridPageCount = pageCount(activeIds as (string | null)[], layout);
   // Latest paging facts for callbacks that must not re-create on every change.
-  const pagingRef = useRef({ ids: [], pageStart: 0, layout, scrollMode });
+  const pagingRef = useRef<{ ids: (string | number | null)[]; pageStart: number; layout: number; scrollMode: boolean }>({ ids: [], pageStart: 0, layout, scrollMode });
   pagingRef.current = { ids: activeIds, pageStart, layout, scrollMode };
   // A session just placed by createSession/selectSession: once its slot exists,
   // the view jumps to that slot's page.
-  const jumpToRef = useRef(null);
+  const jumpToRef = useRef<string | number | null>(null);
   // Resizing the grid keeps the first visible slot visible. Must run BEFORE the
   // clamp below: both queue updaters on `page`, applied in order.
   const prevLayoutRef = useRef(layout);
@@ -558,13 +614,13 @@ export default function App() {
     if (slot !== -1 && !scrollMode) setPage(pageOfSlot(slot, layout));
   }, [activeIds, layout, scrollMode]);
   /** Pending "open this parent's workers too?" prompt, or null. */
-  const [familyPull, setFamilyPull] = useState(null);
+  const [familyPull, setFamilyPull] = useState<Dyn | null>(null);
   /** Agent requests awaiting the user (adopt / self-refresh), from the terminals poll. */
-  const [agentApprovals, setAgentApprovals] = useState([]);
+  const [agentApprovals, setAgentApprovals] = useState<Dyn[]>([]);
   /** Ids dismissed without an answer this run; they stay pending server-side. */
-  const [dismissedApprovals, setDismissedApprovals] = useState(() => new Set());
+  const [dismissedApprovals, setDismissedApprovals] = useState<Set<string>>(() => new Set());
   const pendingApproval = agentApprovals.find((a) => !dismissedApprovals.has(a.id)) || null;
-  const answerAgentApproval = useCallback(async (id, approve) => {
+  const answerAgentApproval = useCallback(async (id: string, approve: boolean) => {
     try {
       const res = await fetch(`/api/agent-approvals/${encodeURIComponent(id)}`, {
         method: "POST",
@@ -592,8 +648,8 @@ export default function App() {
     if (!fp) return;
     setActiveIds((prev) => (
       scrollMode
-        ? spliceFamilyAfter(prev, fp.workerIds, fp.parentId)
-        : pullFamily(prev, fp.workerIds, fp.anchor, layout)
+        ? spliceFamilyAfter(prev as (string | null)[], fp.workerIds, fp.parentId)
+        : pullFamily(prev as (string | null)[], fp.workerIds, fp.anchor, layout)
     ));
   };
   // Engine's selected tab (Live|Models|Requests|API|Logs). Held here so it
@@ -604,7 +660,7 @@ export default function App() {
   // are left undotted rather than shown as idle — "not running now" and "idle"
   // are different facts.
   const reportsStatusByTerminal = useMemo(() => {
-    const map = {};
+    const map: Record<string, string | null> = {};
     for (const s of sessions) {
       if (s.terminalId) map[s.terminalId] = s.activityState || s.status || null;
     }
@@ -612,7 +668,7 @@ export default function App() {
   }, [sessions]);
   // Last pane slot each session occupied, so activating a session from
   // Projects/Fleet/palette focuses its own pane instead of reshuffling the grid.
-  const [paneSlotBySession, setPaneSlotBySession] = useState(() => new Map());
+  const [paneSlotBySession, setPaneSlotBySession] = useState<Map<string, number>>(() => new Map());
   const showFleetView = activeSection === "fleet";
   const showLocalBroker = activeSection === "engine";
   // True while the model picker's drop-down is open. Named for what it is now:
@@ -625,37 +681,37 @@ export default function App() {
   const [localEnabled, setLocalEnabled] = useState(() => {
     try { return localStorage.getItem("cockpit-local-enabled") === "true"; } catch (_) { return false; }
   });
-  const [localMetrics, setLocalMetrics] = useState(null); // GET /api/local/metrics
-  const [localStatus, setLocalStatus] = useState(null); // GET /api/local/{id}/health — is the provider reachable
+  const [localMetrics, setLocalMetrics] = useState<Dyn | null>(null); // GET /api/local/metrics
+  const [localStatus, setLocalStatus] = useState<Dyn | null>(null); // GET /api/local/{id}/health — is the provider reachable
   const [metricsWindow] = useState("lifetime"); // lifetime | 24h | session (legacy TopBar quick-glance poller)
   // Provider registry (ProviderPicker owns the fetch + localStorage selection;
   // this mirrors the full selected provider object back up so App can gate
   // per-capability polling and panel rendering).
-  const [selectedProvider, setSelectedProvider] = useState(null); // {id,label,kind,scope,capabilities} | null
+  const [selectedProvider, setSelectedProvider] = useState<Dyn | null>(null); // {id,label,kind,scope,capabilities} | null
   // GET /api/local/{id}/models and the load/unload busy marker live in the
   // shared useLocalModels store (one poller, every surface reads it) — see the
   // useLocalModelsPoller call below.
   // Drag-and-drop state for pane reordering
-  const [dragSource, setDragSource] = useState(null);   // pane index being dragged
-  const [dragOverSlot, setDragOverSlot] = useState(null); // slot index being hovered
+  const [dragSource, setDragSource] = useState<number | null>(null);   // pane index being dragged
+  const [dragOverSlot, setDragOverSlot] = useState<number | null>(null); // slot index being hovered
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try { return localStorage.getItem(ONBOARDING_KEY) !== "true"; } catch (_) { return true; }
   });
-  const [workspacePresets, setWorkspacePresets] = useState(() => lsLoad(WORKSPACES_KEY, []));
-  const paneRefs = useRef([]);
-  const prevStatesRef = useRef({});
+  const [workspacePresets, setWorkspacePresets] = useState<Dyn[]>(() => lsLoad<Dyn[]>(WORKSPACES_KEY, []));
+  const paneRefs = useRef<(TerminalPaneHandle | null)[]>([]);
+  const prevStatesRef = useRef<Record<string, string>>({});
   // Bridge end-event tracking (see utils/bridgeEvents.js) — last-seen
   // record per id + a permanent "already toasted" set, so a bridge
   // ending fires exactly one Toast regardless of how many more polls observe
   // its terminal state before the backend's TTL prunes it.
-  const prevMailboxStatesRef = useRef(new Map());
-  const seenMailboxIdsRef = useRef(new Set());
+  const prevMailboxStatesRef = useRef<Map<string, Dyn>>(new Map());
+  const seenMailboxIdsRef = useRef<Set<string>>(new Set());
   // Mailbox pauses announce once each, and re-announce after a resume — see
   // computePauseEvents. Separate from seenMailboxIdsRef, which is permanent.
-  const pausedMailboxIdsRef = useRef(new Set());
+  const pausedMailboxIdsRef = useRef<Set<string>>(new Set());
 
   // System stats (polled from /api/system every 5s)
-  const [systemStats, setSystemStats] = useState(null);
+  const [systemStats, setSystemStats] = useState<Dyn | null>(null);
 
   // Auto-update check (Tauri desktop only)
   useEffect(() => {
@@ -666,20 +722,20 @@ export default function App() {
     // touches `window`, so an unmount mid-poll threw "window is not defined"
     // after teardown. Harmless in the browser, but it makes tests flaky and
     // would leak a timer on any future remount.
-    let tauriPoll = null;
+    let tauriPoll: ReturnType<typeof setInterval> | null = null;
 
     // Poll for Tauri IPC bridge (may not be injected immediately on remote URLs)
     const waitForTauri = () => new Promise((resolve) => {
       const isTauri = () => !!(
-        typeof window !== "undefined" && (window.__TAURI_INTERNALS__ || window.__TAURI__)
+        typeof window !== "undefined" && ((window as TauriWindow).__TAURI_INTERNALS__ || (window as TauriWindow).__TAURI__)
       );
       if (isTauri()) return resolve(true);
       let attempts = 0;
       tauriPoll = setInterval(() => {
         attempts++;
-        if (cancelled) { clearInterval(tauriPoll); resolve(false); return; }
-        if (isTauri()) { clearInterval(tauriPoll); resolve(true); }
-        else if (attempts >= 20) { clearInterval(tauriPoll); resolve(false); } // 2s max
+        if (cancelled) { if (tauriPoll) clearInterval(tauriPoll); resolve(false); return; }
+        if (isTauri()) { if (tauriPoll) clearInterval(tauriPoll); resolve(true); }
+        else if (attempts >= 20) { if (tauriPoll) clearInterval(tauriPoll); resolve(false); } // 2s max
       }, 100);
     });
 
@@ -719,7 +775,7 @@ export default function App() {
                 const { relaunch } = await import("@tauri-apps/plugin-process");
                 await relaunch();
               } catch (err) {
-                toast(`Update failed: ${err.message}`, "error");
+                toast(`Update failed: ${err instanceof Error ? err.message : String(err)}`, "error");
               }
             },
           }
@@ -768,7 +824,7 @@ export default function App() {
 
   // Add locations to the curated list (deduped by path, no cap)
   /** Update savedLocations with a transform and persist */
-  const updateLocations = useCallback((fn) => {
+  const updateLocations = useCallback((fn: (prev: SavedLocation[]) => SavedLocation[]) => {
     setSavedLocations((prev) => {
       const next = fn(prev);
       lsSave(LOCATIONS_KEY, next);
@@ -776,25 +832,25 @@ export default function App() {
     });
   }, []);
 
-  const addLocations = useCallback((dirs) => {
+  const addLocations = useCallback((dirs: string[]) => {
     updateLocations((prev) => {
       const added = dirs.filter(Boolean).map((d) => ({ path: d, bypassPermissions: false }));
       return dedupeLocations([...prev, ...added]);
     });
   }, [updateLocations]);
 
-  const removeLocation = useCallback((dir) => {
+  const removeLocation = useCallback((dir: string) => {
     updateLocations((prev) => prev.filter((l) => l.path !== dir));
   }, [updateLocations]);
 
-  const toggleLocationBypass = useCallback((dir) => {
+  const toggleLocationBypass = useCallback((dir: string) => {
     updateLocations((prev) =>
       prev.map((l) => l.path === dir ? { ...l, bypassPermissions: !l.bypassPermissions } : l)
     );
   }, [updateLocations]);
 
   // Check if a location has bypass enabled
-  const getLocationBypass = useCallback((dir) => {
+  const getLocationBypass = useCallback((dir: string) => {
     return savedLocations.find((l) => l.path === dir)?.bypassPermissions || false;
   }, [savedLocations]);
 
@@ -805,7 +861,7 @@ export default function App() {
   // otherwise a fresh install with no saved locations would PUT an empty
   // array on every mount — but once a location has been published, a later
   // removal down to zero MUST still be sent so the phone's list clears too.
-  const remoteLocationsTimerRef = useRef(null);
+  const remoteLocationsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const remoteLocationsPublishedRef = useRef(false);
   useEffect(() => {
     if (savedLocations.length === 0 && !remoteLocationsPublishedRef.current) return;
@@ -820,7 +876,7 @@ export default function App() {
         }),
       }).catch((err) => console.debug("[cockpit] remote locations publish failed", err));
     }, 1000);
-    return () => clearTimeout(remoteLocationsTimerRef.current);
+    return () => { if (remoteLocationsTimerRef.current) clearTimeout(remoteLocationsTimerRef.current); };
   }, [savedLocations]);
 
   // Paired machines (Studio peers). One poller app-wide; Settings, the sidebar
@@ -834,12 +890,13 @@ export default function App() {
 
   /** A session created on another machine: POST /api/peers/{id}/sessions, then
    *  an ordinary pane attached through /ws/peer. */
-  const createPeerSession = useCallback(async (name, workdir, sessionModel, options) => {
+  const createPeerSession = useCallback(async (name: string, workdir: string | undefined, sessionModel: string | undefined, options: CreateOptions) => {
     const localId = nextLocalId++;
     const sessionName = name || `Session ${localId}`;
-    const peer = peersRef.current.find((p) => p.id === options.machine) || { id: options.machine };
+    const machineId = options.machine ?? "";
+    const peer = (peersRef.current.find((p) => p.id === machineId) || { id: machineId }) as PeerEntry;
     setSessions((prev) => [...prev, {
-      ...peerSessionRecord(peer, { id: null, name: sessionName, model: sessionModel, harness: options.harness, working_dir: workdir }, localId),
+      ...peerSessionRecord(peer, { id: null, name: sessionName, model: sessionModel, harness: options.harness, working_dir: workdir } as unknown as RemoteSessionRow, localId as unknown as string),
       status: "starting",
       permissionMode: options.permissionMode,
       effort: options.effort,
@@ -847,21 +904,22 @@ export default function App() {
     }]);
     jumpToRef.current = localId;
     setActiveIds((prev) => placeInView(prev, localId, pagingRef.current.pageStart));
-    const r = await peersApi.createSession(options.machine, peerCreateBody({
-      name: sessionName, workdir, harness: options.harness, model: sessionModel,
+    const r = await peersApi.createSession(machineId, peerCreateBody({
+      name: sessionName, workdir: workdir as string, harness: options.harness ?? "", model: sessionModel ?? "",
       permissionMode: options.permissionMode, effort: options.effort, bypassPermissions: options.bypassPermissions,
     }));
-    if (!r.ok || !r.data?.session?.id) {
+    const remoteSession = r.data?.session as { id?: string } | undefined;
+    if (!r.ok || !remoteSession?.id) {
       toast(r.reason ? `${peer.label || peer.id}: ${describePeerStatus({ reason: r.reason }).label}` : r.error || "Failed to create session", "error");
       setSessions((prev) => prev.map((s) => (s.id === localId ? { ...s, status: "error" } : s)));
       return;
     }
     setSessions((prev) => prev.map((s) => (s.id === localId
-      ? { ...s, remoteId: r.data.session.id, status: "running", adoptedAt: Date.now() } : s)));
+      ? { ...s, remoteId: remoteSession.id, status: "running", adoptedAt: Date.now() } : s)));
   }, [toast]);
 
   // Create a new terminal session
-  const createSession = useCallback(async (name, workdir, sessionModel, options = {}) => {
+  const createSession = useCallback(async (name: string, workdir: string | undefined, sessionModel: string | undefined, options: CreateOptions = {}) => {
     if (options.machine) return createPeerSession(name, workdir, sessionModel, options);
     const localId = nextLocalId++;
     const sessionName = name || `Session ${localId}`;
@@ -988,7 +1046,7 @@ export default function App() {
   // Remove a session (kills terminal on server) with 12s undo window.
   // Codex undo requires its exact chat identity; Claude retains its established
   // most-recent-in-directory fallback when no exact identity is available.
-  const removeSession = useCallback(async (localId) => {
+  const removeSession = useCallback(async (localId: string | number) => {
     const session = sessions.find((s) => s.id === localId);
     if (!session) return;
 
@@ -1050,12 +1108,12 @@ export default function App() {
   // slot is nulled -- never compacted, same as removeSession, so slot indices stay
   // stable. X (removeSession) still ends the session; owner 2026-10-01: "the X
   // closed the full thing" when he only wanted the pane gone.
-  const hideSession = useCallback((localId) => {
+  const hideSession = useCallback((localId: string | number) => {
     setActiveIds((prev) => prev.map((id) => (id === localId ? null : id)));
   }, []);
 
   // Select a session: fill an empty pane slot if available, never auto-rearrange
-  const selectSession = useCallback((id) => {
+  const selectSession = useCallback((id: string | number) => {
     // Already placed (on ANY page): just jump to its page, never a second slot.
     const at = pagingRef.current.ids.indexOf(id);
     if (at !== -1) {
@@ -1072,7 +1130,7 @@ export default function App() {
    * rearrange the whole workspace for someone who just wanted to look at a
    * folder. Returns false when it did nothing, so callers can fall back.
    */
-  const scrollToFolder = useCallback((workdir) => {
+  const scrollToFolder = useCallback((workdir: string) => {
     if (!scrollMode || !stageRef.current) return false;
     const key = normalizeWorkdir(workdir) || "";
     const head = stageRef.current.querySelector(`[data-folder-head="${CSS.escape(key)}"]`);
@@ -1167,10 +1225,10 @@ export default function App() {
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || !scrollMode || activeSection !== "work") return;
-    let frame = null;
+    let frame: number | null = null;
     const measure = () => {
       frame = null;
-      const headers = [...stage.querySelectorAll("[data-folder-head]")];
+      const headers = [...stage.querySelectorAll<HTMLElement>("[data-folder-head]")];
       const top = stage.getBoundingClientRect().top;
       const current = headers.find((header, index) => {
         const lastPane = headers[index + 1]?.previousElementSibling || stage.lastElementChild;
@@ -1197,7 +1255,7 @@ export default function App() {
   /** Move a folder group so it takes `toKey`'s position. Writes the WHOLE
    *  visible order, not just the moved pair, so the stored list always
    *  describes what the user is looking at. */
-  const moveGroup = useCallback((fromKey, toKey) => {
+  const moveGroup = useCallback((fromKey: string, toKey: string) => {
     if (!fromKey || !toKey || fromKey === toKey) return;
     const keys = [...orderedGroupKeys];
     const fi = keys.indexOf(fromKey);
@@ -1235,7 +1293,7 @@ export default function App() {
    *   why adding a second session to a folder looked impossible without
    *   closing and reopening one.
    */
-  const placeSession = useCallback((sessionId, slotIndex, { insert = false } = {}) => {
+  const placeSession = useCallback((sessionId: string | number, slotIndex: number, { insert = false }: { insert?: boolean } = {}) => {
     setActiveIds((prev) => {
       const from = prev.indexOf(sessionId);
       if (from === slotIndex) return prev;
@@ -1280,12 +1338,12 @@ export default function App() {
         const res = await fetch("/api/terminals");
         if (!res.ok) throw new Error("Session restore unavailable");
         const data = await res.json();
-        const backendTerminals = data.terminals || [];
+        const backendTerminals: Dyn[] = data.terminals || [];
 
         // Exact identity takes precedence over the legacy name/directory match.
-        const claimed = new Set();
-        const reattached = [];
-        const toResume = [];
+        const claimed = new Set<string>();
+        const reattached: Session[] = [];
+        const toResume: Session[] = [];
         for (const s of saved) {
           // A session on another machine reattaches by its peer id and remote id;
           // the peer poll drops it if that machine no longer has it.
@@ -1346,8 +1404,8 @@ export default function App() {
           console.log(`[cockpit] Reattached ${reattached.length} session(s) to surviving backend terminals`);
           setSessions(reattached);
           // No slot ceiling: panes beyond `layout` simply land on later pages.
-          setActiveIds(restoredGrid(reattached));
-          addLocations(reattached.filter((s) => !s.machine).map((s) => s.workdir).filter(Boolean));
+          setActiveIds(restoredGrid(toRecords(reattached)));
+          addLocations(reattached.filter((s) => !s.machine).map((s) => s.workdir).filter((d): d is string => !!d));
         } else {
           setSessions([]);
           setActiveIds([]);
@@ -1397,7 +1455,7 @@ export default function App() {
         setAgentApprovals((prev) => (
           prev.length === approvals.length && prev.every((a, i) => a.id === approvals[i].id) ? prev : approvals
         ));
-        const termMap = {};
+        const termMap: Record<string, Dyn> = {};
         for (const t of data.terminals) {
           termMap[t.id] = t;
         }
@@ -1438,12 +1496,12 @@ export default function App() {
             });
 
             // Adopt agent-spawned workers and phone-created sessions (and drop ones whose terminal is gone).
-            const result = reconcileWorkers(changed ? updated : prev, data.terminals, () => nextLocalId++);
+            const result = reconcileWorkers(toRecords(changed ? updated : prev), data.terminals, () => nextLocalId++ as unknown as string) as unknown as Session[];
 
             for (const s of result) {
               if (!s.terminalId) continue;
               notifyActivityChange(s.name, s.terminalId, prevStatesRef.current[s.terminalId], s.activityState);
-              prevStatesRef.current[s.terminalId] = s.activityState;
+              prevStatesRef.current[s.terminalId] = s.activityState as string;
             }
 
             return result;
@@ -1490,24 +1548,24 @@ export default function App() {
 
   /** The local record for a session on a paired machine, created on first use.
    *  Returns its local id; placing it is the caller's choice. */
-  const adoptPeerSession = useCallback((peerId, remote) => {
+  const adoptPeerSession = useCallback((peerId: string, remote: RemoteSessionRow) => {
     const existing = sessionsRef.current.find((s) => s.machine === peerId && s.remoteId === remote.id);
     if (existing) return existing.id;
-    const peer = peersRef.current.find((p) => p.id === peerId) || { id: peerId };
+    const peer = (peersRef.current.find((p) => p.id === peerId) || { id: peerId }) as PeerEntry;
     const id = nextLocalId++;
-    const record = peerSessionRecord(peer, remote, id);
+    const record = peerSessionRecord(peer, remote, id as unknown as string) as unknown as Session;
     sessionsRef.current = [...sessionsRef.current, record];
     setSessions((prev) => [...prev, record]);
     return id;
   }, []);
-  const openPeerSession = useCallback((peerId, remote) => {
+  const openPeerSession = useCallback((peerId: string, remote: RemoteSessionRow) => {
     selectSession(adoptPeerSession(peerId, remote));
   }, [adoptPeerSession, selectSession]);
 
   // End one session on a paired machine from the sidebar. A session with a local
   // record goes through removeSession (its peer branch ends it and drops the pane);
   // one never opened here is ended directly. A 404 counts as already ended.
-  const endPeerSession = useCallback(async (peerId, remote) => {
+  const endPeerSession = useCallback(async (peerId: string, remote: RemoteSessionRow) => {
     const rec = sessionsRef.current.find((s) => s.machine === peerId && s.remoteId === remote.id);
     if (rec) { await removeSession(rec.id); return; }
     const r = await peersApi.endSession(peerId, remote.id);
@@ -1521,13 +1579,13 @@ export default function App() {
   // machine's records go. An unreachable peer keeps its panes.
   useEffect(() => {
     setSessions((prev) => {
-      let next = peersLoaded ? dropUnpairedPeerSessions(prev, peers.map((p) => p.id)) : prev;
+      let next: SessionRecord[] = peersLoaded ? dropUnpairedPeerSessions(toRecords(prev), peers.map((p) => p.id)) : toRecords(prev);
       // A rename or relabel shows on open panes and the sidebar without a reload.
       if (peersLoaded) next = followPeerLabels(next, peers);
       for (const [id, l] of Object.entries(peerLive)) {
         if (Array.isArray(l.sessions) && l.status && !l.status.reason) next = reconcilePeerSessions(next, id, l.sessions);
       }
-      return next;
+      return next as unknown as Session[];
     });
   }, [peerLive, peers, peersLoaded]);
 
@@ -1539,11 +1597,11 @@ export default function App() {
         ...savedLocationsRef.current.map((l) => l.path),
       ]);
       if (dirs.size === 0) return;
-      const results = {};
+      const results: Record<string, unknown> = {};
       const entries = [...dirs];
       const fetches = entries.map(async (dir) => {
         try {
-          const url = `/api/git/status?path=${encodeURIComponent(dir)}`;
+          const url = `/api/git/status?path=${encodeURIComponent(dir as string)}`;
           const res = await fetch(url);
           if (res.ok) {
             const data = await res.json();
@@ -1630,9 +1688,9 @@ export default function App() {
             if (!res.ok) return;
             const data = await res.json();
             const items = data.workflows || [];
-            const inProgressCount = items.filter((w) => w.status === "in_progress").length;
+            const inProgressCount = items.filter((w: Dyn) => w.status === "in_progress").length;
             setWorkflowsByTerminal((prev) => {
-              const next = { ...prev, [s.terminalId]: { count: items.length, inProgressCount, items } };
+              const next = { ...prev, [s.terminalId as string]: { count: items.length, inProgressCount, items } };
               return next;
             });
           } catch (_) {
@@ -1653,7 +1711,7 @@ export default function App() {
   // Poll /api/terminals/{id}/usage + /api/usage/daily every 3s — best-effort background polling
   const sessionsForUsage = useRef(sessions);
   sessionsForUsage.current = sessions;
-  const usageSamplesRef = useRef({}); // { [terminalId]: { output_tokens, t } } — previous sample for client-side tok/s
+  const usageSamplesRef = useRef<Record<string, { output_tokens: number; t: number }>>({}); // { [terminalId]: { output_tokens, t } } — previous sample for client-side tok/s
   useEffect(() => {
     if (!backendReady) return;
     const controller = new AbortController();
@@ -1668,7 +1726,7 @@ export default function App() {
             if (!res.ok) return;
             const data = await res.json();
             const now = performance.now();
-            const prevSample = usageSamplesRef.current[s.terminalId];
+            const prevSample = usageSamplesRef.current[s.terminalId as string];
             let tokensPerSec = 0;
             if (prevSample) {
               const dt = (now - prevSample.t) / 1000;
@@ -1678,8 +1736,8 @@ export default function App() {
                 );
               }
             }
-            usageSamplesRef.current[s.terminalId] = { output_tokens: data.output_tokens, t: now };
-            setUsageByTerminal((prev) => ({ ...prev, [s.terminalId]: { ...data, tokensPerSec } }));
+            usageSamplesRef.current[s.terminalId as string] = { output_tokens: data.output_tokens, t: now };
+            setUsageByTerminal((prev) => ({ ...prev, [s.terminalId as string]: { ...data, tokensPerSec } }));
           } catch (_) {
             // silently swallow — usage polling is best-effort
           }
@@ -1803,7 +1861,7 @@ export default function App() {
   });
 
   // Bridge modal handlers
-  const handleOpenBridge = useCallback((sessionId) => {
+  const handleOpenBridge = useCallback((sessionId: string | number) => {
     setBridgeModal({ open: true, fromSessionId: sessionId });
   }, []);
 
@@ -1811,7 +1869,7 @@ export default function App() {
     setBridgeModal({ open: false, fromSessionId: null });
   }, []);
 
-  const fetchLatestAssistant = useCallback(async (terminalId) => {
+  const fetchLatestAssistant = useCallback(async (terminalId: string | number) => {
     try {
       const res = await fetch(`/api/terminals/${terminalId}/latest-assistant`);
       if (!res.ok) return null;
@@ -1822,7 +1880,7 @@ export default function App() {
     }
   }, []);
 
-  const handleSendManual = useCallback(async ({ to, text, prefix }) => {
+  const handleSendManual = useCallback(async ({ to, text, prefix }: { to: string | number; text: string; prefix?: string }) => {
     // 'to' is a local sessionId; look up terminalIds for both sides
     const fromSession = sessions.find((s) => s.id === bridgeModal.fromSessionId);
     const toSession = sessions.find((s) => s.id === to);
@@ -1845,19 +1903,19 @@ export default function App() {
       if (data.ok) toast(`Bridged to "${toSession.name}"`, "success");
       else toast(`Bridge failed: ${data.error || "unknown"}`, "error");
     } catch (err) {
-      toast(`Bridge failed: ${err.message}`, "error");
+      toast(`Bridge failed: ${errMessage(err)}`, "error");
     }
     handleCloseBridge();
   }, [sessions, bridgeModal.fromSessionId, toast, handleCloseBridge]);
 
   // ---- V4 mailbox bridge ----
 
-  const handleStartMailbox = useCallback(async ({ leadId, workerIds, topic, maxRounds }) => {
+  const handleStartMailbox = useCallback(async ({ leadId, workerIds, topic, maxRounds }: { leadId: string | number; workerIds: (string | number)[]; topic: string; maxRounds?: number }) => {
     // The modal picks LOCAL session ids; the API speaks terminal ids. Sending
     // the wrong one 400s with "session not found" against ids that plainly
     // exist on screen.
     const leadSession = sessions.find((s) => s.id === leadId);
-    const workerSessions = workerIds.map((id) => sessions.find((s) => s.id === id)).filter(Boolean);
+    const workerSessions = workerIds.map((id) => sessions.find((s) => s.id === id)).filter((s): s is Session => !!s);
     if (!leadSession?.terminalId || workerSessions.length !== workerIds.length
         || workerSessions.some((s) => !s.terminalId)) {
       const msg = "One or more selected sessions are not running";
@@ -1884,12 +1942,12 @@ export default function App() {
       }
       return data;
     } catch (err) {
-      toast(`Failed to start bridge: ${err.message}`, "error");
-      return { ok: false, error: err.message };
+      toast(`Failed to start bridge: ${errMessage(err)}`, "error");
+      return { ok: false, error: errMessage(err) };
     }
   }, [sessions, toast, handleCloseBridge]);
 
-  const handleExtendMailbox = useCallback(async (mailboxId, additional) => {
+  const handleExtendMailbox = useCallback(async (mailboxId: string, additional: number) => {
     try {
       const res = await fetch(`/api/bridge/mb/${mailboxId}/extend`, {
         method: "POST",
@@ -1909,17 +1967,17 @@ export default function App() {
         prev.map((m) => (m.mailbox_id === mailboxId ? { ...m, ...data } : m)),
       );
     } catch (err) {
-      toast(`Could not grant more rounds: ${err.message}`, "error");
+      toast(`Could not grant more rounds: ${errMessage(err)}`, "error");
     }
   }, [toast]);
 
-  const handleEndMailbox = useCallback(async (mailboxId) => {
+  const handleEndMailbox = useCallback(async (mailboxId: string) => {
     try {
       await fetch(`/api/bridge/mb/${mailboxId}`, { method: "DELETE" });
       toast("Bridge ended", "info");
       setMailboxes((prev) => prev.filter((m) => m.mailbox_id !== mailboxId));
     } catch (err) {
-      toast(`Failed to end bridge: ${err.message}`, "error");
+      toast(`Failed to end bridge: ${errMessage(err)}`, "error");
     }
   }, [toast]);
 
@@ -1928,11 +1986,11 @@ export default function App() {
    *
    *  A PAUSED bridge must still resolve here — it is the state whose badge
    *  carries the only control that unpauses it. */
-  const getMailboxForTerminal = useCallback((terminalId) => {
+  const getMailboxForTerminal = useCallback((terminalId: string | null | undefined) => {
     if (!terminalId) return null;
     for (const mbx of mailboxes) {
       if (!mbx?.state || isTerminalState(mbx.state)) continue;
-      const me = (mbx.participants || []).find((p) => p.terminal_id === terminalId);
+      const me = (mbx.participants || []).find((p: Dyn) => p.terminal_id === terminalId);
       if (!me) continue;
       return {
         mailbox_id: mbx.mailbox_id,
@@ -1971,16 +2029,16 @@ export default function App() {
     return () => bc.close();
   }, []);
 
-  const handlePopout = useCallback(async (session) => {
+  const handlePopout = useCallback(async (session: Session) => {
     const terminalId = session.terminalId;
-    const url = `/?popout=${encodeURIComponent(terminalId)}&name=${encodeURIComponent(session.name)}&model=${encodeURIComponent(session.model)}`;
+    const url = `/?popout=${encodeURIComponent(terminalId as string)}&name=${encodeURIComponent(session.name)}&model=${encodeURIComponent(session.model as string)}`;
 
     setPoppedOutIds((prev) => new Set([...prev, terminalId]));
 
-    if (window.__TAURI_INTERNALS__ || window.__TAURI__) {
+    if ((window as TauriWindow).__TAURI_INTERNALS__ || (window as TauriWindow).__TAURI__) {
       try {
         const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-        const label = `popout-${terminalId.replace(/[^a-zA-Z0-9-]/g, "-")}`;
+        const label = `popout-${(terminalId as string).replace(/[^a-zA-Z0-9-]/g, "-")}`;
         const webview = new WebviewWindow(label, {
           url,
           title: `${session.name} — Plexar Studio`,
@@ -2003,7 +2061,7 @@ export default function App() {
   }, []);
 
   // Fork a session: create a new session in the same workdir with continue
-  const forkSession = useCallback((sessionId) => {
+  const forkSession = useCallback((sessionId: string | number) => {
     const session = sessions.find((s) => s.id === sessionId);
     if (!session) return;
     createSession(
@@ -2023,7 +2081,7 @@ export default function App() {
   // sync_claude the request blocks up to ~5s waiting for the session to go
   // idle, and the header showing the stale name that whole time reads as a
   // hang. Rolled back if the server rejects the rename.
-  const renameSession = useCallback(async (localId, newName, syncClaude) => {
+  const renameSession = useCallback(async (localId: string | number, newName: string, syncClaude?: boolean) => {
     const session = sessions.find((s) => s.id === localId);
     if (!session?.terminalId) return;
     const prevName = session.name;
@@ -2054,12 +2112,12 @@ export default function App() {
       );
     } catch (err) {
       rollback();
-      toast(`Rename failed: ${err.message}`, "error");
+      toast(`Rename failed: ${errMessage(err)}`, "error");
     }
   }, [sessions, toast]);
 
   // Workspace preset management
-  const saveWorkspace = useCallback((name) => {
+  const saveWorkspace = useCallback((name: string) => {
     const preset = {
       name,
       layout,
@@ -2080,16 +2138,16 @@ export default function App() {
     toast(`Workspace "${name}" saved`, "success");
   }, [layout, sessions, activeIds, toast]);
 
-  const loadWorkspace = useCallback(async (preset) => {
+  const loadWorkspace = useCallback(async (preset: Dyn) => {
     setLayout(preset.layout);
     // Create sessions from preset
-    for (const s of preset.sessions) {
+    for (const s of preset.sessions as Dyn[]) {
       await createSession(s.name, s.workdir, s.model);
     }
     toast(`Workspace "${preset.name}" loaded`, "success");
   }, [createSession, toast]);
 
-  const deleteWorkspace = useCallback((name) => {
+  const deleteWorkspace = useCallback((name: string) => {
     setWorkspacePresets((prev) => {
       const next = prev.filter((p) => p.name !== name);
       lsSave(WORKSPACES_KEY, next);
@@ -2098,10 +2156,10 @@ export default function App() {
   }, []);
 
   /** Apply a zoom level: persist, show toast, update state */
-  const applyZoom = useCallback((value) => {
+  const applyZoom = useCallback((value: number) => {
     setTerminalZoom(value);
     lsSave(ZOOM_STORAGE_KEY, value);
-    clearTimeout(zoomToastTimer.current);
+    if (zoomToastTimer.current) clearTimeout(zoomToastTimer.current);
     setZoomToast(value);
     zoomToastTimer.current = setTimeout(() => setZoomToast(null), 1200);
   }, []);
@@ -2121,7 +2179,7 @@ export default function App() {
   const openPalette = useCallback(() => {
     setSidebarOpen(true);
     requestAnimationFrame(() => {
-      const el = document.querySelector("[data-sidebar-filter]");
+      const el = document.querySelector<HTMLElement>("[data-sidebar-filter]");
       if (el) el.focus();
     });
   }, []);
@@ -2132,7 +2190,7 @@ export default function App() {
       const id = focusedIndex >= 0 ? activeIds[focusedIndex] : null;
       const s = id != null ? sessions.find((x) => x.id === id) : null;
       if (!s) return null;
-      return paneRefs.current[focusedIndex] || null;
+      return (paneRefs.current[focusedIndex] as unknown as DictationTarget | null) || null;
     },
     targetName: (focusedIndex >= 0
       ? sessions.find((x) => x.id === activeIds[focusedIndex])?.name
@@ -2163,7 +2221,7 @@ export default function App() {
   useEffect(() => () => cancelDictation(), []);
 
   useEffect(() => {
-    const handler = (e) => {
+    const handler = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.code === "Space") {
         e.preventDefault();
         toggleDictation(dictationDepsRef.current());
@@ -2249,7 +2307,7 @@ export default function App() {
 
   // Ctrl+MouseWheel zoom
   useEffect(() => {
-    const handler = (e) => {
+    const handler = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
       if (e.deltaY < 0) zoomIn();
@@ -2259,8 +2317,8 @@ export default function App() {
     return () => window.removeEventListener("wheel", handler);
   }, [zoomIn, zoomOut]);
 
-  const swapPanes = useCallback((fromIdx, toIdx) => {
-    setActiveIds((prev) => swapSlots(prev, fromIdx, toIdx));
+  const swapPanes = useCallback((fromIdx: number, toIdx: number) => {
+    setActiveIds((prev) => swapSlots(prev as (string | null)[], fromIdx, toIdx));
   }, []);
 
   const gridLayout = computeLayout(layout, flipLayout);
@@ -2318,7 +2376,7 @@ export default function App() {
   /** Switch destination. Selecting the section you are already in returns to
    *  Workspace, preserving the old rail's toggle feel. "projects" opens the
    *  drawer rather than a full-area section — the tree overlays the panes. */
-  const selectSection = useCallback((section) => {
+  const selectSection = useCallback((section: string) => {
     if (section === "projects") {
       setSidebarOpen((v) => !v);
       return;
@@ -2334,11 +2392,11 @@ export default function App() {
    *  behaviour) — true per-session overrides need a backend hop to re-spawn or
    *  re-key a live session, which is Phase 3. Keeping it honest here rather
    *  than silently no-oping the control. */
-  const applySessionOverride = useCallback((key, value) => {
-    if (key === "model") setModel(value);
-    else if (key === "permissionMode") setPermissionMode(value);
-    else if (key === "effort") setEffort(value);
-    else if (key === "fast") setFast(value);
+  const applySessionOverride = useCallback((key: string, value: unknown) => {
+    if (key === "model") setModel(value as string);
+    else if (key === "permissionMode") setPermissionMode(value as string);
+    else if (key === "effort") setEffort(value as string);
+    else if (key === "fast") setFast(value as boolean);
   }, []);
 
   /* Harness-filtered, because this list is WRITTEN STRAIGHT INTO the workspace
@@ -2384,13 +2442,13 @@ export default function App() {
   // row or pane is chosen. Neither touches paneOrder, so no terminal remounts.
   const orch = useOrchRunsPoller();
   const orchRows = useMemo(() => orchestratorRows(orch.runs, sessions), [orch.runs, sessions]);
-  const [dockRunId, setDockRunId] = useState(null);
+  const [dockRunId, setDockRunId] = useState<string | null>(null);
   const [dockOpen, setDockOpen] = useState(() => {
     // Closed until the user opens it (a row in the Orchestrators list, or the
     // top bar toggle): it takes 42% of the grid, which nobody asked for unprompted.
     try { return localStorage.getItem("cockpit-run-dock-open") === "true"; } catch { return false; }
   });
-  const setDockOpenPersist = useCallback((open) => {
+  const setDockOpenPersist = useCallback((open: boolean) => {
     setDockOpen(open);
     try { localStorage.setItem("cockpit-run-dock-open", open ? "true" : "false"); } catch { /* unpersisted */ }
   }, []);
@@ -2405,16 +2463,16 @@ export default function App() {
     // kept, so its result can still be read.
     else if (moved) setDockRunId(null);
   }, [focusedSessionId, focusedRunId]);
-  const pickRun = useCallback((run, session) => {
+  const pickRun = useCallback((run: Dyn, session?: Session | null) => {
     setDockRunId(run.run_id);
     setDockOpenPersist(true);
     if (session) selectSession(session.id);
   }, [selectSession, setDockOpenPersist]);
-  const dockRun = dockRunId ? orch.runs.find((r) => r.run_id === dockRunId) || null : null;
+  const dockRun = dockRunId ? (orch.runs as Dyn[]).find((r) => r.run_id === dockRunId) || null : null;
 
   // B10: rail badge, polled every 10s regardless of which section is open —
   // the badge must be visible from anywhere, not just while TASKS is open.
-  const [frameworkSummary, setFrameworkSummary] = useState(null);
+  const [frameworkSummary, setFrameworkSummary] = useState<Dyn | null>(null);
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
@@ -2500,7 +2558,7 @@ export default function App() {
   // backend seeds the cursor on the first call and returns nothing to toast, so
   // history is never replayed; an older framework answers up:false, which is
   // silence. Same ref-only cursor rule as the poll above.
-  const orchCursorRef = useRef(null);
+  const orchCursorRef = useRef<number | null>(null);
   const [tasksForcedRun, setTasksForcedRun] = useState(null);
   useEffect(() => {
     let cancelled = false;
@@ -2703,7 +2761,7 @@ export default function App() {
    */
   const inspectorUsage = useMemo(() => {
     if (!focusedSession) return null;
-    const u = usageByTerminal[focusedSession.terminalId];
+    const u = usageByTerminal[focusedSession.terminalId as string];
     const pct = focusedSession.context_percent;
     const haveCtx = typeof pct === "number" && isFinite(pct);
     if (!u && !haveCtx) return null;
@@ -2721,12 +2779,12 @@ export default function App() {
     };
   }, [focusedSession, usageByTerminal]);
   const inspectorWorkflows = focusedSession
-    ? workflowsByTerminal[focusedSession.terminalId]?.items || []
+    ? workflowsByTerminal[focusedSession.terminalId as string]?.items || []
     : [];
 
   /** Interrupt = ESC to the focused pane's PTY, via the pane's imperative
    *  handle so it travels the same WebSocket as a keystroke. */
-  const interruptSession = useCallback((sessionId) => {
+  const interruptSession = useCallback((sessionId: string | number) => {
     const idx = activeIds.indexOf(sessionId);
     if (idx < 0) return;
     const pane = paneRefs.current[idx];
@@ -2744,7 +2802,7 @@ export default function App() {
     }
   }, [activeIds, toast]);
 
-  const popOutSession = useCallback((sessionId) => {
+  const popOutSession = useCallback((sessionId: string | number) => {
     const s = sessions.find((x) => x.id === sessionId);
     if (s) handlePopout(s);
   }, [sessions, handlePopout]);
@@ -2794,7 +2852,7 @@ export default function App() {
    *  it and emit panes as DIRECT children of the same container -- see
    *  LAYOUT_MODES. Wrapping panes in per-group elements (or even in keyed
    *  Fragments) would re-parent them on a swap and remount the terminal. */
-  const renderSlot = (idx) => {
+  const renderSlot = (idx: number) => {
               const sessionId = idx < activeIds.length ? activeIds[idx] : null;
               const session = sessionId != null ? sessions.find((s) => s.id === sessionId) : null;
               // Grid placement from the adaptive layout engine. `paneOrder`
@@ -2820,17 +2878,17 @@ export default function App() {
 
               // Shared drop handlers for all slots
               const dndHandlers = {
-                onDragOver: (e) => {
+                onDragOver: (e: React.DragEvent) => {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
                   if (dragOverSlot !== idx) setDragOverSlot(idx);
                 },
-                onDragLeave: (e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget)) {
+                onDragLeave: (e: React.DragEvent) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                     setDragOverSlot(null);
                   }
                 },
-                onDrop: (e) => {
+                onDrop: (e: React.DragEvent) => {
                   e.preventDefault();
                   setDragOverSlot(null);
                   setDragSource(null);
@@ -2933,7 +2991,7 @@ export default function App() {
                 const actState = session.activityState || (session.status === "running" ? "idle" : session.status);
                 const glowState =
                   actState === "busy" ? "working"
-                  : ["thinking", "waiting", "error"].includes(actState) ? actState
+                  : ["thinking", "waiting", "error"].includes(actState as string) ? actState
                   : "idle";
 
                 return (
@@ -2986,10 +3044,10 @@ export default function App() {
                             setPoppedOutIds((prev) => { const next = new Set(prev); next.delete(session.terminalId); return next; });
                             // Under Tauri, window.close() in a WebviewWindow has no effect —
                             // close the popout window directly via the Tauri window API.
-                            if (window.__TAURI_INTERNALS__ || window.__TAURI__) {
+                            if ((window as TauriWindow).__TAURI_INTERNALS__ || (window as TauriWindow).__TAURI__) {
                               try {
                                 const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-                                const label = `popout-${session.terminalId.replace(/[^a-zA-Z0-9-]/g, "-")}`;
+                                const label = `popout-${(session.terminalId as string).replace(/[^a-zA-Z0-9-]/g, "-")}`;
                                 const w = await WebviewWindow.getByLabel(label);
                                 await w?.close();
                               } catch {
@@ -3004,7 +3062,7 @@ export default function App() {
                     ) : (
                       <TerminalPane
                         ref={(el) => { paneRefs.current[idx] = el; }}
-                        session={session}
+                        session={session as unknown as SessionRecord}
                         onClose={() => removeSession(session.id)}
                         onHide={() => hideSession(session.id)}
                         paneIndex={idx}
@@ -3022,8 +3080,8 @@ export default function App() {
                         onFork={session.machine ? undefined : () => forkSession(session.id)}
                         onOpenBridge={session.machine ? undefined : () => handleOpenBridge(session.id)}
                         onPopout={session.terminalId ? handlePopout : undefined}
-                        workflowSummary={workflowsByTerminal[session.terminalId] || null}
-                        usage={usageByTerminal[session.terminalId] || null}
+                        workflowSummary={workflowsByTerminal[session.terminalId as string] || null}
+                        usage={usageByTerminal[session.terminalId as string] || null}
                         onRenameSession={session.machine ? undefined : (newName, syncClaude) => renameSession(session.id, newName, syncClaude)}
                         taskDone={taskDoneTerminalIds.has(session.terminalId)}
                       />
@@ -3083,7 +3141,7 @@ export default function App() {
           {/* Content column: command bar 44 -> lane strip 40 -> panes+inspector -> status strip 24 */}
           <div className="flex flex-col flex-1 min-w-0 min-h-0">
             <CommandBar
-              title={SECTION_TITLES[activeSection] || "Workspace"}
+              title={(SECTION_TITLES as Record<string, string>)[activeSection] || "Workspace"}
               workspaceName={activeWorkspaceName}
               usageSession={focusedSession}
               onOpenPalette={openPalette}
@@ -3105,7 +3163,7 @@ export default function App() {
                   inspectorOpen={inspectorOpen}
                   setInspectorOpen={setInspectorOpen}
                   runDockOpen={dockOpen}
-                  setRunDockOpen={setDockOpenPersist}
+                  setRunDockOpen={setDockOpenPersist as React.Dispatch<React.SetStateAction<boolean>>}
                   layoutMode={layoutMode}
                   setLayoutMode={setLayoutMode}
                   fillWidth={fillWidth}
@@ -3134,7 +3192,7 @@ export default function App() {
               poppedOutIds={poppedOutIds}
               onSelectSession={selectSession}
               onNew={() => setShowNewDialog(true)}
-              onChipDragStart={(e, sessionId) => {
+              onChipDragStart={(e: React.DragEvent, sessionId: string | number) => {
                 e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData("text/plain", `session:${sessionId}`);
               }}
@@ -3165,7 +3223,7 @@ export default function App() {
                   onFocusFolder={scrollToFolder}
                   visibleFolder={scrollMode ? visibleFolder : null}
                   onNew={() => setShowNewDialog(true)}
-                  onNewAt={(dir) => createSession("", dir, undefined, { bypassPermissions: getLocationBypass(dir) })}
+                  onNewAt={(dir: string) => createSession("", dir, undefined, { bypassPermissions: getLocationBypass(dir) })}
                   onToggleLocationBypass={toggleLocationBypass}
                   onDelete={removeSession}
                   open={sidebarOpen}
@@ -3180,9 +3238,9 @@ export default function App() {
                   onDeleteWorkspace={deleteWorkspace}
                   peers={sidebarPeers}
                   onSelectPeerSession={openPeerSession}
-                  onNewPeerSession={(peerId) => { setNewDialogMachine(peerId); setShowNewDialog(true); }}
+                  onNewPeerSession={(peerId: string) => { setNewDialogMachine(peerId); setShowNewDialog(true); }}
                   onEndPeerSession={endPeerSession}
-                  onRenamePeer={async (peerId, label) => {
+                  onRenamePeer={async (peerId: string, label: string) => {
                     const r = await peersApi.rename(peerId, label);
                     if (!r.ok) return r.error || "Could not rename";
                     await refreshPeers();
@@ -3264,7 +3322,7 @@ export default function App() {
                      is worse than no link because it looks like the page moved.
                      Reports names its tabs differently, so its subsection is not
                      a settings id and is ignored rather than guessed at. */
-                  onNavigate={(section, subsection) => {
+                  onNavigate={(section: string, subsection?: string) => {
                     setActiveSection(section);
                     if (section === "settings" && subsection) setSettingsSection(subsection);
                   }}
@@ -3347,8 +3405,8 @@ export default function App() {
                       e.dataTransfer.dropEffect = "move";
                       if (dragOverGroup !== item.folder) setDragOverGroup(item.folder);
                     }}
-                    onDragLeave={(e) => {
-                      if (!e.currentTarget.contains(e.relatedTarget)) setDragOverGroup(null);
+                    onDragLeave={(e: React.DragEvent) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOverGroup(null);
                     }}
                     onDrop={(e) => {
                       if (!dragGroup) return;
@@ -3409,7 +3467,7 @@ export default function App() {
                 this is not an iframe. */}
             {activeSection === "chat" && (
               <ViewBoundary name="Plexar Chat" resetKey={activeSection}>
-                <ChatView url={chatUrl} onError={(m) => toast(`Plexar Chat: ${m}`, "error")} />
+                <ChatView url={chatUrl} onError={(m: string) => toast(`Plexar Chat: ${m}`, "error")} />
               </ViewBoundary>
             )}
 
@@ -3440,7 +3498,7 @@ export default function App() {
               <ViewBoundary name="Reports" resetKey={activeSection}>
                 <ReportsView
                   statusByTerminalId={reportsStatusByTerminal}
-                  onOpenTrace={(terminalId) => {
+                  onOpenTrace={(terminalId: string) => {
                     const s = sessions.find((x) => x.terminalId === terminalId);
                     if (!s) return;
                     setActiveSection("work");
@@ -3535,7 +3593,7 @@ export default function App() {
             defaultHarness={harness}
             machines={peers}
             initialMachine={newDialogMachine}
-            onConfirm={(name, workdir, bypassPermissions, overrides) => {
+            onConfirm={(name: string, workdir: string, bypassPermissions: boolean, overrides?: CreateOptions) => {
               setShowNewDialog(false);
               setNewDialogMachine("");
               // The dialog's Model/Permission/Effort/Harness selects used to be

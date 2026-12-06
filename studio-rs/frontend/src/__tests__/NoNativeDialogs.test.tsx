@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * No native browser dialogs anywhere in the app.
  *
@@ -33,7 +32,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, "..");
 
 /** Every .tsx/.ts under src/, excluding tests. */
-function sourceFiles(dir = SRC, out = []) {
+function sourceFiles(dir = SRC, out: string[] = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, entry.name);
     if (entry.isDirectory()) {

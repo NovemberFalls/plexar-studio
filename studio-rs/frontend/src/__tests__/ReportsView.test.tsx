@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Reports (Phase 7, screen 1f).
  *
@@ -137,17 +136,17 @@ const EMPTY_REPORT = {
   sessions: [],
 };
 
-function jsonRes(body, ok = true, status = 200) {
+function jsonRes(body: unknown, ok = true, status = 200) {
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
-function mockReport(body = REPORT) {
-  globalThis.fetch = vi.fn(() => jsonRes(body));
+function mockReport(body: Record<string, unknown> = REPORT) {
+  globalThis.fetch = vi.fn(() => jsonRes(body)) as unknown as typeof fetch;
 }
 
 /** URL of the most recent /api/usage/report call. */
 function lastReportUrl() {
-  const calls = globalThis.fetch.mock.calls.filter((c) => String(c[0]).startsWith("/api/usage/report"));
+  const calls = vi.mocked(globalThis.fetch).mock.calls.filter((c) => String(c[0]).startsWith("/api/usage/report"));
   return calls.length ? String(calls[calls.length - 1][0]) : null;
 }
 
@@ -249,7 +248,7 @@ describe("ReportsView — range control", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20000);
       });
-      const calls = globalThis.fetch.mock.calls.filter((c) =>
+      const calls = vi.mocked(globalThis.fetch).mock.calls.filter((c) =>
         String(c[0]).startsWith("/api/usage/report")
       );
       expect(calls).toHaveLength(1);
@@ -306,7 +305,7 @@ describe("ReportsView — KPI row", () => {
 // ── cost basis ────────────────────────────────────────────
 
 describe("ReportsView — cost basis", () => {
-  const withBasis = (cost_basis) => mockReport({ ...REPORT, cost_basis });
+  const withBasis = (cost_basis: unknown) => mockReport({ ...REPORT, cost_basis });
 
   it("says how many events were priced retroactively, as a proportion", async () => {
     withBasis({ exact: 0, backfilled: 29033, unpriced: 0 });
@@ -769,7 +768,7 @@ describe("ReportsView — sessions table", () => {
     await ready();
     // The Tools cell is the last column, asserted positionally so a digit
     // elsewhere in the row cannot make this pass by accident.
-    const toolsCell = (tid) => {
+    const toolsCell = (tid: string) => {
       const cells = screen.getByTestId(tid).querySelectorAll("td");
       return cells[cells.length - 1].textContent;
     };
@@ -863,10 +862,10 @@ describe("ReportsView — filters and CSV export", () => {
 
   it("Export CSV downloads the rows as displayed, honouring the active filter", async () => {
     // jsdom's Blob has no .text(), so record the parts the component passes in.
-    const parts = [];
+    const parts: string[] = [];
     const RealBlob = globalThis.Blob;
     class RecordingBlob extends RealBlob {
-      constructor(bits, options) {
+      constructor(bits?: BlobPart[], options?: BlobPropertyBag) {
         super(bits, options);
         parts.push(String(bits?.[0] ?? ""));
       }
@@ -875,7 +874,7 @@ describe("ReportsView — filters and CSV export", () => {
     const createObjectURL = vi.fn(() => "blob:usage");
     globalThis.URL.createObjectURL = createObjectURL;
     globalThis.URL.revokeObjectURL = vi.fn();
-    const clicks = [];
+    const clicks: Array<{ href: string; download: string }> = [];
     const realClick = globalThis.HTMLAnchorElement.prototype.click;
     globalThis.HTMLAnchorElement.prototype.click = function patched() {
       clicks.push({ href: this.href, download: this.download });
@@ -916,7 +915,7 @@ describe("ReportsView — filters and CSV export", () => {
 
 describe("ReportsView — offline and empty states are not the same thing", () => {
   it("renders an error state on a fetch failure, not an empty success", async () => {
-    globalThis.fetch = vi.fn(() => Promise.reject(new Error("network down")));
+    globalThis.fetch = vi.fn(() => Promise.reject(new Error("network down"))) as unknown as typeof fetch;
     render(<ReportsView />);
     await waitFor(() => expect(screen.getByTestId("reports-error")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/Could not load the usage report/i);
@@ -927,7 +926,7 @@ describe("ReportsView — offline and empty states are not the same thing", () =
   });
 
   it("names a tracker 503 as 'could not ask', distinct from 'nothing happened'", async () => {
-    globalThis.fetch = vi.fn(() => jsonRes({ reachable: false }, false, 503));
+    globalThis.fetch = vi.fn(() => jsonRes({ reachable: false }, false, 503)) as unknown as typeof fetch;
     render(<ReportsView />);
     await waitFor(() => expect(screen.getByTestId("reports-error")).toBeInTheDocument());
     expect(screen.getByTestId("reports-error")).toHaveTextContent(
@@ -939,7 +938,7 @@ describe("ReportsView — offline and empty states are not the same thing", () =
     let fail = true;
     globalThis.fetch = vi.fn(() =>
       fail ? Promise.reject(new Error("network down")) : jsonRes(REPORT)
-    );
+    ) as unknown as typeof fetch;
     render(<ReportsView />);
     await waitFor(() => expect(screen.getByTestId("reports-error")).toBeInTheDocument());
     fail = false;

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Regression tests for buildBusyTerminalIds (utils/bridgeEvents.js).
  *
@@ -58,7 +57,7 @@ describe("buildBusyTerminalIds", () => {
   it("skips null/absent ids rather than storing a falsy key", () => {
     const busy = buildBusyTerminalIds([{ state: "active", lead_id: null, worker_ids: null }]);
     expect(busy.size).toBe(0);
-    expect(busy.has(null)).toBe(false);
+    expect(busy.has(null as unknown as string)).toBe(false);
   });
 
   it("tolerates malformed input without throwing (polling data is best-effort)", () => {

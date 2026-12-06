@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * useSettings — the single data hook behind the Settings section.
  *
@@ -16,6 +15,10 @@
  *   POST /api/settings/reveal  -> always 200 { ok, path, error? }
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SettingsResponse, SettingsTree } from "../types/api";
+
+/** Any object node of the settings tree while it is being walked by dotted path. */
+type Node = Record<string, unknown>;
 
 /**
  * Leaves the backend REPLACES wholesale instead of deep-merging.
@@ -36,14 +39,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
  * whole-dict call instead — setField("system.keybindings", nextMap) — which is
  * safe precisely because the backend replaces the key wholesale.
  */
-export const WHOLE_DICT_PATHS = [
+export const WHOLE_DICT_PATHS: string[] = [
   "appearance.token_overrides",
   "appearance.user_palettes",
   "system.keybindings",
 ];
 
 /** The whole-dict prefix governing `dottedPath`, or null if none does. */
-export function wholeDictPrefixFor(dottedPath) {
+export function wholeDictPrefixFor(dottedPath: unknown): string | null {
   if (typeof dottedPath !== "string") return null;
   for (const prefix of WHOLE_DICT_PATHS) {
     if (dottedPath === prefix || dottedPath.startsWith(`${prefix}.`)) return prefix;
@@ -52,56 +55,56 @@ export function wholeDictPrefixFor(dottedPath) {
 }
 
 /** Split "providers.lmstudio.base_url" -> ["providers","lmstudio","base_url"]. */
-function splitPath(dottedPath) {
+function splitPath(dottedPath: unknown): string[] {
   if (typeof dottedPath !== "string" || dottedPath.length === 0) return [];
   return dottedPath.split(".");
 }
 
 /** Read a dotted path out of a nested object; `fallback` when any hop is missing. */
-export function getIn(obj, dottedPath, fallback = undefined) {
+export function getIn<T = unknown>(obj: unknown, dottedPath: unknown, fallback: T | undefined = undefined): T {
   const parts = splitPath(dottedPath);
-  if (parts.length === 0) return fallback;
-  let cur = obj;
+  if (parts.length === 0) return fallback as T;
+  let cur: unknown = obj;
   for (const part of parts) {
-    if (cur === null || cur === undefined || typeof cur !== "object") return fallback;
-    if (!(part in cur)) return fallback;
-    cur = cur[part];
+    if (cur === null || cur === undefined || typeof cur !== "object") return fallback as T;
+    if (!(part in cur)) return fallback as T;
+    cur = (cur as Node)[part];
   }
-  return cur === undefined ? fallback : cur;
+  return (cur === undefined ? fallback : cur) as T;
 }
 
 /** Immutably set a dotted path, cloning only the touched spine. */
-export function setIn(obj, dottedPath, value) {
+export function setIn(obj: SettingsTree | null | undefined, dottedPath: string, value: unknown): SettingsTree {
   const parts = splitPath(dottedPath);
-  if (parts.length === 0) return obj;
-  const root = { ...(obj && typeof obj === "object" ? obj : {}) };
-  let cur = root;
+  if (parts.length === 0) return obj as SettingsTree;
+  const root: Node = { ...(obj && typeof obj === "object" ? obj : {}) };
+  let cur: Node = root;
   for (let i = 0; i < parts.length - 1; i += 1) {
     const key = parts[i];
     const next = cur[key];
-    cur[key] = next && typeof next === "object" && !Array.isArray(next) ? { ...next } : {};
-    cur = cur[key];
+    cur[key] = next && typeof next === "object" && !Array.isArray(next) ? { ...(next as Node) } : {};
+    cur = cur[key] as Node;
   }
   cur[parts[parts.length - 1]] = value;
-  return root;
+  return root as SettingsTree;
 }
 
 /** Immutably DELETE a dotted path, cloning only the touched spine. No-op if absent. */
-export function deleteIn(obj, dottedPath) {
+export function deleteIn(obj: SettingsTree | null | undefined, dottedPath: string): SettingsTree {
   const parts = splitPath(dottedPath);
-  if (parts.length === 0) return obj;
-  if (!obj || typeof obj !== "object") return obj;
-  const root = { ...obj };
-  let cur = root;
+  if (parts.length === 0) return obj as SettingsTree;
+  if (!obj || typeof obj !== "object") return obj as unknown as SettingsTree;
+  const root: Node = { ...obj };
+  let cur: Node = root;
   for (let i = 0; i < parts.length - 1; i += 1) {
     const key = parts[i];
     const next = cur[key];
     if (!next || typeof next !== "object" || Array.isArray(next)) return obj; // nothing to delete
-    cur[key] = { ...next };
-    cur = cur[key];
+    cur[key] = { ...(next as Node) };
+    cur = cur[key] as Node;
   }
   delete cur[parts[parts.length - 1]];
-  return root;
+  return root as SettingsTree;
 }
 
 /**
@@ -113,9 +116,9 @@ export function deleteIn(obj, dottedPath) {
  * backend replaces that key outright, so it must receive the complete map
  * (including untouched siblings, and excluding anything the user deleted).
  */
-export function buildPatch(draft, dirtyPaths) {
-  let patch = {};
-  const wholeDictPrefixes = new Set();
+export function buildPatch(draft: SettingsTree | null | undefined, dirtyPaths: Iterable<string>): SettingsTree {
+  let patch: SettingsTree = {};
+  const wholeDictPrefixes = new Set<string>();
 
   for (const p of dirtyPaths) {
     const prefix = wholeDictPrefixFor(p);
@@ -135,13 +138,13 @@ export function buildPatch(draft, dirtyPaths) {
 }
 
 export default function useSettings() {
-  const [path, setPath] = useState(null);
-  const [settings, setSettings] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [dirtyPaths, setDirtyPaths] = useState(() => new Set());
+  const [path, setPath] = useState<string | null>(null);
+  const [settings, setSettings] = useState<SettingsTree | null>(null);
+  const [draft, setDraft] = useState<SettingsTree | null>(null);
+  const [dirtyPaths, setDirtyPaths] = useState<Set<string>>(() => new Set<string>());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -154,7 +157,7 @@ export default function useSettings() {
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/settings");
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as Partial<SettingsResponse> & { error?: string };
       if (!mounted.current) return;
       if (!res.ok) {
         setError(data?.error || "Could not load settings");
@@ -177,11 +180,11 @@ export default function useSettings() {
   }, [load]);
 
   const get = useCallback(
-    (dottedPath, fallback = undefined) => getIn(draft, dottedPath, fallback),
+    <T = unknown>(dottedPath: string, fallback: T | undefined = undefined): T => getIn<T>(draft, dottedPath, fallback),
     [draft]
   );
 
-  const setField = useCallback((dottedPath, value) => {
+  const setField = useCallback((dottedPath: string, value: unknown) => {
     if (typeof dottedPath !== "string" || dottedPath.length === 0) return;
     setDraft((prev) => setIn(prev || {}, dottedPath, value));
     setDirtyPaths((prev) => {
@@ -197,7 +200,7 @@ export default function useSettings() {
    * wholesale; elsewhere the backend deep-merges, so the best a patch can say
    * is `null` — which is what buildPatch will emit for a deleted ordinary leaf.
    */
-  const deleteField = useCallback((dottedPath) => {
+  const deleteField = useCallback((dottedPath: string) => {
     if (typeof dottedPath !== "string" || dottedPath.length === 0) return;
     setDraft((prev) => deleteIn(prev || {}, dottedPath));
     setDirtyPaths((prev) => {
@@ -212,7 +215,7 @@ export default function useSettings() {
    * can highlight a whole group (e.g. isDirty("appearance.token_overrides")).
    */
   const isDirty = useCallback(
-    (dottedPath) => {
+    (dottedPath: string): boolean => {
       if (typeof dottedPath !== "string" || dottedPath.length === 0) return false;
       if (dirtyPaths.has(dottedPath)) return true;
       const childPrefix = `${dottedPath}.`;
@@ -240,7 +243,7 @@ export default function useSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as Partial<SettingsResponse> & { error?: string };
       if (!res.ok) {
         // Keep the draft so the user does not lose their edits.
         if (mounted.current) setError(data?.error || "Could not save settings");
@@ -262,10 +265,10 @@ export default function useSettings() {
     }
   }, [draft, dirtyPaths]);
 
-  const reveal = useCallback(async () => {
+  const reveal = useCallback(async (): Promise<{ ok?: boolean; error?: string }> => {
     try {
       const res = await fetch("/api/settings/reveal", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!data?.ok && mounted.current) {
         setError(data?.error || "Could not reveal the settings file");
       }

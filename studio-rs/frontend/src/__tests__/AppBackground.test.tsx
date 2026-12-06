@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
 import { THEMES, applyThemeToDOM } from "../themes/themeData";
@@ -9,7 +8,7 @@ import { ThemeProvider } from "../hooks/useTheme";
 const SURFACES = ["--cc-bg", "--cc-bg2", "--cc-surface", "--cc-elev", "--cc-term"];
 const snapshot = () => {
   const s = document.documentElement.style;
-  const out = {};
+  const out: Record<string, string> = {};
   for (let i = 0; i < s.length; i++) out[s[i]] = s.getPropertyValue(s[i]);
   return out;
 };
@@ -42,7 +41,7 @@ describe("applyThemeToDOM background", () => {
 });
 
 describe("AppBackground", () => {
-  const mockFetch = (bg, set) => {
+  const mockFetch = (bg: unknown, set: unknown) => {
     globalThis.fetch = vi.fn((url) => {
       if (url === "/api/settings") {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ settings: { appearance: { background: bg } } }) });
@@ -51,7 +50,7 @@ describe("AppBackground", () => {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ set, version: "v1" }) });
       }
       return Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
-    });
+    }) as unknown as typeof fetch;
   };
   beforeEach(() => cleanup());
   afterEach(() => document.documentElement.removeAttribute("style"));
@@ -85,7 +84,7 @@ describe("AppBackground", () => {
 
 describe("frameDelayMs / coverRect", () => {
   it("accumulates progress with carry, speed, a dt cap and a 100 ms default", () => {
-    const a = (progressMs, dtMs, speed, durationMs) => advance({ progressMs, dtMs, speed, durationMs });
+    const a = (progressMs: number, dtMs: number, speed: number, durationMs: number) => advance({ progressMs, dtMs, speed, durationMs });
     expect(a(0, 250, 1, 250)).toEqual({ progressMs: 0, steps: 1 });
     expect(a(0, 125, 2, 500)).toEqual({ progressMs: 250, steps: 0 });   // speed 2: half the real time
     expect(a(250, 125, 2, 500)).toEqual({ progressMs: 0, steps: 1 });
@@ -96,7 +95,7 @@ describe("frameDelayMs / coverRect", () => {
     expect(a(0, 100, 1, 0)).toEqual({ progressMs: 0, steps: 1 });       // missing duration = 100
     expect(frameDurationMs(500000)).toBe(500);
     expect(frameDurationMs(0)).toBe(100);
-    expect(frameDurationMs(undefined)).toBe(100);
+    expect(frameDurationMs(undefined as unknown as number)).toBe(100);
   });
   it("covers a box, centred and cropped", () => {
     expect(coverRect(200, 100, 100, 200)).toEqual({ dx: -150, dy: 0, dw: 400, dh: 200 });
@@ -105,7 +104,7 @@ describe("frameDelayMs / coverRect", () => {
 });
 
 describe("AppBackground animated path", () => {
-  const mockFetch = (type) => {
+  const mockFetch = (type: string) => {
     globalThis.fetch = vi.fn((url) => {
       if (url === "/api/settings") {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ settings: { appearance: { background: { enabled: true } } } }) });
@@ -114,10 +113,10 @@ describe("AppBackground animated path", () => {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ set: true, version: "v1", type }) });
       }
       return Promise.resolve({ ok: true, body: {}, json: () => Promise.resolve({}) });
-    });
+    }) as unknown as typeof fetch;
   };
   beforeEach(() => cleanup());
-  afterEach(() => { delete globalThis.ImageDecoder; });
+  afterEach(() => { delete (globalThis as unknown as Record<string, unknown>).ImageDecoder; });
 
   it("keeps the CSS background when ImageDecoder is missing", async () => {
     mockFetch("image/gif");
@@ -129,13 +128,15 @@ describe("AppBackground animated path", () => {
   it("renders a canvas for a multi-frame image", async () => {
     mockFetch("image/gif");
     globalThis.ImageDecoder = class {
+      tracks: unknown;
+      completed: unknown;
       constructor() {
         this.tracks = { ready: Promise.resolve(), selectedTrack: { frameCount: 3 } };
         this.completed = Promise.resolve();
       }
       decode() { return Promise.reject(new Error("no frames in jsdom")); }
       close() {}
-    };
+    } as unknown as typeof ImageDecoder;
     render(<ThemeProvider><AppBackground /></ThemeProvider>);
     await screen.findByTestId("app-background-canvas");
     expect(screen.queryByTestId("app-background-image")).toBeNull();

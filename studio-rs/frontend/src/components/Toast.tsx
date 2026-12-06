@@ -1,13 +1,26 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components */
+import type { ReactNode } from "react";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { CheckCircle, CircleX, Info, TriangleAlert } from "lucide-react";
 
 let toastId = 0;
 
+export type ToastType = "info" | "error" | "warning" | "success" | (string & {});
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+export interface ToastItem {
+  id: number;
+  message: ReactNode;
+  type: ToastType;
+  action: ToastAction | null;
+}
+
+
 export function useToast() {
-  const [toasts, setToasts] = useState([]);
-  const timers = useRef({});
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -16,13 +29,13 @@ export function useToast() {
     return () => {
       mounted.current = false;
       for (const id of Object.keys(activeTimers)) {
-        clearTimeout(activeTimers[id]);
-        delete activeTimers[id];
+        clearTimeout(activeTimers[Number(id)]);
+        delete activeTimers[Number(id)];
       }
     };
   }, []);
 
-  const toast = useCallback((message, type = "info", duration = 4000, action = null) => {
+  const toast = useCallback((message: ReactNode, type: ToastType = "info", duration = 4000, action: ToastAction | null = null): number | null => {
     if (!mounted.current) return null;
     const id = ++toastId;
     setToasts((prev) => [...prev, { id, message, type, action }]);
@@ -35,7 +48,7 @@ export function useToast() {
     return id;
   }, []);
 
-  const dismiss = useCallback((id) => {
+  const dismiss = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
     if (timers.current[id]) {
       clearTimeout(timers.current[id]);
@@ -46,7 +59,7 @@ export function useToast() {
   return { toasts, toast, dismiss };
 }
 
-export function ToastContainer({ toasts, onDismiss }) {
+export function ToastContainer({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss?: (id: number) => void }) {
   if (!toasts.length) return null;
 
   return (
@@ -98,7 +111,7 @@ export function ToastContainer({ toasts, onDismiss }) {
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                t.action.onClick();
+                t.action?.onClick();
                 onDismiss?.(t.id);
               }}
               style={{

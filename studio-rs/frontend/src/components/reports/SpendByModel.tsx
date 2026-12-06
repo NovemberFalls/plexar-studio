@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * SpendByModel — "Where the spend goes" (spec §8, card 3). One labelled bar per
  * `by_model` row, with its cost and its share of the range.
@@ -9,9 +8,10 @@
  * tokens are costed at $0 and counted separately.
  */
 
+import type { CSSProperties } from "react";
 import { fmtCost, fmtCount, fmtPct } from "./format.ts";
 
-const CARD = {
+const CARD: CSSProperties = {
   minHeight: 180,
   height: "100%",
   borderRadius: 12,
@@ -28,7 +28,17 @@ export const SPEND_CAPTION =
   "subscription bill. Local tokens are costed at $0 and counted separately, so a local-heavy " +
   "range shows a small figure here without having been cheap to run.";
 
-function ModelBar({ row, maxCost }) {
+/** One by_model row of GET /api/usage/report. */
+export interface ModelRow {
+  model?: string | null;
+  provider?: string | null;
+  is_local?: boolean;
+  cost?: number | null;
+  tokens?: number | null;
+  [extra: string]: unknown;
+}
+
+function ModelBar({ row, maxCost }: { row: ModelRow | null | undefined; maxCost: number }) {
   const cost = typeof row?.cost === "number" && Number.isFinite(row.cost) ? row.cost : null;
   const width = maxCost > 0 && cost !== null ? Math.max(1, (cost / maxCost) * 100) : 0;
   const isLocal = row?.is_local === true;
@@ -101,8 +111,8 @@ function ModelBar({ row, maxCost }) {
   );
 }
 
-export default function SpendByModel({ byModel }) {
-  const rows = Array.isArray(byModel) ? byModel : [];
+export default function SpendByModel({ byModel }: { byModel?: ModelRow[] | null }) {
+  const rows: ModelRow[] = Array.isArray(byModel) ? byModel : [];
   const maxCost = rows.reduce(
     (acc, r) => (typeof r?.cost === "number" && Number.isFinite(r.cost) ? Math.max(acc, r.cost) : acc),
     0

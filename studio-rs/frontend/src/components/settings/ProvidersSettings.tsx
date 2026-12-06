@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ProvidersSettings — the Settings ▸ Providers & Endpoints page (Phase 4).
  *
@@ -35,7 +34,7 @@
  *   onBrowse(dottedPath) → optional; enables the Browse buttons when supplied
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import {
   Boxes,
   Cloud,
@@ -48,13 +47,67 @@ import {
   Terminal,
   TriangleAlert,
 } from "lucide-react";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 
 // ── tokens / shared style fragments ───────────────────────
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+type IconComponent = ComponentType<{ size?: number; color?: string; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+type FieldProps = Pick<SettingsPageProps, "get" | "setField" | "isDirty"> & { label: string; path: string; hint?: string };
 
-const CARD = {
+/** One entry of GET /api/local/providers (URLs and auth never reach the browser). */
+interface ProviderRow {
+  id: string;
+  label?: string;
+  kind?: string;
+  scope?: string;
+  capabilities?: string[];
+  [extra: string]: unknown;
+}
+
+/** GET /api/local/{id}/health. */
+interface HealthPayload {
+  provider?: { reachable?: boolean; models_loaded?: number | null; [extra: string]: unknown } | null;
+  [extra: string]: unknown;
+}
+
+/** GET /api/local/vllm/ownership. */
+interface VllmOwnership {
+  effective?: boolean;
+  external?: boolean;
+  env_set?: boolean;
+  pending_restart?: boolean;
+  reason?: string | null;
+  [extra: string]: unknown;
+}
+
+/** GET/PUT /api/local/{id}/models-dir. */
+interface ModelsDirInfo {
+  path?: string | null;
+  mount_path?: string | null;
+  scan_path?: string | null;
+  exists?: boolean;
+  current_model?: string | null;
+  [extra: string]: unknown;
+}
+
+/** GET/POST/DELETE /api/settings/openrouter. */
+interface OpenRouterState {
+  configured?: boolean;
+  source?: string | null;
+  masked?: string | null;
+  ok?: boolean;
+  error?: string;
+  [extra: string]: unknown;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -74,7 +127,7 @@ const CARD = {
  * without it a grid child with its own horizontal scroller would refuse to
  * shrink and push the page sideways instead.
  */
-const PAIR = {
+const PAIR: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "1fr 1fr",
   gap: 16,
@@ -82,7 +135,7 @@ const PAIR = {
   alignItems: "start",
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -90,7 +143,7 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-const FIELD_GRID = {
+const FIELD_GRID: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
@@ -116,7 +169,7 @@ const EXPECTED_CLI = "claude";
 
 // ── primitives ────────────────────────────────────────────
 
-function SectionTitle({ children, note }) {
+function SectionTitle({ children, note }: { children?: ReactNode; note?: string }) {
   return (
     <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
       <span style={{ ...LABEL, fontSize: 10, color: "var(--cc-fg)" }}>{children}</span>
@@ -128,7 +181,17 @@ function SectionTitle({ children, note }) {
 }
 
 /** Status pill: a dot + text, tinted by a state token. */
-function Pill({ token, children, title, testId }) {
+function Pill({
+  token,
+  children,
+  title,
+  testId,
+}: {
+  token: string;
+  children?: ReactNode;
+  title?: string;
+  testId?: string;
+}) {
   return (
     <span
       data-testid={testId}
@@ -160,7 +223,7 @@ function Pill({ token, children, title, testId }) {
 }
 
 /** Small neutral badge (kind label, "Default", model counts). */
-function Badge({ children, token = "var(--cc-dim)" }) {
+function Badge({ children, token = "var(--cc-dim)" }: { children?: ReactNode; token?: string }) {
   return (
     <span
       style={{
@@ -185,7 +248,21 @@ function Badge({ children, token = "var(--cc-dim)" }) {
 }
 
 /** 108px action button that lives in the third grid column. */
-function ActionButton({ label, onClick, disabled, title, accent, testId }) {
+function ActionButton({
+  label,
+  onClick,
+  disabled,
+  title,
+  accent,
+  testId,
+}: {
+  label: string;
+  onClick?: () => void | Promise<unknown>;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  testId?: string;
+}) {
   return (
     <button
       type="button"
@@ -214,7 +291,7 @@ function ActionButton({ label, onClick, disabled, title, accent, testId }) {
 }
 
 /** The 22px square kind badge shown at the left of each backend card header. */
-function KindIcon({ icon: Icon, token }) {
+function KindIcon({ icon: Icon, token }: { icon: IconComponent; token: string }) {
   return (
     <span
       aria-hidden="true"
@@ -237,7 +314,7 @@ function KindIcon({ icon: Icon, token }) {
 }
 
 /** Overflow affordance. Deliberately inert — no card-level menu actions exist. */
-function OverflowButton({ name }) {
+function OverflowButton({ name }: { name: string }) {
   return (
     <button
       type="button"
@@ -266,7 +343,17 @@ function OverflowButton({ name }) {
   );
 }
 
-function CardHeader({ icon, token, name, children }) {
+function CardHeader({
+  icon,
+  token,
+  name,
+  children,
+}: {
+  icon: IconComponent;
+  token: string;
+  name: string;
+  children?: ReactNode;
+}) {
   return (
     <div
       style={{
@@ -287,7 +374,17 @@ function CardHeader({ icon, token, name, children }) {
 }
 
 /** label / control / action row. */
-function FieldRow({ label, hint, action, children }) {
+function FieldRow({
+  label,
+  hint,
+  action,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div style={FIELD_GRID}>
       <div style={{ minWidth: 0 }}>
@@ -306,7 +403,17 @@ function FieldRow({ label, hint, action, children }) {
  * A draft text field. The value lives in the Settings draft (via get/setField)
  * — never in local state — so the shell's dirty tracking and save are authoritative.
  */
-function SettingText({ label, path, get, setField, isDirty, placeholder, hint, action, mono }) {
+function SettingText({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  placeholder,
+  hint,
+  action,
+  mono,
+}: FieldProps & { placeholder?: string; action?: ReactNode; mono?: boolean }) {
   const dirty = Boolean(isDirty?.(path));
   return (
     <FieldRow label={label} hint={hint} action={action}>
@@ -338,10 +445,20 @@ function SettingText({ label, path, get, setField, isDirty, placeholder, hint, a
 }
 
 /** A draft boolean rendered as a two-segment switch. */
-function SettingToggle({ label, path, get, setField, isDirty, hint, title, onLabel = "On", offLabel = "Off" }) {
+function SettingToggle({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  hint,
+  title,
+  onLabel = "On",
+  offLabel = "Off",
+}: FieldProps & { title?: string; onLabel?: string; offLabel?: string }) {
   const dirty = Boolean(isDirty?.(path));
   const on = Boolean(get(path, false));
-  const segment = (active, text, next) => (
+  const segment = (active: boolean, text: string, next: boolean) => (
     <button
       key={text}
       type="button"
@@ -390,9 +507,21 @@ function SettingToggle({ label, path, get, setField, isDirty, hint, title, onLab
 }
 
 /** A draft numeric slider. */
-function SettingSlider({ label, path, get, setField, isDirty, min, max, step, fallback, format, hint }) {
+function SettingSlider({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  min,
+  max,
+  step,
+  fallback,
+  format,
+  hint,
+}: FieldProps & { min: number; max: number; step: number; fallback: number; format: (value: number) => string }) {
   const dirty = Boolean(isDirty?.(path));
-  const raw = get(path, fallback);
+  const raw = get<unknown>(path, fallback);
   const value = typeof raw === "number" && !Number.isNaN(raw) ? raw : fallback;
   return (
     <FieldRow label={label} hint={hint}>
@@ -430,7 +559,7 @@ function SettingSlider({ label, path, get, setField, isDirty, min, max, step, fa
 }
 
 /** Capability chips — declared caps solid, undeclared dimmed to .5. */
-function CapabilityChips({ capabilities }) {
+function CapabilityChips({ capabilities }: { capabilities?: string[] | null }) {
   const have = new Set(Array.isArray(capabilities) ? capabilities : []);
   return (
     <FieldRow label="Capabilities" hint="Dimmed = not offered by this backend">
@@ -470,7 +599,7 @@ function CapabilityChips({ capabilities }) {
  * endpoint wired for these fields yet (Phase 9); a disabled button that says so
  * is honest, a button that opens nothing is not.
  */
-function BrowseButton({ path, onBrowse }) {
+function BrowseButton({ path, onBrowse }: { path: string; onBrowse?: (path: string) => void }) {
   const enabled = typeof onBrowse === "function";
   return (
     <ActionButton
@@ -494,7 +623,7 @@ function BrowseButton({ path, onBrowse }) {
  * "Plexar Studio told me this URL was fine" — a lie about the screen even when it is
  * true about the system. We qualify the pill; we never blank it.
  */
-function StaleUrlNote({ name }) {
+function StaleUrlNote({ name }: { name: string }) {
   return (
     <div
       data-testid={`stale-url-${name}`}
@@ -527,7 +656,17 @@ const STALE_TEST_TITLE =
  * the probe cannot reach an unsaved URL (there is no probe-arbitrary-URL
  * endpoint, and inventing one is out of scope).
  */
-function TestButton({ name, staleUrl, testing, onTest }) {
+function TestButton({
+  name,
+  staleUrl,
+  testing,
+  onTest,
+}: {
+  name: string;
+  staleUrl: boolean;
+  testing: boolean;
+  onTest: () => void;
+}) {
   return (
     <ActionButton
       label={testing && !staleUrl ? "Testing…" : "Test"}
@@ -552,7 +691,7 @@ function TestButton({ name, staleUrl, testing, onTest }) {
  *  code path -- nothing consumes it anywhere. Telling a user to go look at an
  *  env var that does not exist is a second wrong turn on top of the first, so
  *  callers whose reason differs pass their own. */
-function NotEnforcedNote({ name, what, why }) {
+function NotEnforcedNote({ name, what, why }: { name: string; what: string; why?: string }) {
   return (
     <div
       data-testid={`not-enforced-${name}`}
@@ -595,7 +734,7 @@ function NotEnforcedNote({ name, what, why }) {
  *     the only thing that knows what is wrong with the path
  *   - a successful save does NOT mean the running container picked it up
  */
-function VllmModelsFolderSection({ provider }) {
+function VllmModelsFolderSection({ provider }: { provider: ProviderRow | null | undefined }) {
   const providerId = provider?.id || null;
   const supported =
     Boolean(providerId) &&
@@ -603,10 +742,10 @@ function VllmModelsFolderSection({ provider }) {
     provider.capabilities.includes("model-discovery");
 
   // Server truth: {path, mount_path, scan_path, exists, writable_config, current_model}
-  const [current, setCurrent] = useState(null); // null = not read yet
+  const [current, setCurrent] = useState<ModelsDirInfo | null>(null); // null = not read yet
   const [input, setInput] = useState("");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [modelsRefreshed, setModelsRefreshed] = useState(false);
 
@@ -614,7 +753,7 @@ function VllmModelsFolderSection({ provider }) {
     if (!supported) return undefined;
     let cancelled = false;
     (async () => {
-      const data = await safeGet(`/api/local/${encodeURIComponent(providerId)}/models-dir`);
+      const data = await safeGet<ModelsDirInfo>(`/api/local/${encodeURIComponent(providerId ?? "")}/models-dir`);
       if (cancelled || !data) return;
       setCurrent(data);
       setInput(data.path || "");
@@ -636,12 +775,12 @@ function VllmModelsFolderSection({ provider }) {
     }
     setSaving(true);
     try {
-      const res = await fetch(`/api/local/${encodeURIComponent(providerId)}/models-dir`, {
+      const res = await fetch(`/api/local/${encodeURIComponent(providerId ?? "")}/models-dir`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as ModelsDirInfo & { error?: string };
       if (!res.ok) {
         // Verbatim server text. It names what is wrong with the path (not
         // absolute / not a directory / too long) and that IS the whole value.
@@ -654,10 +793,10 @@ function VllmModelsFolderSection({ provider }) {
       // Changing the folder changes what is discoverable on disk, so re-read the
       // list once. A one-shot GET on the same route the page already uses — NOT
       // a second poller; useLocalModels owns the app-wide interval.
-      const models = await safeGet(`/api/local/${encodeURIComponent(providerId)}/models`);
+      const models = await safeGet(`/api/local/${encodeURIComponent(providerId ?? "")}/models`);
       if (models) setModelsRefreshed(true);
     } catch (err) {
-      setError(`Could not reach Plexar Studio's server: ${err.message}`);
+      setError(`Could not reach Plexar Studio's server: ${errorText(err)}`);
     } finally {
       setSaving(false);
     }
@@ -728,17 +867,17 @@ function VllmModelsFolderSection({ provider }) {
       >
         <div>
           <span style={{ color: "var(--cc-muted)" }}>configured path: </span>
-          <span data-testid="vllm-models-dir-path">{hasPath ? current.path : "not set"}</span>
+          <span data-testid="vllm-models-dir-path">{hasPath ? current?.path : "not set"}</span>
           {hasPath && (
             <span
               data-testid="vllm-models-dir-exists"
               style={{
                 marginLeft: 6,
                 fontWeight: 700,
-                color: current.exists ? "var(--cc-idle)" : "var(--cc-error)",
+                color: current?.exists ? "var(--cc-idle)" : "var(--cc-error)",
               }}
             >
-              {current.exists ? "exists" : "not found"}
+              {current?.exists ? "exists" : "not found"}
             </span>
           )}
         </div>
@@ -815,7 +954,17 @@ function VllmModelsFolderSection({ provider }) {
 }
 
 /** Inline callout, used for honest "not wired yet" and mismatch warnings. */
-function Callout({ token = DIRTY, icon: Icon = TriangleAlert, children, testId }) {
+function Callout({
+  token = DIRTY,
+  icon: Icon = TriangleAlert,
+  children,
+  testId,
+}: {
+  token?: string;
+  icon?: IconComponent;
+  children?: ReactNode;
+  testId?: string;
+}) {
   return (
     <div
       data-testid={testId}
@@ -843,11 +992,11 @@ function Callout({ token = DIRTY, icon: Icon = TriangleAlert, children, testId }
 // ── live-data helpers ─────────────────────────────────────
 
 /** Best-effort JSON GET. Returns null on any failure — callers render "unknown". */
-async function safeGet(url) {
+async function safeGet<T = Record<string, unknown>>(url: string): Promise<T | null> {
   try {
     const res = await fetch(url);
     if (!res.ok) return null;
-    return await res.json();
+    return (await res.json()) as T;
   } catch {
     return null; // silent by convention: no console noise for background reads
   }
@@ -859,8 +1008,8 @@ async function safeGet(url) {
  * to --cc-waiting rather than blanked — the reading is still true, just not
  * about what is on screen.
  */
-function reachabilityPill(health, testId, stale) {
-  const q = (text) => (stale ? `${text} · saved URL` : text);
+function reachabilityPill(health: HealthPayload | null | undefined, testId: string, stale: boolean) {
+  const q = (text: string) => (stale ? `${text} · saved URL` : text);
   const staleTitle = stale ? "Reflects the saved URL, not your edit. " : "";
   if (health === undefined) {
     return (
@@ -892,7 +1041,7 @@ function reachabilityPill(health, testId, stale) {
   );
 }
 
-function modelCountText(health) {
+function modelCountText(health: HealthPayload | null | undefined): string {
   const n = health?.provider?.models_loaded;
   if (typeof n !== "number") return "models n/a";
   return `${n} loaded`;
@@ -900,27 +1049,27 @@ function modelCountText(health) {
 
 // ── OpenRouter card (absorbs OpenRouterModal) ─────────────
 
-function openRouterStatus(configured, source, masked) {
+function openRouterStatus(configured: boolean, source: string | null, masked: string | null): string {
   if (!configured || !source) return "Not configured";
   const where = source === "env" ? "environment key" : "saved key";
   return masked ? `${where} ${masked}` : where;
 }
 
-function OpenRouterCard({ get, setField, isDirty }) {
+function OpenRouterCard({ get, setField, isDirty }: SettingsPageProps) {
   // Server-owned key state (never part of the Settings draft — it is written
   // through its own routes, exactly as OpenRouterModal did).
   const [configured, setConfigured] = useState(false);
-  const [source, setSource] = useState(null);
-  const [masked, setMasked] = useState(null);
+  const [source, setSource] = useState<string | null>(null);
+  const [masked, setMasked] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   // Holds ONLY what the user is typing. Never seeded from the server.
   const [keyInput, setKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const data = await safeGet("/api/settings/openrouter");
+    const data = await safeGet<OpenRouterState>("/api/settings/openrouter");
     if (data) {
       setConfigured(Boolean(data.configured));
       setSource(data.source ?? null);
@@ -947,7 +1096,7 @@ function OpenRouterCard({ get, setField, isDirty }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: keyInput }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as OpenRouterState;
       if (res.ok && data.ok) {
         setConfigured(true);
         setSource("ui");
@@ -957,7 +1106,7 @@ function OpenRouterCard({ get, setField, isDirty }) {
         setNotice(data.error || "Failed to save the key.");
       }
     } catch (err) {
-      setNotice(`Could not reach the server: ${err.message}`);
+      setNotice(`Could not reach the server: ${errorText(err)}`);
     } finally {
       setBusy(false);
     }
@@ -969,7 +1118,7 @@ function OpenRouterCard({ get, setField, isDirty }) {
     setNotice(null);
     try {
       const res = await fetch("/api/settings/openrouter", { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as OpenRouterState;
       if (res.ok && data.ok) {
         setConfigured(Boolean(data.configured));
         setSource(data.source ?? null);
@@ -978,7 +1127,7 @@ function OpenRouterCard({ get, setField, isDirty }) {
         setNotice(data.error || "Failed to remove the key.");
       }
     } catch (err) {
-      setNotice(`Could not reach the server: ${err.message}`);
+      setNotice(`Could not reach the server: ${errorText(err)}`);
     } finally {
       setBusy(false);
     }
@@ -1140,10 +1289,15 @@ function OpenRouterCard({ get, setField, isDirty }) {
  * of a port nobody binds is a question about a component that no longer exists.
  */
 
-export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) {
-  const [providers, setProviders] = useState(null); // null = not yet read
-  const [health, setHealth] = useState({}); // providerId -> payload | null
-  const [ownership, setOwnership] = useState(null); // vLLM ownership; null = unknown
+export default function ProvidersSettings({
+  get,
+  setField,
+  isDirty,
+  onBrowse,
+}: SettingsPageProps & { onBrowse?: (path: string) => void }) {
+  const [providers, setProviders] = useState<ProviderRow[] | null>(null); // null = not yet read
+  const [health, setHealth] = useState<Record<string, HealthPayload | null>>({}); // providerId -> payload | null
+  const [ownership, setOwnership] = useState<VllmOwnership | null>(null); // vLLM ownership; null = unknown
   const [testing, setTesting] = useState(false);
 
   // No setState before the first await: the mount effect calls probe()
@@ -1152,11 +1306,11 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
   // handleTest, which is only ever reached from a user click.
   const probe = useCallback(async () => {
     const [list, own] = await Promise.all([
-      safeGet("/api/local/providers"),
+      safeGet<{ providers?: ProviderRow[] }>("/api/local/providers"),
       // Who owns the vLLM process right now, and whether a save is waiting on a
       // Plexar Studio restart. The draft value of providers.vllm.managed cannot answer
       // that — it is intent, and the container is launched at startup.
-      safeGet("/api/local/vllm/ownership"),
+      safeGet<VllmOwnership>("/api/local/vllm/ownership"),
     ]);
     // The probe stopwatch (t0/t1) went with `latencyMs` — it was timed on every
     // probe purely to fill the deleted broker pill's "online · <n>ms".
@@ -1167,7 +1321,7 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
     const results = await Promise.all(
       rows
         .filter((p) => Array.isArray(p.capabilities) && p.capabilities.includes("health"))
-        .map(async (p) => [p.id, await safeGet(`/api/local/${p.id}/health`)])
+        .map(async (p) => [p.id, await safeGet<HealthPayload>(`/api/local/${p.id}/health`)] as const)
     );
     setHealth(Object.fromEntries(results));
   }, []);
@@ -1186,11 +1340,11 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
   }, [probe]);
 
   const rows = providers || [];
-  const byKind = (kind) => rows.find((p) => p.kind === kind) || null;
+  const byKind = (kind: string) => rows.find((p) => p.kind === kind) || null;
   const lmStudio = byKind("lmstudio");
   const vllm = byKind("vllm");
   const ollama = byKind("ollama");
-  const healthFor = (p) => (p ? health[p.id] : null);
+  const healthFor = (p: ProviderRow | null): HealthPayload | null | undefined => (p ? health[p.id] : null);
 
   // The lane-broker health pill, its `checking/offline/wrong service` text and
   // its stale-URL qualifier went with the card (T9); `status` and the whole
@@ -1204,7 +1358,7 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
 
   // A probe can only ever hit the SAVED url — so any card whose base URL is
   // dirty must disable its Test button and qualify its pill.
-  const staleUrl = (path) => Boolean(isDirty?.(path));
+  const staleUrl = (path: string) => Boolean(isDirty?.(path));
   const lmStudioStale = staleUrl("providers.lmstudio.base_url");
   const vllmStale = staleUrl("providers.vllm.base_url");
 
@@ -1220,7 +1374,7 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
   const vllmOwned = ownership?.effective === true;
   const vllmExternalHoldsPort = ownership?.external === true;
   const vllmEnvPinned = ownership?.env_set === true;
-  const vllmManagedDraft = get("providers.vllm.managed", false) === true;
+  const vllmManagedDraft = get<unknown>("providers.vllm.managed", false) === true;
   // Server-side pending (saved, not applied) OR a draft that disagrees with what
   // is in effect. Never "pending" when the env pins it or an external process
   // holds the port — in those cases restarting changes nothing.
@@ -1387,7 +1541,7 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
           max={1}
           step={0.05}
           fallback={0.9}
-          format={(v) => `${Math.round(v * 100)}%`}
+          format={(v: number) => `${Math.round(v * 100)}%`}
           hint="Share of VRAM vLLM may claim"
         />
         <NotEnforcedNote name="vllm" what="GPU memory utilisation" />
@@ -1405,7 +1559,7 @@ export default function ProvidersSettings({ get, setField, isDirty, onBrowse }) 
             "lmstudio-health",
             lmStudioStale
           )}
-          {get("providers.lmstudio.default", false) === true && (
+          {get<unknown>("providers.lmstudio.default", false) === true && (
             <Badge token="var(--cc-accent)">Default</Badge>
           )}
           <Badge>{modelCountText(healthFor(lmStudio))}</Badge>

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Shell-level tests for the Settings section: the SettingsView frame, the
  * SettingsNav item contract (ids are deep-link values — a rename is a breaking
@@ -8,7 +7,9 @@
  * SettingsView's `providersPage` seam — these tests deliberately cover only
  * shell + nav + hook behaviour.
  */
+import type { MockBag } from "./helpers/mockTypes";
 import React from "react";
+import type { SettingsGet } from "../components/settings/SettingsNav";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
@@ -36,7 +37,7 @@ const SETTINGS_PATH = "C:\\Users\\someone\\AppData\\Roaming\\claude-cockpit\\set
 // SettingsView's `providersPage` test seam. It asserts the exact prop contract
 // the real page will consume.
 // Variant that can dirty a field, to exercise the Discard / Save affordances.
-const DirtyingStub = ({ get, setField }) => (
+const DirtyingStub = ({ get, setField }: { get: SettingsGet; setField: (p: string, v: unknown) => void }) => (
   <div data-testid="providers-page">
     <button onClick={() => setField("providers.lmstudio.base_url", "http://127.0.0.1:9999")}>
       dirty it
@@ -45,7 +46,7 @@ const DirtyingStub = ({ get, setField }) => (
   </div>
 );
 
-const ProvidersStub = ({ get, setField, isDirty }) => (
+const ProvidersStub = ({ get, setField, isDirty }: { get?: unknown; setField?: unknown; isDirty?: unknown }) => (
   <div data-testid="providers-page">
     providers page
     {typeof get === "function" && typeof setField === "function" && typeof isDirty === "function"
@@ -69,7 +70,7 @@ const BASE_SETTINGS = {
   system: { keybindings: { "palette.open": "Ctrl+K", "pane.next": "Ctrl+]" } },
 };
 
-function jsonRes(body, ok = true, status = 200) {
+function jsonRes(body: unknown, ok = true, status = 200) {
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
@@ -85,7 +86,7 @@ beforeEach(() => {
       return jsonRes({ ok: true, path: SETTINGS_PATH });
     }
     return jsonRes({}, false, 404);
-  });
+  }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -268,7 +269,7 @@ describe("SettingsView — page frame", () => {
         return jsonRes({ error: "base_url must be http or https" }, false, 400);
       }
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
 
     const Harness = () => {
       const s = useSettings();
@@ -296,7 +297,7 @@ describe("useSettings — dotted-path helpers and minimal patch", () => {
     expect(getIn(BASE_SETTINGS, "providers.lmstudio.base_url")).toBe("http://127.0.0.1:1234");
     expect(getIn(BASE_SETTINGS, "providers.nope.base_url", "fb")).toBe("fb");
     const next = setIn(BASE_SETTINGS, "providers.lmstudio.enabled", false);
-    expect(next.providers.lmstudio.enabled).toBe(false);
+    expect((next as MockBag).providers.lmstudio.enabled).toBe(false);
     expect(BASE_SETTINGS.providers.lmstudio.enabled).toBe(true); // original untouched
   });
 
@@ -304,7 +305,7 @@ describe("useSettings — dotted-path helpers and minimal patch", () => {
     const draft = setIn(BASE_SETTINGS, "providers.vllm.base_url", "http://127.0.0.1:9000");
     const patch = buildPatch(draft, new Set(["providers.vllm.base_url"]));
     expect(patch).toEqual({ providers: { vllm: { base_url: "http://127.0.0.1:9000" } } });
-    expect(patch.providers.lmstudio).toBeUndefined();
+    expect((patch as MockBag).providers.lmstudio).toBeUndefined();
     expect(patch.general).toBeUndefined();
   });
 
@@ -336,14 +337,14 @@ describe("useSettings — dotted-path helpers and minimal patch", () => {
     fireEvent.click(screen.getByText("go"));
     await waitFor(() => expect(screen.getByTestId("dirty")).toHaveTextContent("false"));
 
-    const putCall = globalThis.fetch.mock.calls.find((c) => c[1]?.method === "PUT");
-    expect(JSON.parse(putCall[1].body)).toEqual({ general: { workspace_root: "D:\\Work" } });
+    const putCall = vi.mocked(globalThis.fetch).mock.calls.find((c) => c[1]?.method === "PUT");
+    expect(JSON.parse(putCall![1]!.body as string)).toEqual({ general: { workspace_root: "D:\\Work" } });
   });
 
   it("does not poll — settings are fetched exactly once", async () => {
     render(<SettingsView section="diagnostics" onSelectSection={() => {}} />);
     await waitFor(() => expect(screen.getByTitle(SETTINGS_PATH)).toBeInTheDocument());
-    const gets = globalThis.fetch.mock.calls.filter((c) => c[0] === "/api/settings" && !c[1]);
+    const gets = vi.mocked(globalThis.fetch).mock.calls.filter((c) => c[0] === "/api/settings" && !c[1]);
     expect(gets).toHaveLength(1);
   });
 });
@@ -380,10 +381,10 @@ describe("useSettings — whole-dict leaves are never sent as partials", () => {
       appearance: { token_overrides: { "--cc-bg": "#123456", "--cc-accent": "#4ea1e8" } },
     });
     // The sibling survives — this is the exact regression being guarded.
-    expect(patch.appearance.token_overrides["--cc-accent"]).toBe("#4ea1e8");
+    expect((patch as MockBag).appearance.token_overrides["--cc-accent"]).toBe("#4ea1e8");
     // And unrelated sections are still not shipped.
-    expect(patch.appearance.theme).toBeUndefined();
-    expect(patch.providers).toBeUndefined();
+    expect((patch as MockBag).appearance.theme).toBeUndefined();
+    expect((patch as MockBag).providers).toBeUndefined();
   });
 
   it("two overrides edited collapse into ONE token_overrides entry", () => {
@@ -399,7 +400,7 @@ describe("useSettings — whole-dict leaves are never sent as partials", () => {
     expect(patch).toEqual({
       appearance: { token_overrides: { "--cc-bg": "#111111", "--cc-accent": "#222222" } },
     });
-    expect(Object.keys(patch.appearance)).toEqual(["token_overrides"]);
+    expect(Object.keys((patch as MockBag).appearance)).toEqual(["token_overrides"]);
   });
 
   it("deleteIn actually removes a key from the PUT body (Reset this override)", () => {
@@ -407,7 +408,7 @@ describe("useSettings — whole-dict leaves are never sent as partials", () => {
     expect(BASE_SETTINGS.appearance.token_overrides["--cc-bg"]).toBe("#101010"); // original intact
     const patch = buildPatch(draft, new Set(["appearance.token_overrides.--cc-bg"]));
     expect(patch).toEqual({ appearance: { token_overrides: { "--cc-accent": "#4ea1e8" } } });
-    expect("--cc-bg" in patch.appearance.token_overrides).toBe(false);
+    expect("--cc-bg" in (patch as MockBag).appearance.token_overrides).toBe(false);
   });
 
   it("clearing every override sends an empty map, not a missing key", () => {
@@ -448,7 +449,7 @@ describe("useSettings — whole-dict leaves are never sent as partials", () => {
     const draft = setIn(BASE_SETTINGS, "system.keybindings", nextMap);
     const patch = buildPatch(draft, new Set(["system.keybindings"]));
     expect(patch).toEqual({ system: { keybindings: { "palette.open": "Ctrl+P" } } });
-    expect("pane.next" in patch.system.keybindings).toBe(false);
+    expect("pane.next" in (patch as MockBag).system.keybindings).toBe(false);
   });
 
   it("isDirty(prefix) is true when any leaf beneath it is dirty", async () => {
@@ -507,8 +508,8 @@ describe("useSettings — whole-dict leaves are never sent as partials", () => {
     fireEvent.click(screen.getByText("go"));
     await waitFor(() => expect(screen.getByTestId("dirty")).toHaveTextContent("false"));
 
-    const putCall = globalThis.fetch.mock.calls.find((c) => c[1]?.method === "PUT");
-    expect(JSON.parse(putCall[1].body)).toEqual({
+    const putCall = vi.mocked(globalThis.fetch).mock.calls.find((c) => c[1]?.method === "PUT");
+    expect(JSON.parse(putCall![1]!.body as string)).toEqual({
       appearance: { token_overrides: { "--cc-bg": "#0a0a0a" } },
     });
   });

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for TopBar's local-model group gating (see task brief: wire the
  * local-model picker to the local launch path).
@@ -16,7 +15,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 import { ModelCatalogContext, FALLBACK_MODEL_GROUPS } from "../modelCatalog.ts";
 
 const LOCAL_GROUP = {
@@ -40,15 +40,15 @@ const CATALOG_WITH_LOCAL = {
   source: "live",
 };
 
-function jsonResponse(body, ok = true) {
+function jsonResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
 }
 
-function renderTopBar({ model = "sonnet", setModel = vi.fn(), localLaunchEnabled = false } = {}) {
+function renderTopBar({ model = "sonnet", setModel = vi.fn(), localLaunchEnabled = false }: { model?: string; setModel?: ReturnType<typeof vi.fn>; localLaunchEnabled?: boolean } = {}) {
   render(
     <ThemeProvider>
       <ModelCatalogContext.Provider value={CATALOG_WITH_LOCAL}>
-        <TopBar
+        <PartialTopBar
           model={model}
           setModel={setModel}
           permissionMode="default"
@@ -75,7 +75,7 @@ afterEach(() => {
 
 describe("TopBar — local model group gating", () => {
   it("disables local entries when localLaunchEnabled is false", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null })) as unknown as typeof fetch;
     const { setModel } = renderTopBar({ localLaunchEnabled: false });
 
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
@@ -92,7 +92,7 @@ describe("TopBar — local model group gating", () => {
   });
 
   it("makes local entries selectable when localLaunchEnabled is true", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false, source: null, masked: null })) as unknown as typeof fetch;
     const { setModel } = renderTopBar({ localLaunchEnabled: true });
 
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));

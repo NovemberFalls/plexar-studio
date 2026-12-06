@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Phase 5 theming core — per-token `--cc-*` overrides and named user palettes.
  *
@@ -21,7 +20,7 @@ import {
 import { ThemeProvider, useTheme, useThemeSafe, TOKEN_COMMIT_MS } from "../hooks/useTheme.tsx";
 
 const theme = THEMES[DEFAULT_THEME_ID];
-const styleOf = (name) => document.documentElement.style.getPropertyValue(name);
+const styleOf = (name: string) => document.documentElement.style.getPropertyValue(name);
 
 function clearRootStyle() {
   document.documentElement.setAttribute("style", "");
@@ -217,7 +216,7 @@ function settle() {
 describe("ThemeProvider token override API", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
       json: async () => ({ settings: { appearance: {} } }),
     });
@@ -240,7 +239,7 @@ describe("ThemeProvider token override API", () => {
   it("rejects unknown tokens and non-string values", () => {
     const { result } = renderTheme();
     act(() => result.current.setTokenOverride("--nope", "#123456"));
-    act(() => result.current.setTokenOverride("--cc-bg", 42));
+    act(() => result.current.setTokenOverride("--cc-bg", 42 as unknown as string));
     settle();
     expect(result.current.tokenOverrides).toEqual({});
   });
@@ -321,7 +320,7 @@ describe("ThemeProvider token override API", () => {
   it("rejects a blank palette name silently", () => {
     const { result } = renderTheme();
     act(() => result.current.savePalette("   "));
-    act(() => result.current.savePalette(null));
+    act(() => result.current.savePalette(null as unknown as string));
     expect(result.current.userPalettes).toEqual({});
   });
 
@@ -361,7 +360,7 @@ describe("ThemeProvider token override API", () => {
 
 describe("ThemeProvider server reconciliation", () => {
   it("adopts appearance.token_overrides from GET /api/settings", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
       json: async () => ({
         settings: {
@@ -381,7 +380,7 @@ describe("ThemeProvider server reconciliation", () => {
   });
 
   it("keeps the mirror painted when the settings fetch rejects", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("offline"));
     saveTokenOverrides({ "--cc-bg": "#0f0f0f" });
     const { result } = renderTheme();
     await waitFor(() => expect(styleOf("--cc-bg")).toBe("#0f0f0f"));
@@ -389,7 +388,7 @@ describe("ThemeProvider server reconciliation", () => {
   });
 
   it("keeps the mirror painted on a non-ok response", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, json: async () => ({}) });
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, json: async () => ({}) });
     saveTokenOverrides({ "--cc-bg": "#0f0f0f" });
     const { result } = renderTheme();
     await waitFor(() => expect(styleOf("--cc-bg")).toBe("#0f0f0f"));
@@ -397,7 +396,7 @@ describe("ThemeProvider server reconciliation", () => {
   });
 
   it("keeps the mirror painted when the response body is junk", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
       json: async () => "not an object",
     });
@@ -413,7 +412,7 @@ describe("ThemeProvider server reconciliation", () => {
 describe("setTokenOverride coalescing", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
       json: async () => ({ settings: { appearance: {} } }),
     });
@@ -502,7 +501,7 @@ describe("setTokenOverride coalescing", () => {
 
 // ── Cross-document sync (popouts) ───────────────────────────────────────────
 
-function fireStorage(key, newValue) {
+function fireStorage(key: string | null, newValue: string | null) {
   act(() => {
     window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
   });
@@ -510,7 +509,7 @@ function fireStorage(key, newValue) {
 
 describe("cross-document storage sync", () => {
   beforeEach(() => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
       json: async () => ({ settings: { appearance: {} } }),
     });
@@ -609,8 +608,9 @@ describe("useThemeSafe", () => {
       "setTokenOverride", "clearTokenOverride", "resetTokenOverrides",
       "savePalette", "applyPalette", "deletePalette", "adoptServerTheme",
     ]) {
-      expect(typeof ctx[fn]).toBe("function");
-      expect(() => ctx[fn]("x", "y")).not.toThrow();
+      const method = (ctx as unknown as Record<string, (...a: unknown[]) => unknown>)[fn];
+      expect(typeof method).toBe("function");
+      expect(() => method("x", "y")).not.toThrow();
     }
   });
 });
@@ -626,11 +626,11 @@ describe("useThemeSafe", () => {
  */
 describe("clearTokenOverride / resetTokenOverrides persistence", () => {
   /** Fetch mock that answers GET with `serverOverrides` and records PUT bodies. */
-  function mockSettings({ serverOverrides = {}, putOk = true, putError } = {}) {
-    const puts = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+  function mockSettings({ serverOverrides = {}, putOk = true, putError }: { serverOverrides?: Record<string, unknown>; putOk?: boolean; putError?: string } = {}) {
+    const puts: unknown[] = [];
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url, init) => {
       if (init?.method === "PUT") {
-        puts.push(JSON.parse(init.body));
+        puts.push(JSON.parse(init!.body as string));
         return putOk
           ? { ok: true, json: async () => ({ settings: {} }) }
           : { ok: false, json: async () => ({ error: putError || "nope" }) };
@@ -654,7 +654,7 @@ describe("clearTokenOverride / resetTokenOverrides persistence", () => {
     const { result } = renderTheme();
     act(() => result.current.adoptServerTheme({ tokenOverrides: seeded }));
 
-    let outcome;
+    let outcome: { ok: boolean; error?: string } | undefined;
     await act(async () => { outcome = await result.current.clearTokenOverride("--cc-accent"); });
 
     expect(outcome).toEqual({ ok: true });
@@ -679,7 +679,7 @@ describe("clearTokenOverride / resetTokenOverrides persistence", () => {
   it("does not PUT for a token that was never overridden", async () => {
     const puts = mockSettings();
     const { result } = renderTheme();
-    let outcome;
+    let outcome: { ok: boolean; error?: string } | undefined;
     await act(async () => { outcome = await result.current.clearTokenOverride("--cc-bg"); });
     expect(outcome).toEqual({ ok: true, changed: false });
     expect(puts).toHaveLength(0);
@@ -690,33 +690,33 @@ describe("clearTokenOverride / resetTokenOverrides persistence", () => {
     const { result } = renderTheme();
     act(() => result.current.adoptServerTheme({ tokenOverrides: seeded }));
 
-    let outcome;
+    let outcome: { ok: boolean; error?: string } | undefined;
     await act(async () => { outcome = await result.current.clearTokenOverride("--cc-accent"); });
 
-    expect(outcome.ok).toBe(false);
-    expect(outcome.error).toBe("settings.json is read-only");
+    expect(outcome!.ok).toBe(false);
+    expect(outcome!.error).toBe("settings.json is read-only");
     // The local clear still stands, so the picker is usable in THIS window.
     expect(result.current.tokenOverrides["--cc-accent"]).toBeUndefined();
   });
 
   it("reports a rejected PUT instead of claiming success", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    (vi.spyOn(globalThis, "fetch") as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url, init) => {
       if (init?.method === "PUT") throw new Error("offline");
       return { ok: true, json: async () => ({ settings: { appearance: {} } }) };
     });
     const { result } = renderTheme();
     act(() => result.current.adoptServerTheme({ tokenOverrides: seeded }));
 
-    let outcome;
+    let outcome: { ok: boolean; error?: string } | undefined;
     await act(async () => { outcome = await result.current.clearTokenOverride("--cc-accent"); });
-    expect(outcome.ok).toBe(false);
-    expect(outcome.error).toMatch(/could not reach/i);
+    expect(outcome!.ok).toBe(false);
+    expect(outcome!.error).toMatch(/could not reach/i);
   });
 
   /** Collects cockpit:settings-changed details for the duration of a test. */
   function captureSettingsChanged() {
-    const events = [];
-    const onEvent = (e) => events.push(e.detail);
+    const events: unknown[] = [];
+    const onEvent = (e: Event) => events.push((e as CustomEvent).detail);
     window.addEventListener("cockpit:settings-changed", onEvent);
     return {
       events,
@@ -760,7 +760,7 @@ describe("clearTokenOverride / resetTokenOverrides persistence", () => {
     first.unmount();
 
     // The server now reflects the clear — that is the whole point of the PUT.
-    const persisted = puts[puts.length - 1].appearance.token_overrides;
+    const persisted = (puts[puts.length - 1] as { appearance: { token_overrides: Record<string, unknown> } }).appearance.token_overrides;
     expect(persisted["--cc-accent"]).toBeUndefined();
 
     // Restart: a brand new provider adopting the server's CURRENT map. Before

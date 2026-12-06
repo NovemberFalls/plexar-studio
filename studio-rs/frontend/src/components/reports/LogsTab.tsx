@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Reports ▸ Logs — S26.
  *
@@ -32,6 +31,14 @@ import { Card, CardTitle, Btn, Note } from "../engine/ui.tsx";
 
 const LINES = 300;
 
+interface LogState {
+  /** undefined = not read yet, null = could not read, [] = empty file. */
+  lines: string[] | null | undefined;
+  path: string | null;
+  size: number;
+  fileLogging: boolean;
+}
+
 /** Where lines DO NOT come from. Kept from the old empty state, because the
  *  HTTP tail carries Plexar Studio's own loggers and the in-process broker but
  *  NOT vLLM, which logs inside its container. Dropping this would imply the
@@ -45,7 +52,7 @@ const NOT_IN_THIS_TAIL = [
 ];
 
 /** Colour the level token so a stack of ERROR lines is findable by eye. */
-function levelToken(line) {
+function levelToken(line: string): string {
   if (/\[(ERROR|CRITICAL)\]/.test(line)) return "var(--cc-error, #f87171)";
   if (/\[WARNING\]/.test(line)) return "var(--cc-waiting)";
   if (/\[DEBUG\]/.test(line)) return "var(--cc-muted)";
@@ -56,7 +63,7 @@ export default function LogsTab() {
   // `undefined` = not read yet, `null` = asked and could not read, [] = read and
   // the file is genuinely empty. Three states, never collapsed — an unreadable
   // log and a quiet one look identical on screen otherwise.
-  const [state, setState] = useState({ lines: undefined, path: null, size: 0, fileLogging: true });
+  const [state, setState] = useState<LogState>({ lines: undefined, path: null, size: 0, fileLogging: true });
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -67,9 +74,14 @@ export default function LogsTab() {
         setState((p) => ({ ...p, lines: null }));
         return;
       }
-      const b = await r.json();
+      const b = (await r.json()) as {
+        lines?: unknown;
+        path?: string | null;
+        size_bytes?: number;
+        file_logging?: boolean;
+      };
       setState({
-        lines: Array.isArray(b.lines) ? b.lines : null,
+        lines: Array.isArray(b.lines) ? (b.lines as string[]) : null,
         path: b.path || null,
         size: b.size_bytes || 0,
         fileLogging: b.file_logging !== false,

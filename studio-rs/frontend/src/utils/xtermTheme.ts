@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * xterm.js palette construction from Plexar Studio design tokens.
  *
@@ -13,8 +12,18 @@
  * terminal too.
  */
 import { THEMES, DEFAULT_THEME_ID } from "../themes/themeData";
+import type { Theme } from "../themes/themeData";
 
-const FALLBACK_THEME = THEMES[DEFAULT_THEME_ID];
+export type ThemeLike = Record<string, unknown>;
+export interface XtermThemeOptions {
+  accent?: string | null;
+  tokenOverrides?: Record<string, unknown> | null;
+  root?: Element | null;
+  doc?: Document | null;
+}
+export type XtermPalette = Record<string, string>;
+
+const FALLBACK_THEME: ThemeLike = THEMES[DEFAULT_THEME_ID] as unknown as ThemeLike;
 
 /** Last-resort literal, used only if the default theme itself lacks a key. */
 const HARD_FALLBACK = "#d7d6d3";
@@ -32,7 +41,7 @@ const BRIGHT_MIX = 0.22;
  * the resolved value, and silently returns the base unchanged for color forms
  * we cannot parse, so hue stays honest under every theme and every override.
  */
-export const ANSI_SLOT_TOKENS = {
+export const ANSI_SLOT_TOKENS: Record<string, [string, string]> = {
   black: ["--cc-elev", "elev"],
   red: ["--cc-error", "error"],
   green: ["--cc-ok", "ok"],
@@ -58,7 +67,7 @@ export const REQUIRED_XTERM_KEYS = [
   "brightWhite",
 ];
 
-function clampByte(n) {
+function clampByte(n: number): number {
   if (!Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(255, Math.round(n)));
 }
@@ -68,7 +77,7 @@ function clampByte(n) {
  * `rgba(...)` into `[r, g, b]`. Returns null for anything else (named colors,
  * `hsl()`, `color-mix()`, `var()`, garbage).
  */
-function parseRgb(color) {
+function parseRgb(color: unknown): number[] | null {
   if (typeof color !== "string") return null;
   const c = color.trim();
   const hex = /^#([0-9a-f]{3,8})$/i.exec(c);
@@ -100,9 +109,9 @@ function parseRgb(color) {
  * Used only when direct parsing fails (named colors, `hsl()`, `color-mix()`).
  * Returns null when there is no usable document or the browser declines.
  */
-function resolveViaDom(color, doc) {
+function resolveViaDom(color: string, doc: Document | null | undefined): number[] | null {
   if (!doc || !doc.body || typeof window === "undefined" || !window.getComputedStyle) return null;
-  let el = null;
+  let el: HTMLSpanElement | null = null;
   try {
     el = doc.createElement("span");
     el.style.display = "none";
@@ -125,7 +134,7 @@ function resolveViaDom(color, doc) {
  * other CSS color form — now reachable because users can override tokens with
  * arbitrary CSS colors.
  */
-export function withAlpha(color, alpha, doc) {
+export function withAlpha(color: string, alpha: number, doc?: Document | null): string {
   const a = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1;
   const rgb = parseRgb(color) || resolveViaDom(color, doc);
   if (!rgb) return `rgba(255, 255, 255, ${a})`;
@@ -137,7 +146,7 @@ export function withAlpha(color, alpha, doc) {
  * Returns the input untouched when the color cannot be parsed — a slightly
  * duller bright slot is strictly better than an invalid one.
  */
-export function lighten(color, amount = BRIGHT_MIX, doc) {
+export function lighten(color: string, amount: number = BRIGHT_MIX, doc?: Document | null): string {
   const a = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0;
   const rgb = parseRgb(color) || resolveViaDom(color, doc);
   if (!rgb) return color;
@@ -162,8 +171,8 @@ export function lighten(color, amount = BRIGHT_MIX, doc) {
  * @param {object} theme  a THEMES entry
  * @param {object} [options] { accent, tokenOverrides, root, doc }
  */
-export function buildXtermTheme(theme, options = {}) {
-  const t = theme && typeof theme === "object" ? theme : FALLBACK_THEME;
+export function buildXtermTheme(theme?: Theme | ThemeLike | null, options: XtermThemeOptions = {}): XtermPalette {
+  const t: ThemeLike = theme && typeof theme === "object" ? (theme as unknown as ThemeLike) : FALLBACK_THEME;
   const overrides = options.tokenOverrides && typeof options.tokenOverrides === "object"
     ? options.tokenOverrides
     : {};
@@ -171,7 +180,7 @@ export function buildXtermTheme(theme, options = {}) {
 
   const doc = options.doc || (typeof document !== "undefined" ? document : null);
   const root = options.root || (doc ? doc.documentElement : null);
-  let computed = null;
+  let computed: CSSStyleDeclaration | null = null;
   try {
     if (root && typeof window !== "undefined" && window.getComputedStyle) {
       computed = window.getComputedStyle(root);
@@ -180,9 +189,9 @@ export function buildXtermTheme(theme, options = {}) {
     computed = null;
   }
 
-  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
-  const resolve = (prop, key, altKey) => {
+  const resolve = (prop: string, key: string, altKey?: string): string => {
     const ovr = str(overrides[prop]);
     if (ovr) return ovr;
     if (prop === "--cc-accent" && accent) return accent;
@@ -208,7 +217,7 @@ export function buildXtermTheme(theme, options = {}) {
   const fg = resolve("--cc-fg", "fg");
   const accentValue = resolve("--cc-accent", "accent");
 
-  const palette = {
+  const palette: XtermPalette = {
     background: termBg,
     foreground: fg,
     cursor: accentValue,

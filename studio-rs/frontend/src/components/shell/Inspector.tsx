@@ -1,4 +1,3 @@
-// @ts-nocheck
 import {
   PanelLeft,
   FolderOpen,
@@ -8,6 +7,8 @@ import {
   GitFork,
   ExternalLink,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 // sessionVocabulary.js is the single source for the permission-mode and effort
 // vocabularies. Imported rather than re-declared so adding a level in one place
 // cannot leave this panel offering a different set — this panel drives LIVE
@@ -20,7 +21,7 @@ import {
 } from "../../sessionVocabulary";
 
 /** Map a session's activity state/status to a --cc-* state color token (mirrors Sidebar.jsx STATE_COLOR). */
-const STATE_COLOR = {
+const STATE_COLOR: Record<string, string> = {
   busy: "var(--cc-working)",
   working: "var(--cc-working)",
   thinking: "var(--cc-thinking)",
@@ -31,12 +32,12 @@ const STATE_COLOR = {
   starting: "var(--cc-muted)",
   history: "var(--cc-muted)",
 };
-function getStateColor(state) {
-  return STATE_COLOR[state] || STATE_COLOR.idle;
+function getStateColor(state: string | undefined): string {
+  return (state ? STATE_COLOR[state] : undefined) || STATE_COLOR.idle;
 }
 
 /** Format a token/usage number honestly — never render a misleading 0 for a missing value. */
-function fmtCount(n) {
+function fmtCount(n: unknown): string {
   if (n === null || n === undefined) return "n/a";
   if (typeof n !== "number" || Number.isNaN(n)) return "n/a";
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -44,13 +45,13 @@ function fmtCount(n) {
   return `${n}`;
 }
 
-function fmtCost(n) {
+function fmtCost(n: unknown): string {
   if (n === null || n === undefined || typeof n !== "number" || Number.isNaN(n)) return "n/a";
   return `$${n.toFixed(2)}`;
 }
 
 /** 9px/700 uppercase section label used throughout the Inspector. */
-function SectionLabel({ children }) {
+function SectionLabel({ children }: { children?: ReactNode }) {
   return (
     <div
       className="text-[9px] font-bold uppercase"
@@ -62,7 +63,14 @@ function SectionLabel({ children }) {
 }
 
 /** A single labelled 26px select used in the "This session" 2x2 grid. */
-function OverrideSelect({ label, value, options, onChange }) {
+interface SelectOption { value: string; label: string }
+
+function OverrideSelect({ label, value, options, onChange }: {
+  label: string;
+  value?: string | null;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+}) {
   return (
     <label className="flex flex-col gap-0.5" style={{ minWidth: 0 }}>
       <span className="sr-only">{label}</span>
@@ -91,7 +99,13 @@ function OverrideSelect({ label, value, options, onChange }) {
 }
 
 /** Small pill-style action button used in the bottom 2x2 action grid. */
-function ActionButton({ icon: Icon, label, onClick, danger, disabled }) {
+function ActionButton({ icon: Icon, label, onClick, danger, disabled }: {
+  icon?: LucideIcon;
+  label: string;
+  onClick?: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -117,17 +131,29 @@ function ActionButton({ icon: Icon, label, onClick, danger, disabled }) {
   );
 }
 
-const BRIDGE_ROLE_LABEL = {
+const BRIDGE_ROLE_LABEL: Record<string, string> = {
   sender: "BRIDGE SENDER",
   receiver: "BRIDGE RECEIVER",
 };
 
 /** Bridge card, red per design handoff tokens. */
-function BridgeCard({ bridge, onEndBridge, onOpenTranscript }) {
+export interface InspectorBridge {
+  role?: string;
+  peerName?: string | null;
+  turn?: number | null;
+  maxTurns?: number | null;
+  [extra: string]: unknown;
+}
+
+function BridgeCard({ bridge, onEndBridge, onOpenTranscript }: {
+  bridge: InspectorBridge;
+  onEndBridge?: () => void;
+  onOpenTranscript?: (() => void) | null;
+}) {
   const accent = "#ff0033";
   const border = "rgba(255,0,51,.4)";
   const bg = "rgba(255,0,51,.08)";
-  const roleLabel = BRIDGE_ROLE_LABEL[bridge.role] || "BRIDGE";
+  const roleLabel = (bridge.role ? BRIDGE_ROLE_LABEL[bridge.role] : undefined) || "BRIDGE";
 
   return (
     <div
@@ -154,7 +180,7 @@ function BridgeCard({ bridge, onEndBridge, onOpenTranscript }) {
       <div className="flex gap-1.5">
         <button
           type="button"
-          onClick={onOpenTranscript}
+          onClick={onOpenTranscript ?? undefined}
           title="Open transcript"
           aria-label="Open transcript"
           className="flex-1 text-[10px] font-semibold rounded transition-colors hover-bg-elevated"
@@ -193,7 +219,11 @@ function BridgeCard({ bridge, onEndBridge, onOpenTranscript }) {
  *      stays a dash with "not reported by the session".
  *   3. a percentage is known — render it, colored by threshold.
  */
-function ContextRing({ contextUsed, contextMax, hasTurns }) {
+function ContextRing({ contextUsed, contextMax, hasTurns }: {
+  contextUsed: number | null;
+  contextMax: number | null;
+  hasTurns?: boolean;
+}) {
   const havePct = typeof contextUsed === "number" && typeof contextMax === "number" && contextMax > 0;
   const noTurns = !havePct && hasTurns === false;
   const pct = havePct ? Math.min(100, Math.max(0, (contextUsed / contextMax) * 100)) : noTurns ? 0 : null;
@@ -242,7 +272,7 @@ function ContextRing({ contextUsed, contextMax, hasTurns }) {
   );
 }
 
-function UsageRow({ label, value }) {
+function UsageRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-center justify-between text-[10px]" style={{ padding: "3px 0" }}>
       <span style={{ color: "var(--cc-dim)" }}>{label}</span>
@@ -255,13 +285,21 @@ function UsageRow({ label, value }) {
 // "in_progress" plus a SEPARATE is_error boolean (see CLAUDE.md's Workflow
 // Status Panel section and WorkflowsPanel.jsx). Error color is driven by
 // is_error, not by a nonexistent status value.
-const WORKFLOW_STATUS_COLOR = {
+const WORKFLOW_STATUS_COLOR: Record<string, string> = {
   in_progress: "var(--cc-accent)",
   completed: "var(--cc-ok)",
 };
 
-function WorkflowRow({ item }) {
-  const color = item.is_error ? "var(--cc-error)" : WORKFLOW_STATUS_COLOR[item.status] || "var(--cc-muted)";
+export interface InspectorWorkflow {
+  tool_id: string;
+  name?: string;
+  status?: string;
+  is_error?: boolean;
+  [extra: string]: unknown;
+}
+
+function WorkflowRow({ item }: { item: InspectorWorkflow }) {
+  const color = item.is_error ? "var(--cc-error)" : (item.status ? WORKFLOW_STATUS_COLOR[item.status] : undefined) || "var(--cc-muted)";
   return (
     <div className="flex items-center gap-2 text-[11px]" style={{ padding: "4px 0" }}>
       <span
@@ -309,7 +347,7 @@ const PERMISSION_OPTIONS = PERMISSION_MODES.map(({ id, label }) => ({ value: id,
  */
 const EFFORT_OPTIONS = SHARED_EFFORT_OPTIONS.map(({ id, label }) => ({ value: id, label }));
 
-const FAST_OPTIONS = [
+const FAST_OPTIONS: SelectOption[] = [
   { value: "off", label: "Fast off" },
   { value: "on", label: "Fast on" },
 ];
@@ -321,6 +359,61 @@ const FAST_OPTIONS = [
  *
  * Purely presentational — all state and side effects are owned by App.jsx.
  */
+export interface InspectorGit {
+  branch?: string | null;
+  dirty?: boolean;
+  changedCount?: number | null;
+  [extra: string]: unknown;
+}
+
+export interface InspectorUsage {
+  contextUsed?: number | null;
+  contextMax?: number | null;
+  hasTurns?: boolean;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  cacheRead?: number | null;
+  cacheWrite?: number | null;
+  costUsd?: number | null;
+  [extra: string]: unknown;
+}
+
+export interface InspectorOverrides {
+  model?: string;
+  permissionMode?: string;
+  effort?: string;
+  fast?: boolean;
+}
+
+export type InspectorOverrideKey = "model" | "permissionMode" | "effort" | "fast";
+
+export interface InspectorSession {
+  id: string | number;
+  name?: string;
+  workdir?: string;
+  status?: string;
+  harness?: string;
+  [extra: string]: unknown;
+}
+
+interface InspectorProps {
+  session: InspectorSession | null;
+  git?: InspectorGit | null;
+  usage?: InspectorUsage | null;
+  bridge?: InspectorBridge | null;
+  workflows?: InspectorWorkflow[] | null;
+  overrides?: InspectorOverrides | null;
+  onOverrideChange?: (key: InspectorOverrideKey, value: string | boolean) => void;
+  modelOptions?: SelectOption[] | null;
+  onInterrupt?: () => void;
+  onFork?: () => void;
+  onBridge?: () => void;
+  onPopOut?: () => void;
+  onEndBridge?: () => void;
+  onOpenTranscript?: (() => void) | null;
+  onCollapse?: () => void;
+}
+
 export default function Inspector({
   session,
   git,
@@ -337,10 +430,10 @@ export default function Inspector({
   onEndBridge,
   onOpenTranscript,
   onCollapse,
-}) {
+}: InspectorProps) {
   const wf = Array.isArray(workflows) ? workflows : [];
   const isPlexarHarness = session?.harness === "plexar-harness";
-  const safeOverrides = overrides || {};
+  const safeOverrides: InspectorOverrides = overrides || {};
   const safeModelOptions = Array.isArray(modelOptions) && modelOptions.length > 0
     ? modelOptions
     : [{ value: safeOverrides.model || "", label: safeOverrides.model || "default" }];

@@ -1,5 +1,11 @@
-// @ts-nocheck
 import { useEffect, useRef, useCallback, useState, forwardRef, useImperativeHandle } from "react";
+import type { ReactNode } from "react";
+import type { ITheme } from "@xterm/xterm";
+import type { Theme } from "../themes/themeData";
+import type { SessionRecord } from "../types/api";
+import type { WorkflowSummaryRow } from "./WorkflowsPanel";
+import type { ToastType } from "./Toast";
+import type { Dims } from "../utils/terminalFit";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -32,10 +38,19 @@ import "@xterm/xterm/css/xterm.css";
  * the panes stayed black whatever the slider said. The `term-see-through`
  * class on the container (index.css) clears xterm's own backgrounds.
  */
-function buildPaneXtermTheme({ theme, accent, tokenOverrides, backgroundActive }) {
+interface PaneThemeInputs {
+  theme: Theme;
+  accent: string | null;
+  tokenOverrides: Record<string, unknown> | null;
+  backgroundActive?: boolean;
+  backgroundPaneOpacity?: number;
+}
+
+function buildPaneXtermTheme({ theme, accent, tokenOverrides, backgroundActive }: PaneThemeInputs): ITheme {
   const base = buildXtermTheme(theme, { accent, tokenOverrides });
   if (!backgroundActive) return base;
-  const solid = (tokenOverrides && tokenOverrides["--cc-term"]) || theme?.term || theme?.bg;
+  const themeRec = theme as unknown as Record<string, string | undefined> | null | undefined;
+  const solid = ((tokenOverrides && tokenOverrides["--cc-term"]) as string | undefined) || themeRec?.term || themeRec?.bg;
   if (!solid) return base;
   return {
     ...base,
@@ -44,7 +59,47 @@ function buildPaneXtermTheme({ theme, accent, tokenOverrides, backgroundActive }
   };
 }
 
-const TerminalPane = forwardRef(function TerminalPane({
+/** Live usage summary for one session (the part the header reads). */
+export interface PaneUsage {
+  total_tokens?: number;
+  est_cost_usd?: number;
+  effort?: string | null;
+  tokensPerSec?: number;
+  [extra: string]: unknown;
+}
+
+export interface PaneWorkflowSummary {
+  count: number;
+  inProgressCount: number;
+  items: WorkflowSummaryRow[];
+}
+
+export interface TerminalPaneHandle {
+  focus: () => void;
+  paste: (text: string) => void;
+  interrupt: () => boolean;
+}
+
+export interface TerminalPaneProps {
+  session: SessionRecord;
+  onClose?: () => void;
+  onHide?: () => void;
+  paneIndex: number;
+  onSwap?: (fromIndex: number, toIndex: number) => void;
+  onDragSourceChange?: (paneIndex: number | null) => void;
+  onMakeFeatured?: () => void;
+  terminalZoom?: number;
+  toast?: (message: ReactNode, type?: ToastType) => void;
+  onFork?: () => void;
+  onOpenBridge?: () => void;
+  onPopout?: (session: SessionRecord) => void;
+  workflowSummary?: PaneWorkflowSummary | null;
+  onRenameSession?: (newName: string, syncClaude: boolean) => Promise<void>;
+  usage?: PaneUsage | null;
+  taskDone?: boolean;
+}
+
+const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function TerminalPane({
   session,       // { id, name, terminalId, model, status, activityState }
   onClose,       // () => void -- ENDS the session (kills the terminal; Undo toast follows)
   onHide,        // () => void | undefined -- takes the pane off the grid, session keeps running
@@ -62,16 +117,16 @@ const TerminalPane = forwardRef(function TerminalPane({
   usage,           // { total_tokens, est_cost_usd, effort, tokensPerSec } | null | undefined — live usage summary for this session
   taskDone = false, // boolean — a Plexar-Framework task named this pane's session_id in a done/failed/abandoned event; App.jsx clears it on focus
 }, ref) {
-  const termRef = useRef(null);       // DOM ref
-  const xtermRef = useRef(null);      // Terminal instance
-  const fitRef = useRef(null);        // FitAddon instance
-  const canvasAddonRef = useRef(null); // CanvasAddon instance (for explicit pre-dispose)
-  const wsRef = useRef(null);         // WebSocket
-  const connectedTerminalIdRef = useRef(null);
+  const termRef = useRef<HTMLDivElement | null>(null);       // DOM ref
+  const xtermRef = useRef<Terminal | null>(null);      // Terminal instance
+  const fitRef = useRef<FitAddon | null>(null);        // FitAddon instance
+  const canvasAddonRef = useRef<CanvasAddon | null>(null); // CanvasAddon instance (for explicit pre-dispose)
+  const wsRef = useRef<WebSocket | null>(null);         // WebSocket
+  const connectedTerminalIdRef = useRef<string | null>(null);
   const replayCursorRef = useRef(createReplayCursor());
-  const [historyWarning, setHistoryWarning] = useState(null);
-  const [showTranscript, setShowTranscript] = useState(false);
-  const [transcriptStatusHost, setTranscriptStatusHost] = useState(null);
+  const [historyWarning, setHistoryWarning] = useState<string | null>(null);
+  const [showTranscript, setShowTranscript] = useState<boolean | string>(false);
+  const [transcriptStatusHost, setTranscriptStatusHost] = useState<HTMLDivElement | null>(null);
   const transcriptOpenRef = useRef(false);
   transcriptOpenRef.current = Boolean(showTranscript);
   const codexRef = useRef(false);
@@ -87,26 +142,26 @@ const TerminalPane = forwardRef(function TerminalPane({
   const socketPath = sessionSocketPath(session);
   const socketPathRef = useRef(socketPath);
   socketPathRef.current = socketPath;
-  const resizeObserver = useRef(null);
-  const lastSentDimsRef = useRef(null); // { cols, rows } last successfully sent to the backend — dedupes redundant resize sends
+  const resizeObserver = useRef<ResizeObserver | null>(null);
+  const lastSentDimsRef = useRef<Dims | null>(null); // { cols, rows } last successfully sent to the backend — dedupes redundant resize sends
   // One PTY can be shown by several panes (this machine's and a peer's). Every
   // xterm must carry the PTY's cols/rows, so when the server announces a size
   // another pane set, this pane FOLLOWS it: layout fits stop until the user acts
   // on this pane (click, focus, key), which claims the size back.
   const followerRef = useRef(false);
-  const claimedDimsRef = useRef(null); // the size THIS pane last asked for
+  const claimedDimsRef = useRef<Dims | null>(null); // the size THIS pane last asked for
   const [foreignSize, setForeignSize] = useState(false);
-  const reconnectTimer = useRef(null);
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttempts = useRef(0);
   // Sticky: once the server has told us this origin is not allowed, reconnecting
   // cannot fix it. Without this the pane retries forever under a message claiming
   // the backend is down — a false statement about the machine's state.
   const originRefused = useRef(false);
   const pendingDataRef = useRef("");  // Batched WS data for xterm
-  const writeRafRef = useRef(null);   // rAF handle for batched writes
+  const writeRafRef = useRef<number | null>(null);   // rAF handle for batched writes
   // Hides the pane while a full history replay is buffered, then shows it already
   // at the bottom (see createReplayHold). Built lazily; it only reads refs.
-  const replayHoldRef = useRef(null);
+  const replayHoldRef = useRef<ReturnType<typeof createReplayHold> | null>(null);
   if (!replayHoldRef.current) {
     replayHoldRef.current = createReplayHold({
       hide: () => { if (termRef.current) termRef.current.style.visibility = "hidden"; },
@@ -122,7 +177,7 @@ const TerminalPane = forwardRef(function TerminalPane({
       scrollToBottom: () => { xtermRef.current?.scrollToBottom(); },
     });
   }
-  const searchRef = useRef(null);       // SearchAddon instance
+  const searchRef = useRef<SearchAddon | null>(null);       // SearchAddon instance
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [workflowsOpen, setWorkflowsOpen] = useState(false);
@@ -130,14 +185,14 @@ const TerminalPane = forwardRef(function TerminalPane({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [renameSyncClaude, setRenameSyncClaude] = useState(true);
-  const searchInputRef = useRef(null);
-  const renameInputRef = useRef(null);
-  const actionsMenuBtnRef = useRef(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const actionsMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const { theme, accent, tokenOverrides, backgroundActive = false, backgroundPaneOpacity = 1 } = useTheme();
 
   // Latest theme inputs, readable from the mount-only terminal-construction
   // effect without adding them to its dep list.
-  const xtermThemeInputsRef = useRef({ theme, accent, tokenOverrides });
+  const xtermThemeInputsRef = useRef<PaneThemeInputs>({ theme, accent, tokenOverrides });
   xtermThemeInputsRef.current = { theme, accent, tokenOverrides, backgroundActive, backgroundPaneOpacity };
 
   // Long OpenRouter slugs (e.g. "deepseek/deepseek-v4-pro") would overflow the
@@ -147,7 +202,7 @@ const TerminalPane = forwardRef(function TerminalPane({
   const modelLabel = modelList.find((m) => m.id === session.model)?.label || harnessModelServedName(session.model);
 
   // Compact number formatter for header usage stats: 1.2M / 45.3k / 812
-  const fmtTokens = useCallback((n) => {
+  const fmtTokens = useCallback((n: number | null | undefined) => {
     if (n == null || Number.isNaN(n)) return "0";
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
@@ -159,7 +214,7 @@ const TerminalPane = forwardRef(function TerminalPane({
     focus: () => xtermRef.current?.focus(),
     /** Insert text as a paste (bracketed when the program asked for it), so
      *  dictation works for a paired machine's pane too. Never submits. */
-    paste: (text) => { xtermRef.current?.paste(text); },
+    paste: (text: string) => { xtermRef.current?.paste(text); },
     /** Send ESC to the PTY — what the Inspector's "Interrupt" button and the
      *  Esc shortcut both do. Goes over the SAME wsRef the keyboard uses, so it
      *  is serialized by the backend's per-session write lock like any keystroke.
@@ -224,7 +279,7 @@ const TerminalPane = forwardRef(function TerminalPane({
   // The server reports the PTY's size. Equal to ours (incl. the echo of our own
   // send): nothing. Different: adopt it without echoing it back. term.resize
   // does not change the container box, so the ResizeObserver cannot re-fire.
-  const followForeignSize = useCallback((cols, rows) => {
+  const followForeignSize = useCallback((cols: number, rows: number) => {
     const term = xtermRef.current;
     if (!term) return;
     if (term.cols === cols && term.rows === rows) return;
@@ -258,12 +313,12 @@ const TerminalPane = forwardRef(function TerminalPane({
 
   // Ref so connectWs can schedule itself recursively without a stale closure.
   // The ref is assigned immediately after the useCallback declaration below.
-  const connectWsRef = useRef(null);
+  const connectWsRef = useRef<((path: string) => void) | null>(null);
 
   // Connect terminal to PTY via WebSocket. `path` is /ws/terminal/{id} for a
   // local session or /ws/peer/{peer}/{session} for one on another machine; both
   // speak the same frames and take the same replay query.
-  const connectWs = useCallback((path) => {
+  const connectWs = useCallback((path: string) => {
     if (!xtermRef.current) return;
     if (originRefused.current) return;
 
@@ -299,25 +354,25 @@ const TerminalPane = forwardRef(function TerminalPane({
       // Batch writes: accumulate data and flush once per animation frame.
       // During heavy output, this reduces hundreds of xterm.write() calls
       // per second down to ~60 (one per frame), preventing UI freezes.
-      const enqueue = (data) => { pendingDataRef.current += data; };
+      const enqueue = (data: string) => { pendingDataRef.current += data; };
       if (!consumeReplayFrame(evt.data, replayCursorRef.current, {
         enqueue,
         warning: setHistoryWarning,
         reset: () => {
-          cancelAnimationFrame(writeRafRef.current);
+          if (writeRafRef.current !== null) cancelAnimationFrame(writeRafRef.current);
           writeRafRef.current = null;
           pendingDataRef.current = "";
           xtermRef.current?.write("\x1bc");
         },
-        begin: ({ full }) => { if (full) replayHoldRef.current.begin(); },
-        end: () => replayHoldRef.current.release(),
+        begin: ({ full }) => { if (full) replayHoldRef.current?.begin(); },
+        end: () => replayHoldRef.current?.release(),
         resize: followForeignSize,
       })) enqueue(evt.data);
       // A held replay is written once, on release, not frame by frame.
-      if (replayHoldRef.current.active) return;
+      if (replayHoldRef.current?.active) return;
       if (!writeRafRef.current) {
         writeRafRef.current = requestAnimationFrame(() => {
-          if (replayHoldRef.current.active) { writeRafRef.current = null; return; }
+          if (replayHoldRef.current?.active) { writeRafRef.current = null; return; }
           if (xtermRef.current && pendingDataRef.current) {
             xtermRef.current.write(pendingDataRef.current);
           }
@@ -330,7 +385,7 @@ const TerminalPane = forwardRef(function TerminalPane({
     ws.onclose = (evt) => {
       if (wsRef.current !== ws) return;
       // A socket that dies mid-replay must not leave the pane hidden.
-      replayHoldRef.current.release();
+      replayHoldRef.current?.release();
       // Don't reconnect if intentionally closed or terminal not found on server
       if (evt.code === 1000 || evt.code === 4004) {
         if (evt.code === 4004 && xtermRef.current) {
@@ -347,7 +402,7 @@ const TerminalPane = forwardRef(function TerminalPane({
         if (wsRef.current !== ws) return;
         if (verdict !== WS_REFUSED) return;
         originRefused.current = true;
-        clearTimeout(reconnectTimer.current);
+        if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
         xtermRef.current?.write(REFUSED_MESSAGE);
       });
 
@@ -383,7 +438,8 @@ const TerminalPane = forwardRef(function TerminalPane({
 
   // Initialize xterm.js
   useEffect(() => {
-    if (!termRef.current) return;
+    const hostEl = termRef.current;
+    if (!hostEl) return;
 
     // windowsPty MUST be present at Terminal construction time — xterm reads
     // it to configure buffer/reflow behavior and it cannot be set
@@ -396,7 +452,7 @@ const TerminalPane = forwardRef(function TerminalPane({
     let cancelled = false;
     let cleanup = () => {};
 
-    const buildTerminal = (windowsPty) => {
+    const buildTerminal = (windowsPty: ReturnType<typeof buildWindowsPtyOption>) => {
       const term = new Terminal({
         cursorBlink: true,
         cursorStyle: "bar",
@@ -420,13 +476,13 @@ const TerminalPane = forwardRef(function TerminalPane({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: uri }),
         })
-          .then((r) => { if (!r.ok) throw new Error(r.status); })
+          .then((r) => { if (!r.ok) throw new Error(String(r.status)); })
           .catch(() => window.open(uri, "_blank"));
       });
 
       term.loadAddon(fitAddon);
       term.loadAddon(webLinksAddon);
-      term.open(termRef.current);
+      term.open(hostEl);
 
       // Canvas renderer — no GPU texture atlas, so it is immune to the
       // multi-context glyph-atlas desync that corrupted WebGL output across
@@ -442,7 +498,7 @@ const TerminalPane = forwardRef(function TerminalPane({
       // Checking linkifier here (right after open()) is safe: open() sets it before
       // returning, so Canvas still loads in the normal case.
       try {
-        const core = term._core; // private but stable; same accessor CanvasAddon uses internally
+        const core = (term as unknown as { _core?: { linkifier?: unknown } })._core; // private but stable; same accessor CanvasAddon uses internally
         if (core && core.linkifier) {
           const canvas = new CanvasAddon();
           term.loadAddon(canvas);
@@ -474,12 +530,12 @@ const TerminalPane = forwardRef(function TerminalPane({
         captureTarget: () => wsRef.current?.readyState === WebSocket.OPEN
           ? { term, socket: wsRef.current, terminalId: terminalIdRef.current } : null,
         isCurrent: (target) => !cancelled && xtermRef.current === target.term
-          && wsRef.current === target.socket && target.socket.readyState === WebSocket.OPEN
+          && wsRef.current === target.socket && (target.socket as WebSocket).readyState === WebSocket.OPEN
           && terminalIdRef.current === target.terminalId,
         notify: (message, kind) => toast?.(message, kind),
       });
       const pasteHandler = clipboardPaste.paste;
-      const termEl = termRef.current;
+      const termEl = hostEl;
       const historyScroll = attachCodexHistoryScroll(term, termEl, {
         enabled: () => codexRef.current && !peerRef.current && !transcriptOpenRef.current,
         onHistory: () => setShowTranscript("scroll"),
@@ -572,7 +628,7 @@ const TerminalPane = forwardRef(function TerminalPane({
       // explicitly by the terminalZoom effect below.
       const debouncedFit = debounce(safeFit, 150);
       resizeObserver.current = new ResizeObserver(debouncedFit);
-      resizeObserver.current.observe(termRef.current);
+      resizeObserver.current.observe(hostEl);
 
       // Safety net for tab/window backgrounding: no DOM resize occurs while a
       // pane is merely occluded (minimized window, backgrounded browser tab),
@@ -601,9 +657,9 @@ const TerminalPane = forwardRef(function TerminalPane({
         termEl.removeEventListener("mousedown", handleClaim, { capture: true });
         termEl.removeEventListener("focusin", handleClaim);
         debouncedFit.cancel();
-        clearTimeout(reconnectTimer.current);
-        cancelAnimationFrame(writeRafRef.current);
-        replayHoldRef.current.cancel();
+        if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+        if (writeRafRef.current !== null) cancelAnimationFrame(writeRafRef.current);
+        replayHoldRef.current?.cancel();
         resizeObserver.current?.disconnect();
         const socket = wsRef.current;
         wsRef.current = null;
@@ -695,13 +751,13 @@ const TerminalPane = forwardRef(function TerminalPane({
       // The mount effect already connects when platform info is cached. Only a
       // genuinely different PTY should replace that socket and erase its buffer.
       // Close old connection and cancel pending reconnects
-      clearTimeout(reconnectTimer.current);
+      if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       reconnectAttempts.current = 0;
       const socket = wsRef.current;
       wsRef.current = null;
       socket?.close();
-      cancelAnimationFrame(writeRafRef.current);
-      replayHoldRef.current.cancel();
+      if (writeRafRef.current !== null) cancelAnimationFrame(writeRafRef.current);
+      replayHoldRef.current?.cancel();
       pendingDataRef.current = "";
       writeRafRef.current = null;
       replayCursorRef.current = createReplayCursor();
@@ -732,7 +788,7 @@ const TerminalPane = forwardRef(function TerminalPane({
   }, [paneIndex, safeFit]);
 
   // File drop handler — only intercept actual file drops; let pane-swap drags bubble
-  const handleDrop = useCallback(async (e) => {
+  const handleDrop = useCallback(async (e: React.DragEvent<HTMLElement>) => {
     const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return; // Not a file drop — let it propagate for pane reordering
 
@@ -762,19 +818,19 @@ const TerminalPane = forwardRef(function TerminalPane({
       if (data.paths?.length && wsRef.current?.readyState === WebSocket.OPEN) {
         // Paste file paths into the terminal (quote paths with spaces)
         const pathStr = data.paths
-          .map((p) => (p.includes(" ") ? `"${p}"` : p))
+          .map((p: string) => (p.includes(" ") ? `"${p}"` : p))
           .join(" ");
-        xtermRef.current.paste(pathStr);
+        xtermRef.current?.paste(pathStr);
         toast?.(`Dropped ${data.paths.length} file${data.paths.length > 1 ? "s" : ""}`, "success");
       } else if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
         toast?.("Session not connected — cannot drop files", "error");
       }
     } catch (err) {
-      toast?.(`Upload failed: ${err.message}`, "error");
+      toast?.(`Upload failed: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
   }, [toast]);
 
-  const handleDragOver = useCallback((e) => {
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLElement>) => {
     // Only intercept file drags — pane-swap drags must bubble to the parent wrapper
     if (!e.dataTransfer?.types?.includes("Files")) return;
     e.preventDefault();
@@ -797,7 +853,7 @@ const TerminalPane = forwardRef(function TerminalPane({
         toast?.(data.error || "Interrupt failed", "error");
       }
     } catch (err) {
-      toast?.(`Interrupt failed: ${err.message}`, "error");
+      toast?.(`Interrupt failed: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
   }, [session.terminalId, toast, isPeer]);
 
@@ -1016,7 +1072,7 @@ const TerminalPane = forwardRef(function TerminalPane({
                 {"⏶"}{fmtTokens(usage.total_tokens)}
                 {typeof usage.est_cost_usd === "number" && ` · $${usage.est_cost_usd.toFixed(2)}`}
               </span>
-              {usage.tokensPerSec > 0 && (
+              {(usage.tokensPerSec ?? 0) > 0 && (
                 <span
                   className="text-[10px] font-semibold flex-shrink-0"
                   style={{ color: "var(--cc-fn, var(--accent))" }}
@@ -1338,7 +1394,7 @@ const TerminalPane = forwardRef(function TerminalPane({
             Sized for another screen. Click to fit here.
           </button>
         )}
-        {codexRef.current && !isPeer && showTranscript && <CodexTranscript key={session.terminalId} terminalId={session.terminalId} statusHost={transcriptStatusHost} presentation={showTranscript === "scroll" ? "scroll" : "dialog"} onClose={() => { setShowTranscript(false); xtermRef.current?.focus(); }} />}
+        {codexRef.current && !isPeer && session.terminalId && showTranscript && <CodexTranscript key={session.terminalId} terminalId={session.terminalId} statusHost={transcriptStatusHost} presentation={showTranscript === "scroll" ? "scroll" : "dialog"} onClose={() => { setShowTranscript(false); xtermRef.current?.focus(); }} />}
       </div>
     </div>
   );

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * KeybindingsSettings — Settings ▸ Keybindings page, plus the shared registry.
  *
@@ -27,7 +26,7 @@ import {
 
 function makeShell() {
   return {
-    get: (path, fallback) => fallback,
+    get: (<T,>(_path: string, fallback?: T) => fallback as T),
     setField: vi.fn(),
     deleteField: vi.fn(),
     isDirty: () => false,
@@ -36,7 +35,7 @@ function makeShell() {
 
 function setup() {
   const props = makeShell();
-  render(<KeybindingsSettings {...props} />);
+  render(<KeybindingsSettings />);
   return { props };
 }
 
@@ -74,8 +73,8 @@ describe("keybindings registry", () => {
 
   it("does not claim a global Escape interrupt", () => {
     const esc = KEYBINDINGS.find((b) => b.keys === "Esc");
-    expect(esc.scope).toBe("Dialog");
-    expect(esc.note).toMatch(/does NOT interrupt/i);
+    expect(esc!.scope).toBe("Dialog");
+    expect(esc!.note).toMatch(/does NOT interrupt/i);
   });
 
   it("buckets bindings into groups and drops empty ones", () => {
@@ -120,7 +119,7 @@ describe("KeybindingsSettings", () => {
   it("renders alternate chords too", () => {
     setup();
     KEYBINDINGS.filter((b) => b.alsoKeys).forEach((b) => {
-      b.alsoKeys.forEach((alt) => {
+      b.alsoKeys!.forEach((alt) => {
         expect(screen.getByTestId(`chord-${b.id}-alt-${alt}`)).toHaveAttribute("aria-label", alt);
       });
     });
@@ -142,7 +141,7 @@ describe("KeybindingsSettings", () => {
   });
 
   it("renders no rebind inputs — not even disabled ones", () => {
-    const { container } = render(<KeybindingsSettings {...makeShell()} />);
+    const { container } = render(<KeybindingsSettings />);
     expect(container.querySelectorAll("input")).toHaveLength(0);
     expect(container.querySelectorAll("select")).toHaveLength(0);
   });

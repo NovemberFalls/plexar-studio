@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tell "the origin guard refused us" apart from "the backend is down".
  *
@@ -26,7 +25,26 @@ export const WS_BACKEND_DOWN = "down";
 export const WS_UNKNOWN = "unknown";
 
 /**
- * @returns {Promise<"refused"|"down"|"unknown">}
+ * The three verdicts {@link diagnoseSocketFailure} can return. Derived from the
+ * exported constants, so the strings and the type can never drift apart.
+ */
+export type SocketDiagnosis =
+  | typeof WS_REFUSED
+  | typeof WS_BACKEND_DOWN
+  | typeof WS_UNKNOWN;
+
+/**
+ * The minimal shape of the probe this module performs: a same-path GET of
+ * /api/version whose HTTP status is all that matters. The global `fetch`, a
+ * test double, or any fetch-like function satisfies it.
+ */
+export type VersionProbe = (
+  url: string,
+  init?: RequestInit
+) => Promise<{ status: number }>;
+
+/**
+ * @returns {Promise<SocketDiagnosis>}
  *   `refused` — the server is UP and rejecting this origin. Retrying cannot help.
  *   `down`    — nothing answered. Retrying is exactly right.
  *   `unknown` — the server answered normally, so the socket failed for some other
@@ -34,8 +52,11 @@ export const WS_UNKNOWN = "unknown";
  *               problem we did not observe is the same class of lie as the message
  *               this module exists to remove.
  */
-export async function diagnoseSocketFailure(fetchImpl) {
-  const doFetch = fetchImpl || (typeof fetch === "function" ? fetch : null);
+export async function diagnoseSocketFailure(
+  fetchImpl?: VersionProbe | null
+): Promise<SocketDiagnosis> {
+  const doFetch: VersionProbe | null =
+    fetchImpl || (typeof fetch === "function" ? fetch : null);
   if (!doFetch) return WS_UNKNOWN;
   try {
     const res = await doFetch("/api/version", { cache: "no-store" });

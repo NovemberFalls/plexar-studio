@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect, afterEach } from "vitest";
 import { buildXtermTheme, withAlpha, lighten, ANSI_SLOT_TOKENS, REQUIRED_XTERM_KEYS } from "../utils/xtermTheme";
 import { THEMES, applyThemeToDOM } from "../themes/themeData";
@@ -35,7 +34,7 @@ describe("buildXtermTheme — slot completeness (the regression guard)", () => {
 
   it("never yields undefined even for a garbage theme", () => {
     for (const bad of [null, undefined, {}, { bg: "" }, 42]) {
-      const p = buildXtermTheme(bad);
+      const p = buildXtermTheme(bad as Parameters<typeof buildXtermTheme>[0]);
       for (const key of REQUIRED_XTERM_KEYS) {
         expect(typeof p[key], `${key} for ${JSON.stringify(bad)}`).toBe("string");
         expect(p[key].length).toBeGreaterThan(0);
@@ -180,7 +179,7 @@ describe("selectionBackground / withAlpha robustness", () => {
 
   it("never emits a malformed color for exotic values", () => {
     for (const c of ["color-mix(in srgb, red 50%, blue)", "hsl(200 50% 50%)", "papayawhip", "", null, undefined, "nonsense"]) {
-      const out = withAlpha(c, 0.25);
+      const out = withAlpha(c as string, 0.25);
       expect(out).toMatch(/^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*[\d.]+\)$/);
     }
   });

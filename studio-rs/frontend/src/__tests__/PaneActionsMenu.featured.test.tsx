@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * "Make featured" row in the pane actions popover.
  *
@@ -26,10 +25,10 @@ import PaneActionsMenu from "../components/PaneActionsMenu";
 
 const session = { terminalId: "term-1", name: "Alpha", model: "sonnet" };
 
-function open(props = {}) {
+function open(props: { onClose?: () => void; onMakeFeatured?: () => void } = {}) {
   return render(
     <PaneActionsMenu
-      session={session}
+      session={session as never}
       busy={false}
       toast={vi.fn()}
       onClose={props.onClose || vi.fn()}
@@ -67,7 +66,7 @@ describe("PaneActionsMenu — Make featured", () => {
     const onMakeFeatured = vi.fn();
     render(
       <PaneActionsMenu
-        session={session}
+        session={session as never}
         busy
         toast={vi.fn()}
         onClose={vi.fn()}
@@ -78,7 +77,7 @@ describe("PaneActionsMenu — Make featured", () => {
     const row = screen.getByRole("menuitem", { name: 'Make "Alpha" the featured pane' });
     expect(row).not.toBeDisabled();
 
-    globalThis.fetch = vi.fn();
+    globalThis.fetch = vi.fn() as unknown as typeof fetch;
     fireEvent.click(row);
     expect(onMakeFeatured).toHaveBeenCalledTimes(1);
     expect(globalThis.fetch).not.toHaveBeenCalled();

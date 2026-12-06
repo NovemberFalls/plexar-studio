@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { forwardRef, useEffect, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -6,7 +5,7 @@ import "@testing-library/jest-dom";
 
 const lifecycle = vi.hoisted(() => ({ mounts: vi.fn(), unmounts: vi.fn() }));
 vi.mock("../components/TerminalPane", () => ({
-  default: forwardRef(function TerminalFixture({ session }, ref) {
+  default: forwardRef(function TerminalFixture({ session }: { session: Record<string, string> }, ref) {
     useImperativeHandle(ref, () => ({ focus: vi.fn(), fit: vi.fn() }), []);
     useEffect(() => {
       lifecycle.mounts(session.terminalId);
@@ -24,8 +23,8 @@ const sessions = [
   { name: "Alpha", workdir: "C:/Code/alpha/", model: "sonnet" },
   { name: "Beta", workdir: "C:/Code/beta", model: "sonnet" },
 ];
-let scrollPosition;
-let resizeCallbacks;
+let scrollPosition: number;
+let resizeCallbacks: Array<() => void>;
 beforeEach(() => {
   lifecycle.mounts.mockClear(); lifecycle.unmounts.mockClear();
   localStorage.clear();
@@ -34,29 +33,29 @@ beforeEach(() => {
   localStorage.setItem("cockpit-sessions", JSON.stringify(sessions));
   resizeCallbacks = [];
   vi.stubGlobal("ResizeObserver", class {
-    constructor(callback) { resizeCallbacks.push(callback); }
+    constructor(callback: () => void) { resizeCallbacks.push(callback); }
     observe() {} disconnect() {} unobserve() {}
   });
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 1; close() {} send() {} addEventListener() {} removeEventListener() {} });
-  vi.stubGlobal("fetch", vi.fn(async (url) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const body = url === "/api/terminals" ? { terminals: sessions.map((s, i) => ({ ...s, id: `term-${i}`, working_dir: s.workdir, alive: true })) }
       : { ok: true };
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
   }));
   scrollPosition = 0;
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation((function (this: HTMLElement) {
     if (this.matches("main")) return { top: 0, bottom: 500, height: 500 };
     if (this.hasAttribute("data-folder-head")) return { top: 0, bottom: 24, height: 24 };
     const terminal = this.querySelector('[data-testid^="terminal-"]');
-    const bottom = terminal?.dataset.testid === "terminal-term-0" ? 350 : 750;
+    const bottom = (terminal as HTMLElement | null)?.dataset.testid === "terminal-term-0" ? 350 : 750;
     return { top: bottom - 300 - scrollPosition, bottom: bottom - scrollPosition, height: 300 };
-  });
-  HTMLElement.prototype.scrollIntoView = vi.fn(function () {
+  }) as never);
+  HTMLElement.prototype.scrollIntoView = vi.fn(function (this: HTMLElement) {
     scrollPosition = this.dataset.folderHead?.endsWith("beta") ? 400 : 0;
-    fireEvent.scroll(this.closest("main"));
+    fireEvent.scroll(this.closest("main")!);
   });
-  if (!CSS.escape) CSS.escape = (value) => value.replace(/\\/g, "\\\\");
+  if (!CSS.escape) CSS.escape = (value: string) => value.replace(/\\/g, "\\\\");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
@@ -67,7 +66,7 @@ async function mountedApp() {
   return result;
 }
 
-function assertPreserved(node, terminalId) {
+function assertPreserved(node: unknown, terminalId: string) {
   expect(screen.getByTestId(`terminal-${terminalId}`)).toBe(node);
   expect(lifecycle.unmounts).not.toHaveBeenCalled();
 }
@@ -94,7 +93,7 @@ describe("real App scroll layout composition", () => {
     // Deliberately broken, isolated container: this is the windowing pattern
     // prohibited in the production workspace. Exercise the same identity gate
     // used above without changing a live App source file to manufacture failure.
-    const pane = <TerminalFixture session={{ terminalId: "bad" }} />;
+    const pane = <TerminalFixture session={{ terminalId: "bad" } as never} paneIndex={0} />;
     const { rerender } = render(<main>{pane}</main>);
     const before = screen.getByTestId("terminal-bad");
     rerender(<main>{null}</main>);
@@ -110,7 +109,7 @@ describe("real App scroll layout composition", () => {
     const beta = screen.getByRole("button", { name: "beta" });
     await waitFor(() => expect(alpha).toHaveAttribute("aria-current", "location"));
     scrollPosition = 400;
-    fireEvent.scroll(container.querySelector("main"));
+    fireEvent.scroll(container.querySelector("main")!);
     await waitFor(() => expect(beta).toHaveAttribute("aria-current", "location"));
     expect(alpha).not.toHaveAttribute("aria-current");
     scrollPosition = 0;

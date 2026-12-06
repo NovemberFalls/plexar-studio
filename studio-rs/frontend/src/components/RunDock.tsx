@@ -1,10 +1,20 @@
-// @ts-nocheck
 import React, { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { X } from "lucide-react";
 import {
   embedUrl, embedSessionUrl, originOf, stageLabel,
   clampDockWidth, DOCK_MIN_WIDTH, DOCK_MAX_FRACTION, DOCK_WIDTH_KEY,
 } from "../utils/orchRuns";
+import type { OrchRun } from "../utils/orchRuns";
+
+interface RunDockProps {
+  base: string | null | undefined;
+  runId?: string | null;
+  run?: OrchRun | null;
+  sessionId?: string | null;
+  sessionName?: string | null;
+  onClose: () => void;
+}
 
 /**
  * The framework's live picture of one run, docked on the right of the sessions
@@ -18,28 +28,28 @@ import {
  * the next one when it starts, which is what the top bar toggle opens when no run
  * was picked from the Orchestrators list.
  */
-export default function RunDock({ base, runId, run, sessionId = null, sessionName = null, onClose }) {
-  const frameRef = useRef(null);
-  const origin = originOf(base);
+export default function RunDock({ base, runId, run, sessionId = null, sessionName = null, onClose }: RunDockProps) {
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const origin = originOf(base ?? "");
   const [readyN, setReadyN] = useState(0);
-  const [embedStage, setEmbedStage] = useState(null); // { run, stage }
+  const [embedStage, setEmbedStage] = useState<{ run: string; stage: string } | null>(null);
 
   // Frame URL: fixed at the run shown when `base` last changed, so a run change
   // never alters src (the postMessage below carries it).
   const [ready, setReady] = useState(false);
-  const [frame, setFrame] = useState({ base, run: runId, session: sessionId });
+  const [frame, setFrame] = useState<{ base: RunDockProps["base"]; run: string | null | undefined; session: string | null }>({ base, run: runId, session: sessionId });
   if (frame.base !== base) {
     setFrame({ base, run: runId, session: sessionId });
     setReady(false);
   }
   const hasTarget = Boolean(frame.run || frame.session);
   const src = !base || !hasTarget ? null
-    : frame.run ? embedUrl(base, frame.run) : embedSessionUrl(base, frame.session);
+    : frame.run ? embedUrl(base, frame.run) : embedSessionUrl(base, frame.session ?? "");
   // The frame only exists once there is something to show; adopt the first target.
   if (!hasTarget && (runId || sessionId)) setFrame({ base, run: runId, session: sessionId });
 
   useEffect(() => {
-    const onMessage = (event) => {
+    const onMessage = (event: MessageEvent) => {
       if (!origin || event.origin !== origin) return;
       const win = frameRef.current?.contentWindow;
       if (!win || event.source !== win) return;
@@ -65,7 +75,7 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
   }, [ready, readyN, runId, sessionId, origin]);
 
   // Keep the last open reading so a run that closes still names its task and stage.
-  const [last, setLast] = useState(run);
+  const [last, setLast] = useState<OrchRun | null | undefined>(run);
   if (run && last !== run) setLast(run);
   const shown = run || (last?.run_id === runId ? last : null);
   const following = !runId;
@@ -76,8 +86,8 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
 
   // Width: the default 42% until the user drags the left edge, then their pixel
   // width, remembered. Owner QA, 2.1.62: "I cannot resize it".
-  const dockRef = useRef(null);
-  const [width, setWidth] = useState(() => {
+  const dockRef = useRef<HTMLElement | null>(null);
+  const [width, setWidth] = useState<number | null>(() => {
     try {
       const stored = Number(localStorage.getItem(DOCK_WIDTH_KEY));
       return Number.isFinite(stored) && stored >= DOCK_MIN_WIDTH ? stored : null;
@@ -85,7 +95,7 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
   });
   const [dragging, setDragging] = useState(false);
   const rowWidth = () => dockRef.current?.parentElement?.getBoundingClientRect().width || 0;
-  const applyWidth = (px) => {
+  const applyWidth = (px: number) => {
     const next = clampDockWidth(px, rowWidth());
     setWidth(next);
     try { localStorage.setItem(DOCK_WIDTH_KEY, String(next)); } catch { /* unpersisted */ }
@@ -94,7 +104,7 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
     setWidth(null);
     try { localStorage.removeItem(DOCK_WIDTH_KEY); } catch { /* unpersisted */ }
   };
-  const onDragStart = (e) => {
+  const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     // Capture keeps the moves coming to the handle even while the pointer is
     // over the frame, which would otherwise swallow them.
@@ -103,16 +113,16 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
     try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* uncaptured drag */ }
     setDragging(true);
   };
-  const onDragMove = (e) => {
+  const onDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragging || !dockRef.current) return;
     applyWidth(dockRef.current.getBoundingClientRect().right - e.clientX);
   };
-  const onDragEnd = (e) => {
+  const onDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
     try { e.currentTarget.releasePointerCapture?.(e.pointerId); } catch { /* was not captured */ }
     setDragging(false);
   };
-  const onHandleKey = (e) => {
+  const onHandleKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const current = dockRef.current?.getBoundingClientRect().width || DOCK_MIN_WIDTH;
@@ -163,10 +173,10 @@ export default function RunDock({ base, runId, run, sessionId = null, sessionNam
         className="flex items-center gap-2 flex-shrink-0"
         style={{ height: 30, padding: "0 8px", borderBottom: "1px solid var(--cc-line)" }}
       >
-        <span className="truncate flex-1 min-w-0" style={{ fontSize: 12, color: "var(--cc-fg)" }} title={shown?.task || ""}>
+        <span className="truncate flex-1 min-w-0" style={{ fontSize: 12, color: "var(--cc-fg)" }} title={String(shown?.task || "")}>
           {/* The frame shows the live task line itself; repeating it here read as a
               duplicate. Without a frame this header is the only place it appears. */}
-          {src ? "Orchestration run" : (shown?.task || runId)}
+          {src ? "Orchestration run" : (String(shown?.task || "") || runId)}
         </span>
         <span style={{ fontSize: 10, color: "var(--cc-accent)" }}>
           {following

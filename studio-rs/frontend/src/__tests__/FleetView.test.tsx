@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for FleetView (web/frontend/src/components/FleetView.jsx).
  *
@@ -36,7 +35,7 @@ const DAILY_USAGE = {
 
 describe("FleetView — empty/undefined props", () => {
   it("renders without crashing when no props are given", () => {
-    expect(() => render(<FleetView />)).not.toThrow();
+    expect(() => render(<FleetView onClose={vi.fn()} />)).not.toThrow();
   });
 
   it("shows the no-sessions message when sessions is empty", () => {

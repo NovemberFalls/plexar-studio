@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* Model catalog — single source of truth for the model picker.
  *
  * The picker is driven by the LIVE Anthropic /v1/models list (served by the
@@ -14,6 +13,8 @@
  * it is kept as a complete, self-consistent group list.
  */
 import { createContext, createElement, useContext, useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import type { LocalModelsResponse, ModelEntry, ModelGroup, ProviderEntry } from "./types/api";
 
 import { useLocalModelsCatalog, offersModels, offersModelControl } from "./hooks/useLocalModels.ts";
 
@@ -21,7 +22,7 @@ const POLL_MS = 10 * 60 * 1000; // models change on the order of weeks; 10 min i
 
 // OpenRouter models are a different provider and never appear in Anthropic's
 // /v1/models — this group is ALWAYS static and appended after the live groups.
-export const OPENROUTER_GROUP = {
+export const OPENROUTER_GROUP: ModelGroup = {
   label: "OpenRouter",
   provider: "openrouter",
   models: [
@@ -34,7 +35,7 @@ export const OPENROUTER_GROUP = {
 // default catalog for components rendered without a provider (tests).
 // Grouped BY FAMILY (Opus / Sonnet / Haiku / Fable), newest-first within
 // each family, mirroring the shape buildModelGroups() produces from live data.
-export const FALLBACK_MODEL_GROUPS = [
+export const FALLBACK_MODEL_GROUPS: ModelGroup[] = [
   {
     label: "Opus",
     models: [
@@ -65,22 +66,24 @@ export const FALLBACK_MODEL_GROUPS = [
   OPENROUTER_GROUP,
 ];
 
-const OPENROUTER_IDS = new Set(OPENROUTER_GROUP.models.map((m) => m.id));
+const OPENROUTER_IDS = new Set<string>(OPENROUTER_GROUP.models.map((m) => m.id));
 const LOCAL_ID_PREFIX = "local:";
 
 /** Returns "local" for namespaced local-provider ids, "openrouter" for
  *  OpenRouter-group ids, "anthropic" otherwise (unrecognized ids are treated
  *  as anthropic, per convention). */
-export function getModelProvider(modelId) {
+export type ModelProviderKind = "local" | "openrouter" | "anthropic";
+
+export function getModelProvider(modelId: unknown): ModelProviderKind {
   if (typeof modelId === "string" && modelId.startsWith(LOCAL_ID_PREFIX)) return "local";
-  return OPENROUTER_IDS.has(modelId) ? "openrouter" : "anthropic";
+  return OPENROUTER_IDS.has(modelId as string) ? "openrouter" : "anthropic";
 }
 
 /** Decodes a namespaced local model picker id ("local:<providerId>:<modelId>")
  *  into { providerId, modelId }, or null when the id isn't a local id. The
  *  model id itself may contain ":" (e.g. quantization tags), so only the
  *  first two segments are split off. */
-export function parseLocalModelId(id) {
+export function parseLocalModelId(id: unknown): { providerId: string; modelId: string } | null {
   if (typeof id !== "string" || !id.startsWith(LOCAL_ID_PREFIX)) return null;
   const rest = id.slice(LOCAL_ID_PREFIX.length);
   const sep = rest.indexOf(":");
@@ -106,10 +109,10 @@ export function parseLocalModelId(id) {
  *  ABSENT MEANS UNKNOWN, AND UNKNOWN IS NOT FALSE. An id whose provider has not
  *  been measured stays offerable; only a measured `false` narrows a model to
  *  Claude Code. */
-const LOCAL_RESPONSES_API = new Map();
+const LOCAL_RESPONSES_API = new Map<string, boolean | null>();
 
 /** Test seam: reset the measured-protocol registry between cases. */
-export function __resetLocalResponsesApi() {
+export function __resetLocalResponsesApi(): void {
   LOCAL_RESPONSES_API.clear();
 }
 
@@ -179,9 +182,9 @@ export const NEEDS_KEY_NOTE = "Add a URL and key via the key icon to enable";
  *  NOT reported as offline: it gets a group with an empty model list and
  *  NO_MODEL_LIST_NOTE, so the user can see the backend exists and understand
  *  why there is nothing to pick. */
-export function buildLocalGroups(providers, modelsByProviderId) {
+export function buildLocalGroups(providers: ProviderEntry[] | null | undefined, modelsByProviderId: Readonly<Record<string, LocalModelsResponse>> | null | undefined): ModelGroup[] {
   if (!Array.isArray(providers)) return [];
-  const groups = [];
+  const groups: ModelGroup[] = [];
   for (const provider of providers) {
     if (!provider || typeof provider.id !== "string") continue;
     // Recorded for EVERY provider, before any of the omission branches below:
@@ -243,7 +246,7 @@ export function buildLocalGroups(providers, modelsByProviderId) {
     const canLoad = offersModelControl(provider);
     const models = resp.models
       .filter((m) => m && typeof m.id === "string")
-      .map((m) => {
+      .map((m): ModelEntry => {
         const loaded = m.state === "loaded";
         const selectable = loaded || canLoad;
         return {
@@ -283,13 +286,13 @@ export function buildLocalGroups(providers, modelsByProviderId) {
  *  that chose it — so wherever the selection is displayed, this must read as a
  *  problem rather than a neutral suffix. Non-local entries are never "unserved":
  *  Anthropic/OpenRouter carry no load state. */
-export function isUnservedSelection(entry) {
-  return Boolean(entry) && entry.provider === "local" && entry.loaded === false;
+export function isUnservedSelection(entry: ModelEntry | null | undefined): boolean {
+  return !!entry && entry.provider === "local" && entry.loaded === false;
 }
 
 /** True when the id is an Opus model (fast-toggle eligible). Matches the alias
  *  "opus", any claude-opus-* id, and their [1m] variants. */
-export function isOpusModel(modelId) {
+export function isOpusModel(modelId: string | null | undefined): boolean {
   if (!modelId) return false;
   const base = modelId.replace(/\[1m\]$/, "");
   return base === "opus" || /opus/i.test(base);
@@ -297,12 +300,14 @@ export function isOpusModel(modelId) {
 
 // Opus/Sonnet families get a synthesized (1M) long-context entry; Haiku/Fable
 // do not (mirrors the prior curated list's 1M coverage).
-function supports1M(model) {
+interface LiveModel { id: string; display_name?: string }
+
+function supports1M(model: LiveModel): boolean {
   return /opus|sonnet/i.test(model.display_name || model.id);
 }
 
 // Short entry label: "Claude Opus 5" -> "Opus 5".
-function shortLabel(model) {
+function shortLabel(model: LiveModel): string {
   return (model.display_name || model.id).replace(/^Claude\s+/i, "");
 }
 
@@ -312,7 +317,7 @@ function shortLabel(model) {
 // prefix (see isDeprecatedModel) since the live list may return either the
 // bare alias (e.g. "claude-opus-4-1") or a fully dated id
 // (e.g. "claude-opus-4-1-20250805").
-export const DEPRECATED_MODEL_IDS = new Set([
+export const DEPRECATED_MODEL_IDS = new Set<string>([
   // Retired — API returns 404
   "claude-3-7-sonnet-20250219",
   "claude-3-5-haiku-20241022",
@@ -331,7 +336,7 @@ export const DEPRECATED_MODEL_IDS = new Set([
 
 /** True when `id` exactly matches, or is a dated variant of (id + "-"), a
  *  known deprecated/retired model id. Exported for tests. */
-export function isDeprecatedModel(id) {
+export function isDeprecatedModel(id: unknown): boolean {
   if (typeof id !== "string" || !id) return false;
   for (const deprecatedId of DEPRECATED_MODEL_IDS) {
     if (id === deprecatedId || id.startsWith(`${deprecatedId}-`)) return true;
@@ -347,7 +352,7 @@ const FAMILY_ORDER = ["Opus", "Sonnet", "Haiku", "Fable", "Mythos", "Other"];
 
 // Model family from the display name / id: matches the first family regex
 // that hits, falling back to "Other" for anything unrecognized.
-function familyLabel(model) {
+function familyLabel(model: Partial<LiveModel>): string {
   const text = `${model.display_name || ""} ${model.id || ""}`;
   if (/opus/i.test(text)) return "Opus";
   if (/sonnet/i.test(text)) return "Sonnet";
@@ -362,17 +367,17 @@ function familyLabel(model) {
  *  Haiku, Fable, Mythos, Other — fixed order, API order preserved within
  *  each family), synthesize (1M) variants, then append the static OpenRouter
  *  group. Empty/invalid input falls back to FALLBACK_MODEL_GROUPS. */
-export function buildModelGroups(liveModels) {
+export function buildModelGroups(liveModels: LiveModel[] | null | undefined): ModelGroup[] {
   if (!Array.isArray(liveModels) || liveModels.length === 0) {
     return FALLBACK_MODEL_GROUPS;
   }
-  const byFamily = new Map();
+  const byFamily = new Map<string, ModelEntry[]>();
   for (const model of liveModels) {
     if (!model || typeof model.id !== "string") continue;
     if (isDeprecatedModel(model.id)) continue;
     const family = familyLabel(model);
     if (!byFamily.has(family)) byFamily.set(family, []);
-    const entries = byFamily.get(family);
+    const entries = byFamily.get(family) as ModelEntry[];
     const short = shortLabel(model);
     entries.push({ id: model.id, label: short });
     if (supports1M(model)) {
@@ -382,15 +387,17 @@ export function buildModelGroups(liveModels) {
   if (byFamily.size === 0) return FALLBACK_MODEL_GROUPS;
   const groups = FAMILY_ORDER.filter((family) => byFamily.has(family)).map((family) => ({
     label: family,
-    models: byFamily.get(family),
+    models: byFamily.get(family) as ModelEntry[],
   }));
   groups.push(OPENROUTER_GROUP);
   return groups;
 }
 
-const flatten = (groups) => groups.flatMap((g) => g.models);
+const flatten = (groups: ModelGroup[]): ModelEntry[] => groups.flatMap((g) => g.models);
 
-const DEFAULT_CATALOG = {
+export interface ModelCatalog { groups: ModelGroup[]; models: ModelEntry[]; source: string }
+
+const DEFAULT_CATALOG: ModelCatalog = {
   groups: FALLBACK_MODEL_GROUPS,
   models: flatten(FALLBACK_MODEL_GROUPS),
   source: "fallback",
@@ -400,11 +407,11 @@ const DEFAULT_CATALOG = {
 // component tree in ModelCatalogContext.Provider with a custom catalog value
 // (e.g. one that includes a local-provider group) without needing to mock
 // the /api/models + /api/local/* fetch chain.
-export const ModelCatalogContext = createContext(DEFAULT_CATALOG);
+export const ModelCatalogContext = createContext<ModelCatalog>(DEFAULT_CATALOG);
 
 /** Returns { groups, models, source }. Without a provider, returns the static
  *  fallback catalog (so components render standalone in tests). */
-export function useModelCatalog() {
+export function useModelCatalog(): ModelCatalog {
   return useContext(ModelCatalogContext);
 }
 
@@ -420,8 +427,8 @@ export function useModelCatalog() {
  *
  *  The two halves stay independent, so a local outage never affects the
  *  Anthropic/OpenRouter fallback behavior tests depend on. */
-export function ModelCatalogProvider({ children }) {
-  const [baseGroups, setBaseGroups] = useState(FALLBACK_MODEL_GROUPS);
+export function ModelCatalogProvider({ children }: { children?: ReactNode }) {
+  const [baseGroups, setBaseGroups] = useState<ModelGroup[]>(FALLBACK_MODEL_GROUPS);
   const [source, setSource] = useState("fallback");
   const { providers, byProvider } = useLocalModelsCatalog();
 
@@ -431,7 +438,7 @@ export function ModelCatalogProvider({ children }) {
       try {
         const res = await fetch("/api/models");
         if (!res.ok) return;
-        const data = await res.json();
+        const data = (await res.json()) as { models?: LiveModel[]; source?: string };
         if (cancelled || !Array.isArray(data.models) || data.models.length === 0) return;
         setBaseGroups(buildModelGroups(data.models));
         setSource(data.source || "live");
@@ -470,7 +477,7 @@ export function ModelCatalogProvider({ children }) {
  * resolves to a label instead of rendering as a raw id.
  */
 
-export const HARNESSES = [
+export const HARNESSES: { id: string; label: string }[] = [
   { id: "claude-code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
   // A PTY harness like codex: POST /api/terminals with harness "plexar-harness".
@@ -485,7 +492,7 @@ export const DEFAULT_HARNESS = "claude-code";
  * gpt-5.4-mini, gpt-5.3-codex, gpt-5.2 — a retired id in a static list is the
  * exact drift this catalog's live-fetch half exists to avoid, and here there is
  * no live list to correct it. */
-export const CODEX_MODEL_GROUPS = [
+export const CODEX_MODEL_GROUPS: ModelGroup[] = [
   {
     label: "GPT-6",
     harness: "codex",
@@ -512,7 +519,7 @@ export const CODEX_MODEL_GROUPS = [
   },
 ];
 
-const CODEX_IDS = new Set(CODEX_MODEL_GROUPS.flatMap((g) => g.models.map((m) => m.id)));
+const CODEX_IDS = new Set<string>(CODEX_MODEL_GROUPS.flatMap((g) => g.models.map((m) => m.id)));
 
 /** Row- and group-level reason for a local engine MEASURED not to serve the
  *  Responses API, under the Codex harness.
@@ -555,8 +562,8 @@ export const CODEX_LOCAL_UNSUPPORTED_NOTE =
  *  server measured. Only a measured `false` narrows a local model to Claude
  *  Code; unknown stays "any", because refusing on an engine we never reached is
  *  a claim about machine state we have not earned. */
-export function getModelHarness(modelId) {
-  if (CODEX_IDS.has(modelId)) return "codex";
+export function getModelHarness(modelId: unknown): string {
+  if (CODEX_IDS.has(modelId as string)) return "codex";
   const provider = getModelProvider(modelId);
   if (provider === "openrouter") return "any";
   if (provider === "local") {
@@ -588,16 +595,16 @@ export function getModelHarness(modelId) {
  *  pill and the pane header (2.1.45 QA). This returns the served name only --
  *  the same name the server exports as PLEXAR_MODEL -- and never another
  *  model; anything that is not such a pair comes back unchanged. */
-export function harnessModelServedName(value) {
+export function harnessModelServedName<T>(value: T): T | string {
   if (typeof value !== "string" || !value.startsWith("[")) return value;
   try {
-    const pair = JSON.parse(value);
+    const pair: unknown = JSON.parse(value);
     if (Array.isArray(pair) && pair.length === 2 && pair.every((p) => typeof p === "string")) return pair[1];
   } catch { /* not a pair: render verbatim */ }
   return value;
 }
 
-export function reconcileModelForHarness(model, harness) {
+export function reconcileModelForHarness(model: string, harness: string): { model: string; changed: boolean } {
   // The harness picks its own model per session; keep the stored Claude/Codex
   // model as-is so switching back does not find it silently replaced.
   if (harness === "plexar-harness") return { model, changed: false };
@@ -615,7 +622,7 @@ export function reconcileModelForHarness(model, harness) {
  *  launch. Never mutates its input — the catalog is shared state, and marking a
  *  local model unselectable for Codex must not leave it unselectable for Claude
  *  Code the moment the user switches back. */
-export function groupsForHarness(groups, harness) {
+export function groupsForHarness(groups: ModelGroup[] | null | undefined, harness: string): ModelGroup[] {
   const list = Array.isArray(groups) ? groups : [];
   if (harness !== "codex") return list; // claude-code: exactly today's behaviour
   const openrouter = list.filter((g) => g?.provider === "openrouter");
@@ -655,7 +662,7 @@ export const DEFAULT_MODEL_ID = "claude-sonnet-5";
 
 /** The model a session falls back to when the current selection is not valid
  *  for the harness being switched to. */
-export function defaultModelForHarness(harness) {
+export function defaultModelForHarness(harness: string): string {
   return harness === "codex" ? "gpt-5.6-terra" : DEFAULT_MODEL_ID;
 }
 
@@ -684,7 +691,7 @@ export function defaultModelForHarness(harness) {
  *  "claude-sonnet-5" would pin the user to whatever was current the day this
  *  file was edited, whereas the alias follows Anthropic's own pointer. The
  *  alias is a different (and often better) choice, not a stale one. */
-export const MODEL_ALIASES = {
+export const MODEL_ALIASES: Record<string, string> = {
   opus: "Opus",
   sonnet: "Sonnet",
   haiku: "Haiku",
@@ -699,7 +706,7 @@ export const MODEL_ALIASES = {
  *
  *  Returns the entry or null. It NEVER returns a different model as a
  *  consolation prize — that substitution is the whole bug. */
-export function findModelEntry(id, groups) {
+export function findModelEntry(id: unknown, groups?: ModelGroup[] | null): ModelEntry | null {
   if (typeof id !== "string" || !id) return null;
   const lists = [Array.isArray(groups) && groups.length > 0 ? groups : FALLBACK_MODEL_GROUPS, CODEX_MODEL_GROUPS];
   for (const list of lists) {
@@ -727,7 +734,9 @@ export function findModelEntry(id, groups) {
  *
  *  A null/empty id resolves to known: false with an empty label rather than
  *  throwing — a display path must not be able to blank the whole bar. */
-export function resolveModelSelection(id, groups) {
+export interface ModelSelection { entry: ModelEntry | null; label: string; known: boolean; isAlias: boolean }
+
+export function resolveModelSelection(id: unknown, groups?: ModelGroup[] | null): ModelSelection {
   const entry = findModelEntry(id, groups);
   if (entry) return { entry, label: entry.label, known: true, isAlias: false };
   const family = typeof id === "string" ? MODEL_ALIASES[id] : undefined;

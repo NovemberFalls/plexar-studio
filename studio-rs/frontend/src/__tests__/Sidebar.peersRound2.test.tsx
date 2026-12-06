@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Peer groups, round 2: "+" to start, two-step End, workers nested under their
  * parent, and the host's Claude agents shown read-only.
@@ -7,7 +6,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import Sidebar from "../components/Sidebar.tsx";
+import Sidebar, { type SidebarPeer } from "../components/Sidebar.tsx";
 
 const base = {
   activeIds: [], onSelect: vi.fn(), onNew: vi.fn(), onNewAt: vi.fn(), onDelete: vi.fn(),
@@ -15,19 +14,19 @@ const base = {
   onRemoveLocation: vi.fn(), onToggleLocationBypass: vi.fn(), sessions: [],
 };
 const OK = { reachable: true, authorized: true, reason: null };
-const row = (id, name, extra = {}) => ({ id, name, working_dir: `D:\\${name}`, alive: true, activity_state: "idle", ...extra });
-const peer = (sessions, extra = {}) => ({ id: "p1", label: "Desk PC", status: OK, sessions, ...extra });
+const row = (id: string, name: string, extra = {}) => ({ id, name, working_dir: `D:\\${name}`, alive: true, activity_state: "idle", ...extra });
+const peer = (sessions: unknown, extra = {}): SidebarPeer => ({ id: "p1", label: "Desk PC", status: OK, sessions, ...extra }) as unknown as SidebarPeer;
 const local = [{ id: 1, name: "local one", terminalId: "t1", workdir: "C:\repo", status: "running" }];
 const filterBox = () => screen.getByPlaceholderText(/filter|search/i);
 
 beforeEach(() => {
-  globalThis.fetch = vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }));
+  globalThis.fetch = vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })) as unknown as typeof fetch;
 });
 
 describe("peer group: new session button", () => {
   it("calls onNewPeerSession and is absent for a failed machine", () => {
     const onNewPeerSession = vi.fn();
-    const failed = { id: "p2", label: "Down", status: { reachable: false, authorized: null, reason: "unreachable" }, sessions: null };
+    const failed = { id: "p2", label: "Down", status: { reachable: false, authorized: null, reason: "unreachable" }, sessions: null } as unknown as SidebarPeer;
     render(<Sidebar {...base} peers={[peer([]), failed]} onNewPeerSession={onNewPeerSession} />);
     const plus = screen.getByTestId("peer-new-session-p1");
     expect(plus).toHaveAttribute("title", "New session on Desk PC");
@@ -46,7 +45,7 @@ describe("peer session: End", () => {
     fireEvent.keyDown(screen.getByTestId("peer-session-end-confirm"), { key: "Escape" });
     expect(screen.queryByTestId("peer-session-end-confirm")).toBeNull();
     fireEvent.click(screen.getByTestId("peer-session-end"));
-    fireEvent.mouseLeave(screen.getByTestId("peer-session-end-confirm").parentElement);
+    fireEvent.mouseLeave(screen.getByTestId("peer-session-end-confirm").parentElement!);
     expect(screen.queryByTestId("peer-session-end-confirm")).toBeNull();
     const now = vi.spyOn(Date, "now").mockReturnValue(1000);
     fireEvent.click(screen.getByTestId("peer-session-end"));
@@ -100,15 +99,15 @@ describe("peer subagents", () => {
   const subagents = { s1: [{ id: "a1", description: "Scan the repo", agent_type: "Explore", model: "haiku", status: "running" }] };
 
   it("renders a session's agents and loads the report through the peer route", async () => {
-    globalThis.fetch = vi.fn(async (url) => (url === "/api/peers/p1/sessions/s1/subagents/a1"
+    globalThis.fetch = vi.fn(async (url: string) => (url === "/api/peers/p1/sessions/s1/subagents/a1"
       ? { ok: true, status: 200, json: async () => ({ text: "all clear" }) }
-      : { ok: false, status: 404, json: async () => ({}) }));
+      : { ok: false, status: 404, json: async () => ({}) })) as unknown as typeof fetch;
     render(<Sidebar {...base} peers={[peer([row("s1", "one")], { subagents })]} />);
     const a = screen.getByTestId("agent-row");
     expect(a).toHaveTextContent("Scan the repo");
     fireEvent.click(within(a).getByRole("button"));
     expect(await screen.findByText("all clear")).toBeInTheDocument();
-    expect(globalThis.fetch.mock.calls.some(([u]) => String(u).startsWith("/api/terminals"))).toBe(false);
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([u]) => String(u).startsWith("/api/terminals"))).toBe(false);
   });
 
   it("shows no agent rows when the machine reports none", () => {
@@ -131,10 +130,10 @@ describe("peer group: rename from the sidebar", () => {
     const input = screen.getByTestId("peer-rename-inline-p1");
     expect(input).toHaveValue("Desk PC");
     fireEvent.change(input, { target: { value: "bad" } });
-    fireEvent.submit(input.closest("form"));
+    fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(screen.getByTestId("peer-rename-inline-error-p1")).toHaveTextContent("1 to 60"));
     fireEvent.change(screen.getByTestId("peer-rename-inline-p1"), { target: { value: "  Desktop  " } });
-    fireEvent.submit(screen.getByTestId("peer-rename-inline-p1").closest("form"));
+    fireEvent.submit(screen.getByTestId("peer-rename-inline-p1").closest("form")!);
     await waitFor(() => expect(screen.queryByTestId("peer-rename-inline-p1")).toBeNull());
     expect(onRenamePeer).toHaveBeenLastCalledWith("p1", "Desktop");
 

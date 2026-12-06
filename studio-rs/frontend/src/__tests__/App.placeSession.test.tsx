@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * placeSession — grid replaces, scroll inserts.
  *
@@ -18,7 +17,7 @@ const APP_SRC = fs.readFileSync(
 );
 
 /** App.jsx's rule, executed. */
-function place(prev, sessionId, slotIndex, insert = false) {
+function place(prev: Array<number | null>, sessionId: number, slotIndex: number, insert = false) {
   const from = prev.indexOf(sessionId);
   if (from === slotIndex) return prev;
   const next = [...prev];

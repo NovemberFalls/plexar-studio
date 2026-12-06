@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Unit tests for modelCatalog.js — the live Anthropic catalog builder plus
  * (Tier 1) the local-broker group builder and id namespacing.
@@ -63,7 +62,7 @@ describe("buildModelGroups — family grouping + fallback contract", () => {
     ]);
     const otherGroup = groups.find((g) => g.label === "Other");
     expect(otherGroup).toBeDefined();
-    expect(otherGroup.models).toEqual([{ id: "claude-mystery-1", label: "Mystery 1" }]);
+    expect(otherGroup!.models).toEqual([{ id: "claude-mystery-1", label: "Mystery 1" }]);
     // Other precedes OpenRouter but follows the recognized families.
     const labels = groups.map((g) => g.label);
     expect(labels.indexOf("Other")).toBeLessThan(labels.indexOf("OpenRouter"));
@@ -81,7 +80,7 @@ describe("buildModelGroups — family grouping + fallback contract", () => {
       { id: "claude-opus-4-10", display_name: "Claude Opus 4.10" },
     ]);
     const opusGroup = groups.find((g) => g.label === "Opus");
-    const ids = opusGroup.models.map((m) => m.id);
+    const ids = opusGroup!.models.map((m) => m.id);
     // Opus 5 gets a (1M) variant inserted right after it; 4.8/4.10 order is
     // preserved exactly as given (API order), not numerically re-sorted.
     expect(ids).toEqual([
@@ -97,7 +96,7 @@ describe("buildModelGroups — family grouping + fallback contract", () => {
   it("inserts the synthesized (1M) variant immediately after its base entry", () => {
     const groups = buildModelGroups([{ id: "claude-sonnet-5", display_name: "Claude Sonnet 5" }]);
     const sonnetGroup = groups.find((g) => g.label === "Sonnet");
-    expect(sonnetGroup.models).toEqual([
+    expect(sonnetGroup!.models).toEqual([
       { id: "claude-sonnet-5", label: "Sonnet 5" },
       { id: "claude-sonnet-5[1m]", label: "Sonnet 5 (1M)" },
     ]);
@@ -110,8 +109,8 @@ describe("buildModelGroups — family grouping + fallback contract", () => {
     ]);
     const haikuGroup = groups.find((g) => g.label === "Haiku");
     const fableGroup = groups.find((g) => g.label === "Fable");
-    expect(haikuGroup.models).toEqual([{ id: "claude-haiku-4-5", label: "Haiku 4.5" }]);
-    expect(fableGroup.models).toEqual([{ id: "claude-fable-5", label: "Fable 5" }]);
+    expect(haikuGroup!.models).toEqual([{ id: "claude-haiku-4-5", label: "Haiku 4.5" }]);
+    expect(fableGroup!.models).toEqual([{ id: "claude-fable-5", label: "Fable 5" }]);
   });
 
   it("filters out deprecated/retired models before grouping, and never resurrects them via (1M)", () => {

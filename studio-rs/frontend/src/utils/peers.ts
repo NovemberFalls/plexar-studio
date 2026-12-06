@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Studio peers ("other machines"), the desktop half of docs/studio-peers-v1.md.
  *
@@ -19,7 +18,12 @@ export const PEER_UNAVAILABLE = "Not available for a session on another machine"
 /** Each status reason has its own wording and its own remedy, because the
  *  remedies are different: waiting fixes `unreachable`, pairing again fixes
  *  `unauthorized`, and an Access token fixes the two Access reasons. */
-export const PEER_REASONS = {
+import type { BrowseResponse } from "../components/folderPath";
+import type { PeerEntry, PeerStatus, RemoteSessionRow, SessionRecord } from "../types/api";
+
+export interface PeerReason { label: string; remedy: string; token: string }
+
+export const PEER_REASONS: Record<string, PeerReason> = {
   unreachable: {
     label: "Unreachable",
     remedy: "No connection to that machine. Check that its Studio is running and its tunnel is up; this retries on its own.",
@@ -58,22 +62,24 @@ export const PEER_REASONS = {
 };
 
 /** { ok, label, remedy, token } for a /status body, or a "checking" placeholder. */
-export function describePeerStatus(status) {
+export interface PeerStatusDescription extends PeerReason { ok: boolean; reason: string | null }
+
+export function describePeerStatus(status: PeerStatus | null | undefined): PeerStatusDescription {
   if (!status) return { ok: false, label: "Checking", remedy: "", token: "var(--cc-muted)", reason: null };
   if (!status.reason && status.reachable && status.authorized) {
     return { ok: true, label: "Connected", remedy: "", token: "var(--cc-idle)", reason: null };
   }
-  const r = PEER_REASONS[status.reason] || PEER_REASONS.unexpected;
+  const r = PEER_REASONS[status.reason as string] || PEER_REASONS.unexpected;
   return { ok: false, ...r, reason: status.reason || "unexpected" };
 }
 
 /** True when the session lives on another machine. */
-export function isPeerSession(session) {
+export function isPeerSession(session: Pick<SessionRecord, "machine"> | null | undefined): boolean {
   return !!session?.machine;
 }
 
 /** The WebSocket path a pane connects to, or null while there is nothing to attach. */
-export function sessionSocketPath(session) {
+export function sessionSocketPath(session: Pick<SessionRecord, "machine" | "remoteId" | "terminalId"> | null | undefined): string | null {
   if (!session) return null;
   if (session.machine) {
     return session.remoteId
@@ -87,12 +93,12 @@ export function sessionSocketPath(session) {
 
 export const PEER_DRAG_PREFIX = "peer:";
 
-export function peerDragData(peerId, remoteId) {
+export function peerDragData(peerId: string, remoteId: string): string {
   return `${PEER_DRAG_PREFIX}${encodeURIComponent(peerId)}/${encodeURIComponent(remoteId)}`;
 }
 
 /** { peerId, remoteId } or null. */
-export function parsePeerDragData(data) {
+export function parsePeerDragData(data: unknown): { peerId: string; remoteId: string } | null {
   if (typeof data !== "string" || !data.startsWith(PEER_DRAG_PREFIX)) return null;
   const [p, s] = data.slice(PEER_DRAG_PREFIX.length).split("/");
   if (!p || !s) return null;
@@ -107,7 +113,21 @@ export function parsePeerDragData(data) {
 
 /** Every call resolves to { ok, status, data, error, reason } and never throws:
  *  a caller renders `error`/`reason` inline instead of catching. */
-async function call(path, { method = "GET", body, fetchImpl = fetch } = {}) {
+export interface PeerCallOptions {
+  method?: string;
+  body?: unknown;
+  fetchImpl?: typeof fetch;
+}
+export interface PeerCallResult<T = Record<string, unknown>> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  error: string | null;
+  reason: string | null;
+}
+type PeerErrorBody = { reason?: string; error?: string; detail?: string };
+
+async function call<T = Record<string, unknown>>(path: string, { method = "GET", body, fetchImpl = fetch }: PeerCallOptions = {}): Promise<PeerCallResult<T>> {
   try {
     const res = await fetchImpl(path, {
       method,
@@ -115,7 +135,7 @@ async function call(path, { method = "GET", body, fetchImpl = fetch } = {}) {
         ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
         : {}),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = (await res.json().catch(() => ({}))) as T & PeerErrorBody;
     if (!res.ok) {
       const reason = data?.reason || null;
       const error = data?.error || data?.detail
@@ -128,28 +148,29 @@ async function call(path, { method = "GET", body, fetchImpl = fetch } = {}) {
   }
 }
 
-const seg = (v) => encodeURIComponent(v);
+const seg = (v: string) => encodeURIComponent(v);
+type O = PeerCallOptions | undefined;
 
 export const peersApi = {
-  list: (o) => call("/api/peers", o),
-  add: (body, o) => call("/api/peers", { ...o, method: "POST", body }),
-  rename: (id, label, o) => call(`/api/peers/${seg(id)}`, { ...o, method: "PUT", body: { label } }),
-  remove: (id, o) => call(`/api/peers/${seg(id)}`, { ...o, method: "DELETE" }),
-  setAccess: (id, body, o) => call(`/api/peers/${seg(id)}/access`, { ...o, method: "PUT", body }),
-  status: (id, o) => call(`/api/peers/${seg(id)}/status`, o),
-  sessions: (id, o) => call(`/api/peers/${seg(id)}/sessions`, o),
-  createSession: (id, body, o) => call(`/api/peers/${seg(id)}/sessions`, { ...o, method: "POST", body }),
-  endSession: (id, sid, o) => call(`/api/peers/${seg(id)}/sessions/${seg(sid)}`, { ...o, method: "DELETE" }),
-  workdirs: (id, o) => call(`/api/peers/${seg(id)}/workdirs`, o),
-  browse: (id, path, o) => call(`/api/peers/${seg(id)}/browse?path=${encodeURIComponent(path || "")}`, o),
-  catalog: (id, o) => call(`/api/peers/${seg(id)}/catalog`, o),
-  subagents: (id, o) => call(`/api/peers/${seg(id)}/subagents`, o),
-  subagentReport: (id, sessionId, agentId, o) =>
+  list: (o?: O) => call<{ peers?: PeerEntry[] }>("/api/peers", o),
+  add: (body: unknown, o?: O) => call("/api/peers", { ...o, method: "POST", body }),
+  rename: (id: string, label: string, o?: O) => call(`/api/peers/${seg(id)}`, { ...o, method: "PUT", body: { label } }),
+  remove: (id: string, o?: O) => call(`/api/peers/${seg(id)}`, { ...o, method: "DELETE" }),
+  setAccess: (id: string, body: unknown, o?: O) => call(`/api/peers/${seg(id)}/access`, { ...o, method: "PUT", body }),
+  status: (id: string, o?: O) => call<PeerStatus>(`/api/peers/${seg(id)}/status`, o),
+  sessions: (id: string, o?: O) => call<{ sessions?: RemoteSessionRow[] }>(`/api/peers/${seg(id)}/sessions`, o),
+  createSession: (id: string, body: unknown, o?: O) => call(`/api/peers/${seg(id)}/sessions`, { ...o, method: "POST", body }),
+  endSession: (id: string, sid: string, o?: O) => call(`/api/peers/${seg(id)}/sessions/${seg(sid)}`, { ...o, method: "DELETE" }),
+  workdirs: (id: string, o?: O) => call(`/api/peers/${seg(id)}/workdirs`, o),
+  browse: (id: string, path: string | null | undefined, o?: O) => call<BrowseResponse & { error?: string }>(`/api/peers/${seg(id)}/browse?path=${encodeURIComponent(path || "")}`, o),
+  catalog: (id: string, o?: O) => call(`/api/peers/${seg(id)}/catalog`, o),
+  subagents: (id: string, o?: O) => call<{ subagents?: Record<string, unknown> }>(`/api/peers/${seg(id)}/subagents`, o),
+  subagentReport: (id: string, sessionId: string, agentId: string, o?: O) =>
     call(`/api/peers/${seg(id)}/sessions/${seg(sessionId)}/subagents/${seg(agentId)}`, o),
 };
 
 /** Both or neither, after trimming. Returns an error string or "". */
-export function accessPairError(clientId, secret) {
+export function accessPairError(clientId: string | null | undefined, secret: string | null | undefined): string {
   const a = (clientId || "").trim();
   const b = (secret || "").trim();
   if (!!a !== !!b) return "Give both the Access client id and the client secret, or neither.";
@@ -161,8 +182,12 @@ export function accessPairError(clientId, secret) {
  * `qr_payload` string, `{"v":1,"url","code"[,"access":true]}`. Never throws; a
  * bad paste comes back as `{ ok: false, error }` for inline display.
  */
-export function parsePairingLink(text) {
-  let data;
+export type PairingLinkResult =
+  | { ok: true; url: string; code: string; access: boolean }
+  | { ok: false; error: string };
+
+export function parsePairingLink(text: unknown): PairingLinkResult {
+  let data: { v?: unknown; url?: unknown; code?: unknown; access?: unknown } | null;
   try {
     data = JSON.parse(String(text ?? "").trim());
   } catch {
@@ -180,7 +205,17 @@ export function parsePairingLink(text) {
 }
 
 /** The fields POST /api/peers/{id}/sessions passes through, from the dialog's choices. */
-export function peerCreateBody({ name, workdir, harness, model, permissionMode, effort, bypassPermissions }) {
+export interface PeerCreateInput {
+  name?: string;
+  workdir: string;
+  harness: string;
+  model: string;
+  permissionMode?: string;
+  effort?: string;
+  bypassPermissions?: boolean;
+}
+
+export function peerCreateBody({ name, workdir, harness, model, permissionMode, effort, bypassPermissions }: PeerCreateInput): Record<string, unknown> {
   return {
     name: name || "",
     workdir,
@@ -193,7 +228,7 @@ export function peerCreateBody({ name, workdir, harness, model, permissionMode, 
 }
 
 /** A new local record for a session on `peer`. */
-export function peerSessionRecord(peer, remote, id) {
+export function peerSessionRecord(peer: PeerEntry, remote: RemoteSessionRow, id: string): SessionRecord {
   return {
     id,
     machine: peer.id,
@@ -213,8 +248,8 @@ export function peerSessionRecord(peer, remote, id) {
 
 /** Drop records whose machine is no longer paired. Only meaningful once the
  *  peer list has loaded; the same array back when nothing changed. */
-export function dropUnpairedPeerSessions(prev, peerIds) {
-  const known = new Set(peerIds);
+export function dropUnpairedPeerSessions(prev: SessionRecord[], peerIds: Iterable<string>): SessionRecord[] {
+  const known = new Set<string>(peerIds);
   const next = prev.filter((s) => !s.machine || known.has(s.machine));
   return next.length === prev.length ? prev : next;
 }
@@ -228,10 +263,10 @@ export function dropUnpairedPeerSessions(prev, peerIds) {
  */
 export const PEER_ADOPT_GRACE_MS = 15000;
 
-export function reconcilePeerSessions(prev, peerId, remotes, now = Date.now()) {
-  const byId = new Map((remotes || []).map((r) => [r.id, r]));
+export function reconcilePeerSessions(prev: SessionRecord[], peerId: string, remotes: RemoteSessionRow[] | null | undefined, now: number = Date.now()): SessionRecord[] {
+  const byId = new Map<string, RemoteSessionRow>((remotes || []).map((r) => [r.id, r]));
   let changed = false;
-  const next = [];
+  const next: SessionRecord[] = [];
   for (const s of prev) {
     if (s.machine !== peerId || !s.remoteId) { next.push(s); continue; }
     const r = byId.get(s.remoteId);
@@ -254,7 +289,20 @@ export function reconcilePeerSessions(prev, peerId, remotes, now = Date.now()) {
  * vocabularies stay listed; anything the peer does not offer is marked
  * not-selectable with the reason, never dropped and never silently accepted.
  */
-export function peerChoiceOptions(catalog, harnessId, { harnesses, permissionModes, efforts, machineLabel }) {
+export interface ChoiceOption { id: string; label: string; disabled?: boolean; reason?: string; [extra: string]: unknown }
+export interface PeerCatalog {
+  harnesses?: { id: string; label?: string; default_model?: string; models?: { id: string; label?: string }[] }[];
+  permission_modes?: { id: string }[];
+  efforts?: string[];
+}
+export interface PeerChoiceInput {
+  harnesses: ChoiceOption[];
+  permissionModes: ChoiceOption[];
+  efforts: ChoiceOption[];
+  machineLabel?: string;
+}
+
+export function peerChoiceOptions(catalog: PeerCatalog | null | undefined, harnessId: string, { harnesses, permissionModes, efforts, machineLabel }: PeerChoiceInput) {
   const why = `${machineLabel || "That machine"} does not offer this`;
   const peerHarnesses = Array.isArray(catalog?.harnesses) ? catalog.harnesses : [];
   const hIds = new Set(peerHarnesses.map((h) => h.id));
@@ -281,8 +329,8 @@ export function peerChoiceOptions(catalog, harnessId, { harnesses, permissionMod
 
 /** Keep each peer record's `machineLabel` on the current peer list, so a rename
  *  or relabel shows on open panes without a reload. Same array back when unchanged. */
-export function followPeerLabels(prev, peers) {
-  const labels = new Map((peers || []).map((p) => [p.id, p.label || p.id]));
+export function followPeerLabels(prev: SessionRecord[], peers: PeerEntry[] | null | undefined): SessionRecord[] {
+  const labels = new Map<string, string>((peers || []).map((p) => [p.id, p.label || p.id]));
   let changed = false;
   const next = prev.map((s) => {
     if (!s.machine || !labels.has(s.machine) || s.machineLabel === labels.get(s.machine)) return s;

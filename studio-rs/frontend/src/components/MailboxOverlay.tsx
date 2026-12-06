@@ -1,5 +1,6 @@
-// @ts-nocheck
 import { useState } from "react";
+import type { CSSProperties } from "react";
+import type { JsonValue } from "../types/api";
 
 /**
  * The pane badge for a session enrolled in a V4 mailbox bridge.
@@ -21,15 +22,38 @@ import { useState } from "react";
  * (see NoNativeDialogs.test.jsx); WebView2 prefixes them with the page origin,
  * so a desktop app ends up showing the user its own HTTP port.
  */
-export default function MailboxOverlay({ info, onExtend, onStop }) {
-    const [busy, setBusy] = useState(false);
+
+/** The slice of a live mailbox-bridge record the badge renders, as built by
+ *  App.getMailboxForTerminal from the /api/bridge/mb JSON. Known fields are
+ *  typed precisely; any extra server fields survive under the index
+ *  signature (cf. BridgeRecord). */
+export interface MailboxInfo {
+    mailbox_id: string;
+    state: string;
+    handle: string;
+    isLead: boolean;
+    rounds_used: number;
+    max_rounds: number;
+    [extra: string]: JsonValue;
+}
+
+export interface MailboxOverlayProps {
+    info: MailboxInfo | null;
+    /** Grant `additional` rounds to a paused bridge. Sync or async both fine. */
+    onExtend: (mailboxId: string, additional: number) => Promise<void> | void;
+    /** End the bridge entirely. */
+    onStop: (mailboxId: string) => void;
+}
+
+export default function MailboxOverlay({ info, onExtend, onStop }: MailboxOverlayProps) {
+    const [busy, setBusy] = useState<boolean>(false);
     if (!info) return null;
 
     const paused = info.state === "awaiting_human";
     const accent = paused ? "var(--cc-waiting, #e0b060)" : "var(--cc-accent, #6ab0f3)";
     const rgb = paused ? "224,176,96" : "106,176,243";
 
-    const grant = async (n) => {
+    const grant = async (n: number) => {
         if (busy) return;
         setBusy(true);
         try {
@@ -39,7 +63,7 @@ export default function MailboxOverlay({ info, onExtend, onStop }) {
         }
     };
 
-    const btn = {
+    const btn: CSSProperties = {
         pointerEvents: "all",
         fontSize: "10px",
         fontWeight: 600,

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Reports ▸ Local engine — Plexar Studio's reporting married to Plexar's.
  *
@@ -82,9 +81,9 @@ const SERIES = {
 };
 
 function mockRoutes({
-  reports = REPORTS, instances = INSTANCES, gpus = GPUS, series = SERIES,
-} = {}) {
-  const seen = [];
+  reports = REPORTS as unknown, instances = INSTANCES as unknown, gpus = GPUS as unknown, series = SERIES as unknown,
+}: { reports?: unknown; instances?: unknown; gpus?: unknown; series?: unknown } = {}) {
+  const seen: string[] = [];
   globalThis.fetch = vi.fn((url) => {
     seen.push(url);
     const body = url.includes("/timeseries")
@@ -96,7 +95,7 @@ function mockRoutes({
           : gpus;
     if (body === null) return Promise.resolve({ ok: false, json: () => Promise.resolve(null) });
     return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
-  });
+  }) as unknown as typeof fetch;
   return seen;
 }
 
@@ -286,7 +285,7 @@ describe("LocalEnginePanel — history", () => {
     expect(await screen.findByLabelText("Requests over time")).toBeInTheDocument();
     expect(screen.getByLabelText("Tokens/sec over time")).toBeInTheDocument();
     // The rule this panel exists for: never one line drawn from both sources.
-    const gateway = screen.getByText("Gateway requests").closest("div").parentElement;
+    const gateway = screen.getByText("Gateway requests").closest("div")!.parentElement!;
     expect(gateway.querySelector('[aria-label="Tokens/sec over time"]')).toBeNull();
   });
 

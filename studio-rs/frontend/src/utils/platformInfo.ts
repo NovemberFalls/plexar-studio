@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Fetches and caches `GET /api/platform` for the lifetime of the app.
  *
@@ -17,29 +16,36 @@
  * `windowsPty` entirely rather than guessing.
  */
 
+export interface PlatformInfo {
+  platform?: string;
+  pty_backend?: "conpty" | "winpty" | "unix" | null;
+  build_number?: number | null;
+  [extra: string]: unknown;
+}
+
 const FETCH_TIMEOUT_MS = 1500;
 
-let cachedPromise = null;
+let cachedPromise: Promise<PlatformInfo | null> | null = null;
 // Sentinel-free "has it settled yet" tracking: `resolvedValue` only becomes
 // meaningful once `hasResolved` flips true (the resolved value is itself a
 // legitimate `null` on failure, so we can't use `resolvedValue == null` as
 // the "not yet known" check).
 let hasResolved = false;
-let resolvedValue = null;
+let resolvedValue: PlatformInfo | null = null;
 
-async function fetchPlatformInfo() {
+async function fetchPlatformInfo(): Promise<PlatformInfo | null> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    let res;
+    let res: Response;
     try {
       res = await fetch("/api/platform", { signal: controller.signal });
     } finally {
       clearTimeout(timer);
     }
     if (!res.ok) return null;
-    const data = await res.json();
-    return data && typeof data === "object" ? data : null;
+    const data: unknown = await res.json();
+    return data && typeof data === "object" ? (data as PlatformInfo) : null;
   } catch {
     // Network error, timeout/abort, malformed JSON, or fetch unavailable
     // (e.g. some test environments) — treat identically to "unavailable".
@@ -52,7 +58,7 @@ async function fetchPlatformInfo() {
  * `null` if it could not be determined. Safe to call from multiple
  * components/mounts — the underlying fetch only happens once per page load.
  */
-export function getPlatformInfo() {
+export function getPlatformInfo(): Promise<PlatformInfo | null> {
   if (!cachedPromise) {
     cachedPromise = fetchPlatformInfo().then((v) => {
       resolvedValue = v;
@@ -75,7 +81,7 @@ export function getPlatformInfo() {
  * populate the cache in the first place (this never fetches on its own).
  */
 export const PLATFORM_INFO_PENDING = Symbol("platform-info-pending");
-export function getPlatformInfoSync() {
+export function getPlatformInfoSync(): PlatformInfo | null | typeof PLATFORM_INFO_PENDING {
   return hasResolved ? resolvedValue : PLATFORM_INFO_PENDING;
 }
 
@@ -83,7 +89,7 @@ export function getPlatformInfoSync() {
  * Resets the module-level cache. Test-only — production code never needs to
  * re-fetch, since the platform can't change while the server is running.
  */
-export function __resetPlatformInfoCacheForTests() {
+export function __resetPlatformInfoCacheForTests(): void {
   cachedPromise = null;
   hasResolved = false;
   resolvedValue = null;
@@ -96,7 +102,7 @@ export function __resetPlatformInfoCacheForTests() {
  * missing/non-numeric build_number). Never returns a partial/guessed object —
  * xterm's typings require backend + buildNumber together.
  */
-export function buildWindowsPtyOption(info) {
+export function buildWindowsPtyOption(info: PlatformInfo | null | undefined): { backend: "conpty" | "winpty"; buildNumber: number } | undefined {
   if (!info || info.platform !== "win32") return undefined;
   if (info.pty_backend !== "conpty" && info.pty_backend !== "winpty") return undefined;
   if (typeof info.build_number !== "number") return undefined;

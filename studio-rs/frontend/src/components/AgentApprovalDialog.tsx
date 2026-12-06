@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * AgentApprovalDialog — an agent asks for something only the user may grant.
  *
@@ -21,15 +20,29 @@
  */
 import { useEffect, useState } from "react";
 
+export interface AgentApprovalRequest {
+  id?: string;
+  kind?: string;
+  caller_name?: string;
+  target_name?: string;
+  prompt?: string;
+}
+
+interface AgentApprovalDialogProps {
+  request: AgentApprovalRequest | null | undefined;
+  onAnswer: (id: string, approve: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onDismiss: () => void;
+}
+
 const BUTTON = { padding: "6px 12px", fontSize: 12, borderRadius: 8, cursor: "pointer" };
 
-export default function AgentApprovalDialog({ request, onAnswer, onDismiss }) {
+export default function AgentApprovalDialog({ request, onAnswer, onDismiss }: AgentApprovalDialogProps) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!request) return undefined;
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onDismiss();
     };
     window.addEventListener("keydown", onKey);
@@ -43,10 +56,10 @@ export default function AgentApprovalDialog({ request, onAnswer, onDismiss }) {
     ? `${request.caller_name} wants to take over ${request.target_name}`
     : `${request.caller_name} wants to clear its own context`;
 
-  const answer = async (approve) => {
+  const answer = async (approve: boolean) => {
     setBusy(true);
     setError(null);
-    const res = await onAnswer(request.id, approve);
+    const res = await onAnswer(request.id as string, approve);
     if (!res.ok) {
       setError(res.error || "The request could not be answered.");
       setBusy(false);

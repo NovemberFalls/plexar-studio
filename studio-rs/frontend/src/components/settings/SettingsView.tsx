@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- middleEllipsize is a
    pure string helper for this header's path label and is exported only so the
    test suite can pin its behaviour; splitting it into its own module would
@@ -20,12 +19,13 @@
  * `pricing` takes no draft props on purpose — it owns no editable state, and
  * handing it `setField` would imply an editor that has no endpoint behind it.
  */
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import { FolderOpen } from "lucide-react";
 import useSettings from "../../hooks/useSettings.ts";
 import SettingsNav, {
   SETTINGS_SECTION_LABELS,
   DEFAULT_SETTINGS_SECTION,
+  type SettingsPageProps,
 } from "./SettingsNav.tsx";
 import ProvidersSettings from "./ProvidersSettings.tsx";
 import TokensSettings from "./TokensSettings.tsx";
@@ -53,7 +53,7 @@ import DictationSettings from "./DictationSettings.tsx";
  * manipulation and persist, so a page duplicating them would create a second
  * source of truth for values the shell already owns.
  */
-const PAGES = {
+const PAGES: Record<string, ComponentType<SettingsPageProps> | null> = {
   "claude-cli": ClaudeCliSettings,
   keys: KeysSettings,
   "session-defaults": SessionDefaultsSettings,
@@ -71,7 +71,7 @@ const PAGES = {
 };
 
 /** Page title + one-line description per section id (11px description line). */
-const PAGE_META = {
+const PAGE_META: Record<string, { title: string; description: string }> = {
   providers: {
     title: "Providers & Endpoints",
     description: "Every model endpoint Plexar Studio can reach, its scope, and its health.",
@@ -138,7 +138,7 @@ const PAGE_META = {
  * What each unbuilt page will hold, and where that setting lives TODAY.
  * `today: null` means it genuinely has no home yet — say so rather than invent one.
  */
-const NOT_BUILT = {
+const NOT_BUILT: Record<string, { will: string; today: string }> = {
   layout: {
     will: "Default pane count, lane strip visibility, inspector-open-by-default, and sidebar width.",
     today: "adjusted directly in the shell and remembered in browser storage — which is why this page may never need to exist. A second source of truth for values you already set by dragging is worse than none.",
@@ -157,7 +157,7 @@ const NOT_BUILT = {
 };
 
 /** Middle-ellipsize a long path so both the start and the filename stay legible. */
-export function middleEllipsize(text, max = 46) {
+export function middleEllipsize(text: unknown, max = 46): string {
   const s = typeof text === "string" ? text : "";
   if (s.length <= max) return s;
   const keep = max - 1;
@@ -166,7 +166,7 @@ export function middleEllipsize(text, max = 46) {
   return `${s.slice(0, head)}…${s.slice(s.length - tail)}`;
 }
 
-function NotBuiltPanel({ sectionId }) {
+function NotBuiltPanel({ sectionId }: { sectionId: string }) {
   const meta = NOT_BUILT[sectionId];
   // PAGE_META sits BETWEEN the nav label and the bare id, and it was missing.
   // `SETTINGS_SECTION_LABELS` only knows ids the nav LISTS, so a deep-link-only
@@ -228,6 +228,14 @@ function ProvidersUnavailablePanel() {
   );
 }
 
+export interface SettingsViewProps {
+  section: string;
+  onSelectSection?: (id: string) => void;
+  onTestAll?: () => void;
+  onImportExport?: () => void;
+  providersPage?: ComponentType<SettingsPageProps> | null;
+}
+
 export default function SettingsView({
   section,
   onSelectSection,
@@ -235,7 +243,7 @@ export default function SettingsView({
   onImportExport,
   // Test seam only — App.jsx never passes this; the real page binds statically above.
   providersPage: ProvidersPage = ProvidersSettings,
-}) {
+}: SettingsViewProps) {
   const [query, setQuery] = useState("");
   const {
     path,

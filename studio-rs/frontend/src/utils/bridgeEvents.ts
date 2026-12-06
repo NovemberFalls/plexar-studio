@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Pure helpers for detecting when a mailbox bridge run has ended, so App.jsx
  * can surface a Toast with the reason instead of letting the pane badge simply
@@ -33,7 +32,21 @@
 
 export const MAILBOX_KIND = "mailbox";
 
-const ID_FIELD = {
+export interface BridgeRecord {
+  mailbox_id?: string;
+  state?: string;
+  end_reason?: string;
+  turns_used?: number;
+  max_turns?: number;
+  lead_id?: string | null;
+  worker_ids?: (string | null | undefined)[];
+  participants?: { role?: string; name?: string }[];
+  [extra: string]: unknown;
+}
+export interface EndEvent { id: string; kind: string; endState: string | null; record: BridgeRecord }
+export interface ToastSpec { message: string; type: "info" | "error" }
+
+const ID_FIELD: Record<string, string> = {
   [MAILBOX_KIND]: "mailbox_id",
 };
 
@@ -46,10 +59,10 @@ const ID_FIELD = {
  *  `state !== "active"` would toast "Bridge ended" at every pause and then again
  *  for real later, and the `seenIds` guard means the SECOND one (the true end)
  *  would be the one suppressed. */
-const LIVE_STATES = new Set(["active", "awaiting_human"]);
+const LIVE_STATES = new Set<string>(["active", "awaiting_human"]);
 
 /** True if *state* means the run is over. */
-export function isTerminalState(state) {
+export function isTerminalState(state: unknown): boolean {
   return typeof state === "string" && !!state && !LIVE_STATES.has(state);
 }
 
@@ -69,18 +82,19 @@ export function isTerminalState(state) {
  *   `endState` is null for the "vanished from payload" case (generic ended,
  *   reason unknown). Never throws.
  */
-export function computeEndEvents(kind, records, prevStates, seenIds) {
+export function computeEndEvents(kind: string, records: unknown, prevStates: Map<string, BridgeRecord>, seenIds: Set<string>): EndEvent[] {
   const idField = ID_FIELD[kind];
   if (!idField || !(prevStates instanceof Map) || !(seenIds instanceof Set)) {
     return [];
   }
 
-  const list = Array.isArray(records) ? records : [];
-  const events = [];
-  const currentIds = new Set();
+  const list: unknown[] = Array.isArray(records) ? records : [];
+  const events: EndEvent[] = [];
+  const currentIds = new Set<string>();
 
-  for (const rec of list) {
-    if (!rec || typeof rec !== "object") continue;
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as BridgeRecord;
     const id = rec[idField];
     if (typeof id !== "string" || !id) continue;
     const state = rec.state;
@@ -94,7 +108,7 @@ export function computeEndEvents(kind, records, prevStates, seenIds) {
     // very first poll we ever see it (prev === undefined) is seeded
     // silently — no toast storm on app reload while a recently-ended record
     // is still inside the backend's TTL window.
-    if (isTerminalState(state) && prev && LIVE_STATES.has(prev.state) && !seenIds.has(id)) {
+    if (isTerminalState(state) && prev && LIVE_STATES.has(prev.state as string) && !seenIds.has(id)) {
       events.push({ id, kind, endState: state, record: rec });
       seenIds.add(id);
     }
@@ -109,7 +123,7 @@ export function computeEndEvents(kind, records, prevStates, seenIds) {
   // recur, so there is nothing to keep watching for.
   for (const [id, prev] of prevStates) {
     if (currentIds.has(id)) continue;
-    if (LIVE_STATES.has(prev.state) && !seenIds.has(id)) {
+    if (LIVE_STATES.has(prev.state as string) && !seenIds.has(id)) {
       events.push({ id, kind, endState: null, record: prev });
       seenIds.add(id);
     }
@@ -135,11 +149,12 @@ export function computeEndEvents(kind, records, prevStates, seenIds) {
  *
  * @returns {Array<object>} the records that just paused.
  */
-export function computePauseEvents(records, seenPausedIds) {
+export function computePauseEvents(records: unknown, seenPausedIds: Set<string>): BridgeRecord[] {
   if (!(seenPausedIds instanceof Set)) return [];
-  const events = [];
-  for (const rec of Array.isArray(records) ? records : []) {
-    if (!rec || typeof rec !== "object") continue;
+  const events: BridgeRecord[] = [];
+  for (const item of (Array.isArray(records) ? records : []) as unknown[]) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as BridgeRecord;
     const id = rec.mailbox_id;
     if (typeof id !== "string" || !id) continue;
     if (rec.state === "awaiting_human") {
@@ -160,7 +175,7 @@ export function computePauseEvents(records, seenPausedIds) {
  * Toast call sites in App.jsx — only `errored` gets error styling; every
  * other terminal state is informational.
  */
-export function formatEndEventToast(event) {
+export function formatEndEventToast(event: EndEvent | null | undefined): ToastSpec {
   if (!event || typeof event !== "object") {
     return { message: "Bridge ended", type: "info" };
   }
@@ -217,12 +232,12 @@ export function formatEndEventToast(event) {
  *  A PAUSED bridge still owns its sessions (see LIVE_STATES). Testing
  *  `=== "active"` here would let the user start a second bridge on a session
  *  that is mid-conversation and merely waiting for them to grant rounds. */
-export function buildBusyTerminalIds(mailboxes) {
-  const busy = new Map();
-  const mark = (id, reason) => {
+export function buildBusyTerminalIds(mailboxes: unknown): Map<string, string> {
+  const busy = new Map<string, string>();
+  const mark = (id: string | null | undefined, reason: string) => {
     if (id && !busy.has(id)) busy.set(id, reason);
   };
-  for (const mbx of Array.isArray(mailboxes) ? mailboxes : []) {
+  for (const mbx of (Array.isArray(mailboxes) ? mailboxes : []) as (BridgeRecord | null | undefined)[]) {
     if (isTerminalState(mbx?.state)) continue;
     if (!mbx?.state) continue;
     mark(mbx.lead_id, MAILBOX_KIND);
@@ -233,7 +248,7 @@ export function buildBusyTerminalIds(mailboxes) {
 
 /** Build the "Lead + N workers" name fragment for a toast, or "" if the record
  *  doesn't expose names. */
-function describeNames(kind, record) {
+function describeNames(_kind: string, record: BridgeRecord): string {
   const participants = Array.isArray(record.participants) ? record.participants : [];
   const lead = participants.find((p) => p?.role === "lead");
   const workers = participants.filter((p) => p?.role === "worker");

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the resize/zoom-sync path added to PopoutTerminal.jsx as part of
  * the cols/rows-desync investigation.
@@ -19,6 +18,7 @@
  *   5. resize_dedupe_suppresses_unchanged_dims          — parity with TerminalPane
  */
 
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
@@ -29,16 +29,16 @@ import { ZOOM_STORAGE_KEY } from "../utils/terminalFit";
 // jsdom polyfills
 // ---------------------------------------------------------------------------
 
-let capturedResizeCallback = null;
+let capturedResizeCallback: (() => void) | null = null;
 globalThis.ResizeObserver = class ResizeObserver {
-  constructor(cb) { capturedResizeCallback = cb; }
+  constructor(cb: () => void) { capturedResizeCallback = cb; }
   observe() {}
   unobserve() {}
   disconnect() {}
-};
+} as unknown as typeof ResizeObserver;
 
-globalThis.requestAnimationFrame = (fn) => { fn(); return 0; };
-globalThis.cancelAnimationFrame = () => {};
+globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => { fn(0); return 0; }) as unknown as typeof requestAnimationFrame;
+globalThis.cancelAnimationFrame = (() => {}) as unknown as typeof cancelAnimationFrame;
 
 if (typeof globalThis.BroadcastChannel === "undefined") {
   globalThis.BroadcastChannel = class BroadcastChannel {
@@ -47,13 +47,13 @@ if (typeof globalThis.BroadcastChannel === "undefined") {
     addEventListener() {}
     removeEventListener() {}
     close() {}
-  };
+  } as unknown as typeof BroadcastChannel;
 }
 
 // jsdom does not do real layout — patch the prototype so every element
 // reports a "visible, normally sized" box, including the termRef div created
 // during the very first synchronous mount-time fit.
-let restoreClientSizeProto;
+let restoreClientSizeProto: (() => void) | undefined;
 function mockDefaultClientSize(width = 800, height = 400) {
   const widthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
   const heightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
@@ -104,8 +104,8 @@ vi.mock("../hooks/useTheme", () => ({
 // WebSocket mock
 // ---------------------------------------------------------------------------
 
-let wsSendSpy;
-let wsInstance;
+let wsSendSpy: ReturnType<typeof vi.fn>;
+let wsInstance: MockBag;
 
 function installWebSocketMock() {
   wsSendSpy = vi.fn();
@@ -117,28 +117,28 @@ function installWebSocketMock() {
     removeEventListener: vi.fn(),
   };
   const MockWebSocket = vi.fn().mockImplementation(() => wsInstance);
-  MockWebSocket.OPEN = 1;
-  MockWebSocket.CONNECTING = 0;
-  MockWebSocket.CLOSING = 2;
-  MockWebSocket.CLOSED = 3;
-  globalThis.WebSocket = MockWebSocket;
+  (MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+  (MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+  (MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+  (MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+  globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 }
 
 function sentResizes() {
   return wsSendSpy.mock.calls
     .map(([raw]) => JSON.parse(raw))
-    .filter((msg) => msg.type === "resize");
+    .filter((msg: { type?: string }) => msg.type === "resize");
 }
 
 // ---------------------------------------------------------------------------
 // Terminal mock — mutable cols/rows/options.fontSize
 // ---------------------------------------------------------------------------
 
-let mockTerm;
+let mockTerm: MockBag;
 
 async function setupTerminalMock() {
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation((opts) => {
+  vi.mocked(Terminal).mockImplementation(((opts?: { fontSize?: number }) => {
     mockTerm = {
       loadAddon: vi.fn(),
       open: vi.fn(),
@@ -164,7 +164,7 @@ async function setupTerminalMock() {
       _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
     };
     return mockTerm;
-  });
+  }) as never);
 }
 
 async function renderPopout() {
@@ -174,7 +174,7 @@ async function renderPopout() {
   const { getPlatformInfo } = await import("../utils/platformInfo");
   await getPlatformInfo();
 
-  let result;
+  let result!: ReturnType<typeof render>;
   await act(async () => {
     result = render(
       React.createElement(PopoutTerminal, {
@@ -268,13 +268,13 @@ describe("PopoutTerminal — resize dedupe (parity with TerminalPane)", () => {
     wsSendSpy.mockClear();
 
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toEqual([{ type: "resize", cols: 136, rows: 26 }]);
 
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toHaveLength(1);
@@ -288,7 +288,7 @@ describe("PopoutTerminal — resize dedupe (parity with TerminalPane)", () => {
     // Establish a known baseline send (mirrors the dedupe test above, which
     // doesn't rely on PopoutTerminal's mount-time send mechanics either).
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toEqual([{ type: "resize", cols: 136, rows: 26 }]);
@@ -298,7 +298,7 @@ describe("PopoutTerminal — resize dedupe (parity with TerminalPane)", () => {
     });
 
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
 
@@ -314,7 +314,7 @@ describe("PopoutTerminal — resize dedupe (parity with TerminalPane)", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await renderPopout();
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     wsSendSpy.mockClear();
@@ -329,12 +329,12 @@ describe("PopoutTerminal — resize dedupe (parity with TerminalPane)", () => {
 
     // A layout change while following keeps the foreign size.
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toHaveLength(0);
 
-    await act(async () => { chip.click(); });
+    await act(async () => { (chip as HTMLElement).click(); });
     expect(sentResizes()).toEqual([{ type: "resize", cols: 136, rows: 26 }]);
     expect(document.querySelector('[data-testid="pane-foreign-size"]')).toBeNull();
     vi.useRealTimers();

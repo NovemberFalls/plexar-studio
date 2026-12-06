@@ -1,7 +1,8 @@
-// @ts-nocheck
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { Search } from "lucide-react";
 import UsageLimitsPill from "../UsageLimitsPill";
+import type { UsageLimitsSession } from "../UsageLimitsPill";
 
 // Presentational-only command bar for the Workspace shell. All click handlers
 // (palette open, defaults popover open) are owned by the caller (App.jsx);
@@ -14,7 +15,7 @@ import UsageLimitsPill from "../UsageLimitsPill";
 // there is invisible until the user opens that popover, which defeats the
 // point of an at-a-glance quota readout.
 
-function PaletteTrigger({ onOpenPalette }) {
+function PaletteTrigger({ onOpenPalette }: { onOpenPalette?: () => void }) {
   return (
     <button
       type="button"
@@ -69,6 +70,14 @@ function PaletteTrigger({ onOpenPalette }) {
   );
 }
 
+interface CommandBarProps {
+  title?: ReactNode;
+  workspaceName?: ReactNode;
+  onOpenPalette?: () => void;
+  controls?: ReactNode;
+  usageSession?: UsageLimitsSession | null;
+}
+
 export default function CommandBar({
   title,
   workspaceName,
@@ -81,7 +90,7 @@ export default function CommandBar({
   // each control.
   controls,
   usageSession = null,
-}) {
+}: CommandBarProps) {
   const [limitsOpen, setLimitsOpen] = useState(false);
 
   return (

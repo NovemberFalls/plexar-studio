@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Settings ▸ Claude CLI.
  *
@@ -60,7 +59,7 @@ const CLI_NOT_FOUND = {
 const VERSION = { app: "1.10.1", cli: "1.10.1", python: "3.11.9", platform: "win32" };
 
 it("explains the installed CLI's separate manual update workflow", async () => {
-  globalThis.fetch = mockFetch({ cli: CLI_ENV });
+  globalThis.fetch = mockFetch({ cli: CLI_ENV }) as unknown as typeof fetch;
   render(<ClaudeCliSettings />);
   const note = screen.getByTestId("cli-update-note");
   expect(note).toHaveTextContent("auto-updates are disabled");
@@ -71,8 +70,8 @@ it("explains the installed CLI's separate manual update workflow", async () => {
 });
 
 /** Route every fetch by URL so the page's two parallel reads stay independent. */
-function mockFetch({ cli, version = VERSION, cliStatus = 200, cliThrows = false }) {
-  return vi.fn(async (url) => {
+function mockFetch({ cli, version = VERSION, cliStatus = 200, cliThrows = false }: { cli?: unknown; version?: unknown; cliStatus?: number; cliThrows?: boolean }) {
+  return vi.fn(async (url: string) => {
     if (String(url).includes("/api/cli")) {
       if (cliThrows) throw new Error("network down");
       return { ok: cliStatus === 200, status: cliStatus, json: async () => cli };
@@ -215,8 +214,8 @@ describe("ClaudeCliSettings", () => {
   });
 
   it("refetches on Re-check and reflects the new answer", async () => {
-    let payload = CLI_NOT_FOUND;
-    const fetchMock = vi.fn(async (url) => {
+    let payload: Record<string, unknown> = CLI_NOT_FOUND;
+    const fetchMock = vi.fn(async (url: string) => {
       if (String(url).includes("/api/cli")) {
         return { ok: true, status: 200, json: async () => payload };
       }

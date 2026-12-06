@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the Settings ▸ Remote "Tunnel connector" card.
  *
@@ -7,6 +6,7 @@
  * component entirely; a token value is never rendered anywhere; the
  * foreign_running case renders a note rather than an error.
  */
+import type { TestSettingsProps } from "./helpers/settingsProps";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -41,13 +41,13 @@ const TUNNEL_RUNNING = {
   log_tail: ["INF Registered tunnel connection connIndex=0"],
 };
 
-function jsonResponse(body, ok = true, status = 200) {
+function jsonResponse(body: unknown, ok = true, status = 200) {
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
-function makeFetchMock({ tunnel = TUNNEL_STOPPED, tokenOk = true } = {}) {
-  const calls = [];
-  const fn = vi.fn((url, opts = {}) => {
+function makeFetchMock({ tunnel = TUNNEL_STOPPED, tokenOk = true }: { tunnel?: Record<string, unknown>; tokenOk?: boolean } = {}) {
+  const calls: string[] = [];
+  const fn = vi.fn((url: string, opts: RequestInit = {}) => {
     const method = opts.method || "GET";
     calls.push(`${method} ${url}`);
     if (url === "/api/remote/tunnel" && method === "GET") return jsonResponse(tunnel);
@@ -69,23 +69,22 @@ function makeFetchMock({ tunnel = TUNNEL_STOPPED, tokenOk = true } = {}) {
     }
     return jsonResponse({});
   });
-  fn.calls = calls;
-  return fn;
+  return Object.assign(fn, { calls });
 }
 
-function makeSettingsProps(draft = { remote: { enabled: true, hostname: "", tunnel: { enabled: true, autostart: true } } }) {
+function makeSettingsProps(draft: Record<string, unknown> = { remote: { enabled: true, hostname: "", tunnel: { enabled: true, autostart: true } } }): TestSettingsProps {
   return {
-    get: (path, fallback) => {
+    get: (path: string, fallback: unknown) => {
       const parts = path.split(".");
-      let cur = draft;
+      let cur: unknown = draft;
       for (const p of parts) {
         if (cur == null || typeof cur !== "object" || !(p in cur)) return fallback;
-        cur = cur[p];
+        cur = (cur as Record<string, unknown>)[p];
       }
       return cur === undefined ? fallback : cur;
     },
     setField: vi.fn(),
-  };
+  } as unknown as TestSettingsProps;
 }
 
 beforeEach(() => {
@@ -103,7 +102,7 @@ afterEach(() => {
 describe("RemoteSettings — tunnel connector", () => {
   it("Start posts to the start route", async () => {
     const fetchMock = makeFetchMock();
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-start")).not.toBeDisabled());
@@ -117,7 +116,7 @@ describe("RemoteSettings — tunnel connector", () => {
 
   it("Stop posts to the stop route when running", async () => {
     const fetchMock = makeFetchMock({ tunnel: TUNNEL_RUNNING });
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-stop")).toBeInTheDocument());
@@ -127,7 +126,7 @@ describe("RemoteSettings — tunnel connector", () => {
 
   it("toggling 'Run when Studio starts' saves immediately and re-polls status", async () => {
     const fetchMock = makeFetchMock();
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     const props = makeSettingsProps({
       remote: { enabled: true, hostname: "", tunnel: { enabled: false, autostart: true } },
     });
@@ -142,12 +141,12 @@ describe("RemoteSettings — tunnel connector", () => {
     expect(props.setField).toHaveBeenCalledWith("remote.tunnel.autostart", true);
     expect(props.setField).toHaveBeenCalledWith("remote.tunnel.enabled", true);
     // Re-polls the tunnel status right away rather than waiting for the next tick.
-    const getCallsAfterToggle = fetchMock.calls.filter((c) => c === "GET /api/remote/tunnel").length;
+    const getCallsAfterToggle = fetchMock.calls.filter((c: unknown) => c === "GET /api/remote/tunnel").length;
     expect(getCallsAfterToggle).toBeGreaterThanOrEqual(2);
   });
 
   it("disables Start with a reason when no token is set", async () => {
-    globalThis.fetch = makeFetchMock({ tunnel: { ...TUNNEL_STOPPED, token_set: false } });
+    globalThis.fetch = makeFetchMock({ tunnel: { ...TUNNEL_STOPPED, token_set: false } }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-start")).toBeDisabled());
@@ -159,7 +158,7 @@ describe("RemoteSettings — tunnel connector", () => {
   it("disables Start with the install line when cloudflared is missing", async () => {
     globalThis.fetch = makeFetchMock({
       tunnel: { ...TUNNEL_STOPPED, installed: false, binary: null },
-    });
+    }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-start")).toBeDisabled());
@@ -170,7 +169,7 @@ describe("RemoteSettings — tunnel connector", () => {
   });
 
   it("shows 'Token set' with Replace/Remove and never renders a token value", async () => {
-    globalThis.fetch = makeFetchMock({ tunnel: TUNNEL_RUNNING });
+    globalThis.fetch = makeFetchMock({ tunnel: TUNNEL_RUNNING }) as unknown as typeof fetch;
     const { container } = render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-token-set")).toBeInTheDocument());
@@ -182,7 +181,7 @@ describe("RemoteSettings — tunnel connector", () => {
 
   it("the token field is a password input, is PUT, and leaves state after submit", async () => {
     const fetchMock = makeFetchMock({ tunnel: { ...TUNNEL_STOPPED, token_set: false } });
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     const { container } = render(<RemoteSettings {...makeSettingsProps()} />);
 
     const input = await screen.findByTestId("tunnel-token-input");
@@ -193,7 +192,7 @@ describe("RemoteSettings — tunnel connector", () => {
 
     await waitFor(() => expect(fetchMock.calls).toContain("PUT /api/remote/tunnel/token"));
     const body = JSON.parse(
-      fetchMock.mock.calls.find(([u, o]) => u === "/api/remote/tunnel/token" && o?.method === "PUT")[1].body
+      fetchMock.mock.calls.find(([u, o]) => u === "/api/remote/tunnel/token" && o?.method === "PUT")![1]!.body as string
     );
     expect(body).toEqual({ token: TOKEN });
 
@@ -203,7 +202,7 @@ describe("RemoteSettings — tunnel connector", () => {
 
   it("Remove deletes the token", async () => {
     const fetchMock = makeFetchMock({ tunnel: TUNNEL_STOPPED });
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-token-remove")).toBeInTheDocument());
@@ -214,7 +213,7 @@ describe("RemoteSettings — tunnel connector", () => {
   it("renders foreign_running as a note, not an error", async () => {
     globalThis.fetch = makeFetchMock({
       tunnel: { ...TUNNEL_STOPPED, foreign_running: true },
-    });
+    }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     const note = await screen.findByTestId("tunnel-foreign-note");
@@ -226,7 +225,7 @@ describe("RemoteSettings — tunnel connector", () => {
   it("does not tell a healthy connector to stop because another cloudflared exists", async () => {
     globalThis.fetch = makeFetchMock({
       tunnel: { ...TUNNEL_RUNNING, foreign_running: true },
-    });
+    }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     const note = await screen.findByTestId("tunnel-foreign-note");
@@ -235,7 +234,7 @@ describe("RemoteSettings — tunnel connector", () => {
   });
 
   it("shows the log tail only when expanded", async () => {
-    globalThis.fetch = makeFetchMock({ tunnel: TUNNEL_RUNNING });
+    globalThis.fetch = makeFetchMock({ tunnel: TUNNEL_RUNNING }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
 
     await waitFor(() => expect(screen.getByTestId("tunnel-log-toggle")).toBeInTheDocument());

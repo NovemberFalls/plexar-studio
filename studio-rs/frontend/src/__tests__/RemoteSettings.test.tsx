@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Settings ▸ Remote.
  *
@@ -8,6 +7,7 @@
  * DELETE, and only removes the row on success, keeping it (with an inline
  * error) on failure.
  */
+import type { TestSettingsProps } from "./helpers/settingsProps";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -32,7 +32,7 @@ const STATUS_ON = {
 
 const STATUS_OFF = { enabled: false, hostname: "", protocol: 1, devices: [] };
 
-function jsonResponse(body, ok = true) {
+function jsonResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, json: () => Promise.resolve(body) });
 }
 
@@ -54,8 +54,11 @@ function makeFetchMock({
   cfConfigOk = true,
   probeResult = { hostname: "studio.example.com", classification: "guarded", status: 401 },
   probeOk = true,
+}: {
+  status?: unknown; pairing?: unknown; pairingOk?: boolean; deleteOk?: boolean; deleteBody?: unknown;
+  cfStatus?: unknown; cfConfig?: unknown; cfConfigOk?: boolean; probeResult?: unknown; probeOk?: boolean;
 } = {}) {
-  return vi.fn((url, opts = {}) => {
+  return vi.fn((url: string, opts: RequestInit = {}) => {
     const method = opts.method || "GET";
     if (url === "/api/remote/status" && method === "GET") {
       return jsonResponse(status);
@@ -87,20 +90,20 @@ function makeFetchMock({
   });
 }
 
-function makeSettingsProps(overrides = {}) {
-  const draft = { remote: { enabled: true, hostname: "https://studio.example.com" }, ...overrides };
+function makeSettingsProps(overrides: Record<string, unknown> = {}): TestSettingsProps {
+  const draft: Record<string, unknown> = { remote: { enabled: true, hostname: "https://studio.example.com" }, ...overrides };
   return {
-    get: (path, fallback) => {
+    get: (path: string, fallback: unknown) => {
       const parts = path.split(".");
-      let cur = draft;
+      let cur: unknown = draft;
       for (const p of parts) {
         if (cur == null || typeof cur !== "object" || !(p in cur)) return fallback;
-        cur = cur[p];
+        cur = (cur as Record<string, unknown>)[p];
       }
       return cur === undefined ? fallback : cur;
     },
     setField: vi.fn(),
-  };
+  } as unknown as TestSettingsProps;
 }
 
 // Steps 1 and 2 fold into a status line once both are saved; open them again.
@@ -125,7 +128,7 @@ afterEach(() => {
 
 describe("RemoteSettings — devices", () => {
   it("renders devices from GET /api/remote/status", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_ON });
+    globalThis.fetch = makeFetchMock({ status: STATUS_ON }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await waitFor(() => expect(screen.getByTestId("devices-table")).toBeInTheDocument());
     expect(screen.getByText("Len's Pixel")).toBeInTheDocument();
@@ -134,7 +137,7 @@ describe("RemoteSettings — devices", () => {
 
 describe("RemoteSettings — pairing gate", () => {
   it("disables the pairing button with a reason when remote is off", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_OFF });
+    globalThis.fetch = makeFetchMock({ status: STATUS_OFF }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps({ remote: { enabled: false, hostname: "" } })} />);
     await waitFor(() => expect(screen.getByTestId("start-pairing")).toBeInTheDocument());
     expect(screen.getByTestId("start-pairing")).toBeDisabled();
@@ -142,7 +145,7 @@ describe("RemoteSettings — pairing gate", () => {
   });
 
   it("disables Pair a device with the address reason when no address is saved", async () => {
-    globalThis.fetch = makeFetchMock({ status: { ...STATUS_ON, hostname: "" } });
+    globalThis.fetch = makeFetchMock({ status: { ...STATUS_ON, hostname: "" } }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps({ remote: { enabled: true, hostname: "" } })} />);
     await waitFor(() => expect(screen.getByTestId("pairing-blocked-reason")).toBeInTheDocument());
     expect(screen.getByTestId("start-pairing")).toBeDisabled();
@@ -155,7 +158,7 @@ describe("RemoteSettings — pairing gate", () => {
 
 describe("RemoteSettings — pairing flow", () => {
   it("enabling then pairing shows the code and a QR image containing data", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_ON });
+    globalThis.fetch = makeFetchMock({ status: STATUS_ON }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await waitFor(() => expect(screen.getByTestId("start-pairing")).not.toBeDisabled());
 
@@ -172,7 +175,7 @@ describe("RemoteSettings — pairing flow", () => {
     globalThis.fetch = makeFetchMock({
       status: STATUS_ON,
       pairing: { code: "ABCD-EFGH", expires_at: Date.now() / 1000 + 300, url: "https://studio.example.com", qr_payload: payload },
-    });
+    }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await waitFor(() => expect(screen.getByTestId("start-pairing")).not.toBeDisabled());
     fireEvent.click(screen.getByTestId("start-pairing"));
@@ -185,7 +188,7 @@ describe("RemoteSettings — pairing flow", () => {
   });
 
   it("renders a 409 pairing error inline", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_ON, pairing: { error: "remote disabled" }, pairingOk: false });
+    globalThis.fetch = makeFetchMock({ status: STATUS_ON, pairing: { error: "remote disabled" }, pairingOk: false }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await waitFor(() => expect(screen.getByTestId("start-pairing")).not.toBeDisabled());
     fireEvent.click(screen.getByTestId("start-pairing"));
@@ -195,7 +198,7 @@ describe("RemoteSettings — pairing flow", () => {
 
 describe("RemoteSettings — revoke", () => {
   it("opens an in-app confirm, awaits DELETE, and removes the row on success", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_ON, deleteOk: true });
+    globalThis.fetch = makeFetchMock({ status: STATUS_ON, deleteOk: true }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await waitFor(() => expect(screen.getByTestId("device-row-dv_abc123")).toBeInTheDocument());
 
@@ -209,7 +212,7 @@ describe("RemoteSettings — revoke", () => {
   });
 
   it("keeps the row and shows an inline error when DELETE fails", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_ON, deleteOk: false });
+    globalThis.fetch = makeFetchMock({ status: STATUS_ON, deleteOk: false }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await waitFor(() => expect(screen.getByTestId("device-row-dv_abc123")).toBeInTheDocument());
 
@@ -223,7 +226,7 @@ describe("RemoteSettings — revoke", () => {
 
 describe("RemoteSettings — page structure", () => {
   it("orders the cards 1, 2, 3, devices and keeps Harness off the page", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await openSetup();
     const ids = ["card-setup-summary", "card-remote-toggle", "card-reach", "card-pairing", "card-devices"];
@@ -242,14 +245,14 @@ describe("RemoteSettings — page structure", () => {
 
 describe("RemoteSettings — how devices reach this machine", () => {
   it("shows 'No address set' until one is typed", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps({ remote: { enabled: true, hostname: "" } })} />);
     await openSetup();
     expect(screen.getByTestId("reach-status")).toHaveTextContent("No address set");
   });
 
   it("choosing 'Only devices on this network' writes remote.lan.enabled, and leaving it writes it back", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     const props = makeSettingsProps();
     render(<RemoteSettings {...props} />);
     await openSetup();
@@ -264,7 +267,7 @@ describe("RemoteSettings — how devices reach this machine", () => {
   it("shows the local address, the port and the plain-words notes in local mode, and no tunnel fields", async () => {
     globalThis.fetch = makeFetchMock({
       status: { ...STATUS_ON, lan: { enabled: true, port: 8421, running: true, url: "http://192.168.1.20:8421", error: null } },
-    });
+    }) as unknown as typeof fetch;
     const props = makeSettingsProps({
       remote: { enabled: true, hostname: "https://studio.example.com", lan: { enabled: true, port: 8421 } },
     });
@@ -287,7 +290,7 @@ describe("RemoteSettings — how devices reach this machine", () => {
   it("blocks pairing with the listener's own error when local mode cannot listen", async () => {
     globalThis.fetch = makeFetchMock({
       status: { ...STATUS_ON, lan: { enabled: true, port: 8421, running: false, url: "", error: "Port 8421 is not available on this computer." } },
-    });
+    }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps({ remote: { enabled: true, hostname: "", lan: { enabled: true, port: 8421 } } })} />);
     await waitFor(() =>
       expect(screen.getByTestId("pairing-blocked-reason")).toHaveTextContent("Port 8421 is not available on this computer.")
@@ -298,7 +301,7 @@ describe("RemoteSettings — how devices reach this machine", () => {
   });
 
   it("starts on the tunnel answer when it is enabled; switching to own-address hides the connector and writes no setting", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     const props = makeSettingsProps({
       remote: { enabled: true, hostname: "https://studio.example.com", tunnel: { enabled: true } },
     });
@@ -320,7 +323,7 @@ describe("RemoteSettings — how devices reach this machine", () => {
 
 describe("RemoteSettings — Cloudflare config example", () => {
   it("renders the cloudflared status line behind the disclosure", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await openSetup();
     expect(screen.queryByTestId("config-example")).toBeNull();
@@ -332,7 +335,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
   });
 
   it("Generate config shows the yml and the command list with copy buttons", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await openSetup();
     fireEvent.click(screen.getByTestId("config-example-toggle"));
@@ -351,7 +354,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
 
   it("shows an inline copy error when the clipboard write fails", async () => {
     navigator.clipboard.writeText = vi.fn(() => Promise.reject(new Error("nope")));
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await openSetup();
     fireEvent.click(screen.getByTestId("config-example-toggle"));
@@ -366,7 +369,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
   it("Test public URL shows the classification and its repair hint", async () => {
     globalThis.fetch = makeFetchMock({
       probeResult: { hostname: "studio.example.com", classification: "unreachable", status: null },
-    });
+    }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await openSetup();
     await waitFor(() => expect(screen.getByTestId("probe-public-url")).not.toBeDisabled());
@@ -378,7 +381,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
   });
 
   it("renders an inline error when the probe request itself fails", async () => {
-    globalThis.fetch = makeFetchMock({ probeOk: false });
+    globalThis.fetch = makeFetchMock({ probeOk: false }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await openSetup();
     await waitFor(() => expect(screen.getByTestId("probe-public-url")).not.toBeDisabled());
@@ -387,7 +390,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
   });
 
   it("disables the Cloudflare tools with a reason when there is no public URL set", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(
       <RemoteSettings {...makeSettingsProps({ remote: { enabled: true, hostname: "" } })} />
     );
@@ -399,7 +402,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
   });
 
   it("toggling Cloudflare Access required writes remote.access_required via setField", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     const props = makeSettingsProps();
     render(<RemoteSettings {...props} />);
     await openSetup();
@@ -411,7 +414,7 @@ describe("RemoteSettings — Cloudflare config example", () => {
 
 describe("RemoteSettings — tabs and the folded setup", () => {
   it("keeps the two directions on separate tabs", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await screen.findByTestId("card-pairing");
     expect(screen.getByTestId("remote-tab-host")).toHaveAttribute("aria-selected", "true");
@@ -426,7 +429,7 @@ describe("RemoteSettings — tabs and the folded setup", () => {
   });
 
   it("folds steps 1 and 2 into a status line once both are saved, and reopens them", async () => {
-    globalThis.fetch = makeFetchMock();
+    globalThis.fetch = makeFetchMock() as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await screen.findByTestId("card-setup-summary");
     expect(screen.getByTestId("setup-summary-address")).toHaveTextContent("https://studio.example.com");
@@ -442,7 +445,7 @@ describe("RemoteSettings — tabs and the folded setup", () => {
   });
 
   it("shows the steps, and no status line, while setup is unfinished", async () => {
-    globalThis.fetch = makeFetchMock({ status: STATUS_OFF });
+    globalThis.fetch = makeFetchMock({ status: STATUS_OFF }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps({ remote: { enabled: false, hostname: "" } })} />);
     await screen.findByTestId("card-remote-toggle");
     expect(screen.getByTestId("card-reach")).toBeInTheDocument();
@@ -452,7 +455,7 @@ describe("RemoteSettings — tabs and the folded setup", () => {
 
 describe("RemoteSettings — device list hygiene", () => {
   const day = 86400000;
-  const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString();
+  const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
   const DEVICES = [
     { id: "dv_old", name: "Old phone", created_at: iso(90 * day), last_seen: iso(60 * day), revoked_at: null },
     { id: "dv_gone", name: "Gone phone", created_at: iso(90 * day), last_seen: iso(80 * day), revoked_at: iso(70 * day) },
@@ -460,7 +463,7 @@ describe("RemoteSettings — device list hygiene", () => {
   ];
 
   it("hides revoked devices until asked, and lists the most recently seen first", async () => {
-    globalThis.fetch = makeFetchMock({ status: { ...STATUS_ON, devices: DEVICES } });
+    globalThis.fetch = makeFetchMock({ status: { ...STATUS_ON, devices: DEVICES } }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await screen.findByTestId("devices-table");
     expect(screen.queryByTestId("device-row-dv_gone")).toBeNull();
@@ -476,7 +479,7 @@ describe("RemoteSettings — device list hygiene", () => {
   });
 
   it("flags an active device not seen for 30 days, and only that one", async () => {
-    globalThis.fetch = makeFetchMock({ status: { ...STATUS_ON, devices: DEVICES } });
+    globalThis.fetch = makeFetchMock({ status: { ...STATUS_ON, devices: DEVICES } }) as unknown as typeof fetch;
     render(<RemoteSettings {...makeSettingsProps()} />);
     await screen.findByTestId("devices-table");
     expect(screen.getByTestId("device-stale-dv_old")).toHaveTextContent("not seen for 60 days");

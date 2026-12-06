@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ThemePopover — accent supersession.
  *
@@ -18,18 +17,19 @@
  *   - --cc-working gets the same treatment: an override on it stops the pane
  *     glow from following the accent, so it is named and clearable too
  */
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemePopover } from "../components/ActivityRail.tsx";
 
-let themeApi;
+let themeApi: MockBag;
 
 vi.mock("../hooks/useTheme", () => ({
   useTheme: () => themeApi,
 }));
 
-function makeTheme(tokenOverrides = {}, clearResult = { ok: true }) {
+function makeTheme(tokenOverrides: Record<string, string> = {}, clearResult: unknown = { ok: true }) {
   return {
     themeId: "va-night",
     themes: [{ id: "va-night", label: "Visual Assist Night", group: "dark" }],
@@ -45,7 +45,7 @@ function makeTheme(tokenOverrides = {}, clearResult = { ok: true }) {
   };
 }
 
-function setup(tokenOverrides, clearResult) {
+function setup(tokenOverrides: Record<string, string>, clearResult?: unknown) {
   themeApi = makeTheme(tokenOverrides, clearResult);
   render(<ThemePopover onClose={vi.fn()} />);
   return themeApi;

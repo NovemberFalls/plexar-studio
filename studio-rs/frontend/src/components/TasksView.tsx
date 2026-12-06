@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- resolveBucket/normalizeBucketPath
  * are pure helpers the test suite exercises directly; splitting them into a
  * separate module for fast-refresh's sake would be pure ceremony here. */
@@ -25,6 +24,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Webview } from "@tauri-apps/api/webview";
 import { ListChecks, ExternalLink } from "lucide-react";
 
 export const TASKS_WEBVIEW_LABEL = "plexar-tasks-embedded";
@@ -47,10 +47,31 @@ export const TASKS_WEBVIEW_LABEL = "plexar-tasks-embedded";
  *      (bucket switch) and when the window unloads, so it is never orphaned.
  */
 const PROBE_FRESH_MS = 30_000;
-let probeCache = { value: null, at: 0, inflight: null };
-let live = { view: null, url: null };
+export interface FrameworkBucketInfo {
+  cwd?: string | null;
+  [extra: string]: unknown;
+}
+export type FrameworkBuckets = Record<string, FrameworkBucketInfo>;
+export interface FrameworkProbe {
+  up: boolean;
+  base: string | null;
+  reason?: string;
+  buckets?: FrameworkBuckets;
+  orch?: boolean;
+}
+interface ProbeCache {
+  value: FrameworkProbe | null;
+  at: number;
+  inflight: Promise<FrameworkProbe> | null;
+}
+interface LiveView {
+  view: Webview | null;
+  url: string | null;
+}
+let probeCache: ProbeCache = { value: null, at: 0, inflight: null };
+let live: LiveView = { view: null, url: null };
 
-async function runProbe() {
+async function runProbe(): Promise<FrameworkProbe> {
   try {
     const res = await fetch("/api/framework/summary");
     const data = await res.json().catch(() => null);
@@ -100,7 +121,7 @@ function anyOverlayOpen() {
 /** Normalise a filesystem path the same way on both sides of a comparison:
  *  backslashes to forward slashes, no trailing slash, lowercase. Pinned by
  *  HANDOFF-studio-framework-pilot.md §3.2 B9. */
-export function normalizeBucketPath(p) {
+export function normalizeBucketPath(p: unknown) {
   if (typeof p !== "string" || !p) return "";
   let s = p.replace(/\\/g, "/").toLowerCase();
   while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
@@ -109,10 +130,10 @@ export function normalizeBucketPath(p) {
 
 /** Which framework bucket (if any) the active Location's folder belongs to:
  *  equal to the bucket's cwd, or nested inside it. Longest cwd wins ties. */
-export function resolveBucket(activeLocationFolder, buckets) {
+export function resolveBucket(activeLocationFolder: string | null | undefined, buckets: FrameworkBuckets | null | undefined) {
   const folder = normalizeBucketPath(activeLocationFolder);
   if (!folder || !buckets || typeof buckets !== "object") return null;
-  let best = null;
+  let best: string | null = null;
   let bestLen = -1;
   for (const [name, info] of Object.entries(buckets)) {
     const cwd = normalizeBucketPath(info?.cwd);
@@ -129,7 +150,10 @@ export function resolveBucket(activeLocationFolder, buckets) {
 /** The page TASKS opens. A run named by a toast wins; otherwise the bucket match
  *  (older framework) and, on an orch framework, the focused pane's session id so
  *  the page opens on that pane's runs. Null while the framework is not up. */
-export function buildTasksUrl(probe, { bucket = null, sessionId = null, runId = null } = {}) {
+export function buildTasksUrl(
+  probe: FrameworkProbe | null | undefined,
+  { bucket = null, sessionId = null, runId = null }: { bucket?: string | null; sessionId?: string | null; runId?: string | null } = {},
+) {
   if (!probe?.up || !probe.base) return null;
   const params = new URLSearchParams();
   if (probe.orch && runId) {
@@ -142,16 +166,24 @@ export function buildTasksUrl(probe, { bucket = null, sessionId = null, runId = 
   return `${probe.base}/app${qs ? `?${qs}` : ""}`;
 }
 
+export interface TasksViewProps {
+  activeLocationFolder?: string | null;
+  forcedBucket?: string | null;
+  sessionId?: string | null;
+  runId?: string | null;
+  onError?: (message: string) => void;
+}
+
 export default function TasksView({ activeLocationFolder = null, forcedBucket = null,
-  sessionId = null, runId = null, onError }) {
-  const hostRef = useRef(null);
-  const viewRef = useRef(null);
+  sessionId = null, runId = null, onError }: TasksViewProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<Webview | null>(null);
   const [isTauri] = useState(
-    () => typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__),
+    () => typeof window !== "undefined" && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown }).__TAURI_INTERNALS__ || (window as unknown as { __TAURI__?: unknown }).__TAURI__),
   );
-  const [failed, setFailed] = useState(null);
+  const [failed, setFailed] = useState<string | null>(null);
   // null while in flight, then {up:true, base, buckets} or {up:false, base, reason}.
-  const [probe, setProbe] = useState(() => probeCache.value);
+  const [probe, setProbe] = useState<FrameworkProbe | null>(() => probeCache.value);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
@@ -198,7 +230,7 @@ export default function TasksView({ activeLocationFolder = null, forcedBucket = 
   useEffect(() => {
     if (!isTauri || !url) return undefined;
     let cancelled = false;
-    let view = null;
+    let view: Webview | null = null;
 
     // Same page already loaded in a hidden renderer: re-show it, no reload.
     if (live.view && live.url === url) {
@@ -229,7 +261,7 @@ export default function TasksView({ activeLocationFolder = null, forcedBucket = 
           width: Math.max(1, Math.round(r.width)),
           height: Math.max(1, Math.round(r.height)),
         });
-        view.once("tauri://error", (e) => {
+        view.once<unknown>("tauri://error", (e) => {
           const msg = typeof e?.payload === "string" ? e.payload : "the window manager refused it";
           setFailed(msg);
           onErrorRef.current?.(msg);
@@ -239,7 +271,7 @@ export default function TasksView({ activeLocationFolder = null, forcedBucket = 
         live = { view, url };
         sync();
       } catch (err) {
-        if (!cancelled) { setFailed(err.message); onErrorRef.current?.(err.message); }
+        if (!cancelled) { const m = err instanceof Error ? err.message : String(err); setFailed(m); onErrorRef.current?.(m); }
       }
     })();
 

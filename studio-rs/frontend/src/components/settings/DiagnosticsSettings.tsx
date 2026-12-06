@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- parseLogLine,
    levelToken, filterLines and formatBytes are pure helpers unit-tested
    directly; none is a component. */
@@ -40,6 +39,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, ReactNode, UIEvent } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
   Bug,
   FileText,
@@ -51,16 +52,41 @@ import {
 
 // ── tokens / shared style fragments (same idiom as ProvidersSettings) ──
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+/** GET /api/logs (see contract server-routes.md section 7). */
+interface LogsPayload {
+  path?: string;
+  lines?: string[];
+  truncated?: boolean;
+  size_bytes?: number;
+  scope?: "active" | "retained" | string;
+  read_errors?: string[];
+  rotation?: { max_total_bytes?: number; max_bytes?: number; backup_count?: number } | null;
+  file_logging?: boolean;
+}
 
-const CARD = {
+/** One log line after parseLogLine. */
+export interface ParsedLogLine {
+  level: string | null;
+  ts: string | null;
+  logger: string | null;
+  message: string;
+  raw: string;
+}
+
+type LineCount = number | "all";
+
+const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -69,7 +95,7 @@ const LABEL = {
 };
 
 const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"];
-const LINE_COUNTS = [200, 500, 1000, 2000, "all"];
+const LINE_COUNTS: LineCount[] = [200, 500, 1000, 2000, "all"];
 const DEFAULT_LINES = 500;
 const FOLLOW_MS = 3000;
 
@@ -86,7 +112,7 @@ const LINE_RE =
  * Parse one raw log line. Returns `{level: null, raw}` for anything that does
  * not match — the caller renders that verbatim rather than discarding it.
  */
-export function parseLogLine(raw) {
+export function parseLogLine(raw: unknown): ParsedLogLine {
   const text = typeof raw === "string" ? raw : String(raw ?? "");
   const m = LINE_RE.exec(text);
   if (!m) return { level: null, ts: null, logger: null, message: text, raw: text };
@@ -94,7 +120,7 @@ export function parseLogLine(raw) {
 }
 
 /** Level → colour token. `null` (unparsed) gets a neutral, never an error tint. */
-export function levelToken(level) {
+export function levelToken(level: string | null | undefined): string {
   switch (level) {
     case "ERROR":
     case "CRITICAL":
@@ -117,7 +143,7 @@ export function levelToken(level) {
  * level to match. That is a real consequence and the UI says so out loud rather
  * than letting a traceback vanish without explanation.
  */
-export function filterLines(parsed, level, text) {
+export function filterLines(parsed: ParsedLogLine[], level: string | null | undefined, text: string | null | undefined): ParsedLogLine[] {
   const needle = (text || "").trim().toLowerCase();
   return parsed.filter((row) => {
     if (level && level !== "ALL") {
@@ -130,7 +156,7 @@ export function filterLines(parsed, level, text) {
   });
 }
 
-export function formatBytes(bytes) {
+export function formatBytes(bytes: unknown): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "unknown";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -139,7 +165,7 @@ export function formatBytes(bytes) {
 
 // ── primitives ────────────────────────────────────────────
 
-function CardHeader({ icon: Icon, token, name, children }) {
+function CardHeader({ icon: Icon, token, name, children }: { icon?: LucideIcon; token: string; name: string; children?: ReactNode }) {
   return (
     <div
       style={{
@@ -177,7 +203,15 @@ function CardHeader({ icon: Icon, token, name, children }) {
   );
 }
 
-function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, children, testId, alert }) {
+interface CalloutProps {
+  token?: string;
+  icon?: LucideIcon;
+  children?: ReactNode;
+  testId?: string;
+  alert?: boolean;
+}
+
+function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, children, testId, alert }: CalloutProps) {
   return (
     <div
       data-testid={testId}
@@ -202,7 +236,18 @@ function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, chil
   );
 }
 
-function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon, pressed }) {
+interface ActionButtonProps {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  testId?: string;
+  icon?: LucideIcon;
+  pressed?: boolean;
+}
+
+function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon, pressed }: ActionButtonProps) {
   return (
     <button
       type="button"
@@ -236,7 +281,16 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
 }
 
 /** Segmented selector used for the line-count control. */
-function Segmented({ label, options, value, onChange, format, testIdPrefix }) {
+interface SegmentedProps<T extends string | number> {
+  label: string;
+  options: T[];
+  value: T;
+  onChange: (next: T) => void;
+  format?: (opt: T) => ReactNode;
+  testIdPrefix: string;
+}
+
+function Segmented<T extends string | number>({ label, options, value, onChange, format, testIdPrefix }: SegmentedProps<T>) {
   return (
     <div
       role="radiogroup"
@@ -285,7 +339,7 @@ function Segmented({ label, options, value, onChange, format, testIdPrefix }) {
  * One log row. Module scope + memo-friendly: the parent memoises the filtered
  * array so typing in the text filter does not re-parse 2000 lines.
  */
-function LogRow({ row, index }) {
+function LogRow({ row, index }: { row: ParsedLogLine; index: number }) {
   const token = levelToken(row.level);
   return (
     <div
@@ -321,26 +375,26 @@ function LogRow({ row, index }) {
 // ── page ──────────────────────────────────────────────────
 
 export default function DiagnosticsSettings() {
-  const [payload, setPayload] = useState(undefined); // undefined = reading, null = unreachable
-  const [lineCount, setLineCount] = useState(DEFAULT_LINES);
+  const [payload, setPayload] = useState<LogsPayload | null | undefined>(undefined); // undefined = reading, null = unreachable
+  const [lineCount, setLineCount] = useState<LineCount>(DEFAULT_LINES);
   const [loading, setLoading] = useState(false);
   const [levelFilter, setLevelFilter] = useState("ALL");
   const [textFilter, setTextFilter] = useState("");
   const [follow, setFollow] = useState(false);
 
-  const [logLevel, setLogLevel] = useState(null);
-  const [levelChoices, setLevelChoices] = useState(LEVELS);
+  const [logLevel, setLogLevel] = useState<string | null>(null);
+  const [levelChoices, setLevelChoices] = useState<string[]>(LEVELS);
   const [levelBusy, setLevelBusy] = useState(false);
-  const [levelError, setLevelError] = useState(null);
-  const [revealError, setRevealError] = useState(null);
+  const [levelError, setLevelError] = useState<string | null>(null);
+  const [revealError, setRevealError] = useState<string | null>(null);
 
-  const bodyRef = useRef(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
 
-  const load = useCallback(async (count) => {
+  const load = useCallback(async (count: LineCount) => {
     try {
       const res = await fetch(`/api/logs?lines=${encodeURIComponent(count)}`);
-      const data = res.ok ? await res.json() : null;
+      const data = res.ok ? ((await res.json()) as LogsPayload) : null;
       setPayload(data);
     } catch {
       setPayload(null); // best-effort; the offline state is rendered, not thrown
@@ -359,10 +413,10 @@ export default function DiagnosticsSettings() {
     (async () => {
       try {
         const res = await fetch("/api/logs/level");
-        const data = res.ok ? await res.json() : null;
+        const data = res.ok ? ((await res.json()) as { level?: unknown; levels?: unknown }) : null;
         if (cancelled || !data) return;
         if (typeof data.level === "string") setLogLevel(data.level);
-        if (Array.isArray(data.levels) && data.levels.length) setLevelChoices(data.levels);
+        if (Array.isArray(data.levels) && data.levels.length) setLevelChoices(data.levels as string[]);
       } catch {
         // level stays null → the selector says "unknown"
       }
@@ -392,7 +446,7 @@ export default function DiagnosticsSettings() {
     }
   }, [load, lineCount]);
 
-  const changeLevel = useCallback(async (next) => {
+  const changeLevel = useCallback(async (next: string) => {
     setLevelBusy(true);
     setLevelError(null);
     try {
@@ -401,14 +455,14 @@ export default function DiagnosticsSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ level: next }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; level?: unknown };
       if (!res.ok || !data?.ok) {
         setLevelError(data?.error || "The server refused the new log level.");
         return;
       }
       setLogLevel(typeof data.level === "string" ? data.level : next);
     } catch (err) {
-      setLevelError(`Could not reach Plexar Studio's server: ${err.message}`);
+      setLevelError(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
     } finally {
       setLevelBusy(false);
     }
@@ -418,10 +472,10 @@ export default function DiagnosticsSettings() {
     setRevealError(null);
     try {
       const res = await fetch("/api/logs/reveal", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!data?.ok) setRevealError(data?.error || "Plexar Studio could not open the log folder.");
     } catch (err) {
-      setRevealError(`Could not reach Plexar Studio's server: ${err.message}`);
+      setRevealError(`Could not reach Plexar Studio's server: ${errMessage(err)}`);
     }
   }, []);
 
@@ -453,7 +507,7 @@ export default function DiagnosticsSettings() {
     el.scrollTop = el.scrollHeight;
   }, [rows]);
 
-  const onScroll = useCallback((e) => {
+  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
   }, []);

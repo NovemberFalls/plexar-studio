@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * HarnessCard — the Plexar Harness key, permission mode and rig URL.
  *
@@ -7,19 +6,32 @@
  * Behaviour is unchanged from when it lived there.
  */
 import { useEffect, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Bot, KeyRound, TriangleAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type useSettings from "../../hooks/useSettings";
+
+type SettingsApi = ReturnType<typeof useSettings>;
+
+interface HarnessStatus {
+  launcher?: string | null;
+  node_version?: string | null;
+  node_ok?: boolean;
+  key_set?: boolean;
+  key_source?: string | null;
+}
 
 const ACCENT_FG = "#0f1216";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -29,7 +41,7 @@ const LABEL = {
 
 const MONO = "var(--font-mono, monospace)";
 
-const FIELD_GRID = {
+const FIELD_GRID: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
@@ -37,7 +49,14 @@ const FIELD_GRID = {
   padding: "6px 0",
 };
 
-function CardHeader({ icon: Icon, token, name, children }) {
+interface CardHeaderProps {
+  icon?: LucideIcon;
+  token: string;
+  name: string;
+  children?: ReactNode;
+}
+
+function CardHeader({ icon: Icon, token, name, children }: CardHeaderProps) {
   return (
     <div
       style={{
@@ -75,7 +94,15 @@ function CardHeader({ icon: Icon, token, name, children }) {
   );
 }
 
-function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, children, testId, alert }) {
+interface CalloutProps {
+  token?: string;
+  icon?: LucideIcon;
+  children?: ReactNode;
+  testId?: string;
+  alert?: boolean;
+}
+
+function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, children, testId, alert }: CalloutProps) {
   return (
     <div
       data-testid={testId}
@@ -100,7 +127,18 @@ function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, chil
   );
 }
 
-function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon, danger }) {
+interface ActionButtonProps {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  testId?: string;
+  icon?: LucideIcon;
+  danger?: boolean;
+}
+
+function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon, danger }: ActionButtonProps) {
   return (
     <button
       type="button"
@@ -147,24 +185,29 @@ const HARNESS_PERMISSION_MODES = [
  * (`harness.permission_mode`) through the normal useSettings get/setField/save
  * draft flow — it is NOT a live API call like the key.
  */
-export default function HarnessCard({ get, setField }) {
+interface HarnessCardProps {
+  get: SettingsApi["get"];
+  setField: SettingsApi["setField"];
+}
+
+export default function HarnessCard({ get, setField }: HarnessCardProps) {
   // Same fallback as harness_manager.permission_mode() and DEFAULT_SETTINGS, so the
   // picker never shows a mode the backend is not actually using.
   const permissionModeDraft = get("harness.permission_mode", "workspace-write") || "workspace-write";
   const rigUrlDraft = get("harness.rig_url", "") || "";
 
-  const [status, setStatus] = useState(null);
-  const [statusError, setStatusError] = useState(null);
+  const [status, setStatus] = useState<HarnessStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
   const [keyBusy, setKeyBusy] = useState(false);
-  const [keyError, setKeyError] = useState(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
   const [keySaved, setKeySaved] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/harness/status")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("bad status"))))
-      .then((data) => {
+      .then((data: HarnessStatus) => {
         if (!cancelled) setStatus(data);
       })
       .catch(() => {
@@ -186,7 +229,7 @@ export default function HarnessCard({ get, setField }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         setKeyError(data?.error || "Could not save the key");
         return;
@@ -210,7 +253,7 @@ export default function HarnessCard({ get, setField }) {
         setKeyError("Could not clear the key");
         return;
       }
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as HarnessStatus;
       setKeyDraft("");
       setKeySaved(false);
       // A key can remain in the environment after the saved one is cleared.

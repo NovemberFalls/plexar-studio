@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * SessionsTable — "Sessions in this range" (spec §8, card 4). 34px rows,
  * --cc-line separators, and a sticky footer on --cc-bg2 carrying the column
@@ -16,12 +15,14 @@
  * of being guessed at.
  */
 
+import type { CSSProperties, ReactNode } from "react";
+import type { Row } from "./format.ts";
 import { DASH, fmtCost, fmtCount, num, sessionLabel, sumColumn } from "./format.ts";
 
 const ROW_H = 34;
 
 /** Session status → dot token. Anything unrecognised is "not open right now". */
-const STATE_TOKEN = {
+const STATE_TOKEN: Record<string, string> = {
   idle: "var(--cc-idle)",
   busy: "var(--cc-working)",
   waiting: "var(--cc-waiting)",
@@ -29,7 +30,7 @@ const STATE_TOKEN = {
   error: "var(--cc-error)",
 };
 
-const TH = {
+const TH: CSSProperties = {
   fontSize: 9,
   fontWeight: 800,
   letterSpacing: ".08em",
@@ -42,7 +43,7 @@ const TH = {
   background: "var(--cc-surface)",
 };
 
-const TD = {
+const TD: CSSProperties = {
   fontSize: 11,
   color: "var(--cc-fg)",
   padding: "0 10px",
@@ -52,7 +53,7 @@ const TD = {
   borderTop: "1px solid var(--cc-line)",
 };
 
-const TF = {
+const TF: CSSProperties = {
   fontSize: 11,
   fontWeight: 700,
   color: "var(--cc-fg)",
@@ -69,8 +70,8 @@ const NUM_COLUMNS = [
   ["output", "Output"],
 ];
 
-function StateDot({ status }) {
-  const known = typeof status === "string" && STATE_TOKEN[status];
+function StateDot({ status }: { status?: string | null }) {
+  const known = typeof status === "string" ? STATE_TOKEN[status] : undefined;
   const token = known || "var(--cc-muted)";
   return (
     <span
@@ -89,15 +90,24 @@ function StateDot({ status }) {
 }
 
 /** "1,024 / 96" — the paired cache read/write cell. */
-function cacheCell(row) {
+function cacheCell(row: Row | null | undefined): string {
   const r = num(row?.cache_read);
   const w = num(row?.cache_write);
   if (r === null && w === null) return DASH;
   return `${r === null ? DASH : fmtCount(r, DASH)} / ${w === null ? DASH : fmtCount(w, DASH)}`;
 }
 
-function SessionRow({ row, status, onOpenTrace, showLocal }) {
-  const id = row?.terminal_id || "";
+interface SessionRowProps {
+  row: Row;
+  status?: string | null;
+  onOpenTrace?: (terminalId: string) => void;
+  showLocal?: boolean;
+}
+
+function SessionRow({ row, status, onOpenTrace, showLocal }: SessionRowProps) {
+  const id = typeof row?.terminal_id === "string" ? row.terminal_id : "";
+  const project = typeof row?.project === "string" ? row.project : "";
+  const model = typeof row?.model === "string" ? row.model : "";
   const name = sessionLabel(row);
   const clickable = typeof onOpenTrace === "function" && id.length > 0;
   const open = () => {
@@ -144,18 +154,18 @@ function SessionRow({ row, status, onOpenTrace, showLocal }) {
               whiteSpace: "nowrap",
               minWidth: 0,
             }}
-            title={row?.project || undefined}
+            title={project || undefined}
           >
-            {row?.project || DASH}
+            {project || DASH}
           </span>
         </span>
       </td>
       <td style={{ ...TD, textAlign: "left", color: "var(--cc-dim)", maxWidth: 170 }}>
         <span
           style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-          title={row?.model || undefined}
+          title={model || undefined}
         >
-          {row?.model || DASH}
+          {model || DASH}
         </span>
       </td>
       {NUM_COLUMNS.map(([key]) => (
@@ -188,7 +198,15 @@ function SessionRow({ row, status, onOpenTrace, showLocal }) {
 }
 
 /** Footer cell whose title admits when the sum excludes unreported rows. */
-function FooterCell({ rows, column, format, testId, strong }) {
+interface FooterCellProps {
+  rows: Row[];
+  column: string;
+  format: (v: number | null) => string;
+  testId: string;
+  strong?: boolean;
+}
+
+function FooterCell({ rows, column, format, testId, strong }: FooterCellProps) {
   const { value, missing } = sumColumn(rows, column);
   const title =
     missing > 0
@@ -207,9 +225,18 @@ function FooterCell({ rows, column, format, testId, strong }) {
   );
 }
 
-export default function SessionsTable({ rows, statusByTerminalId, onOpenTrace, title, showLocal }) {
-  const list = Array.isArray(rows) ? rows : [];
-  const statuses = statusByTerminalId && typeof statusByTerminalId === "object" ? statusByTerminalId : {};
+interface SessionsTableProps {
+  rows?: Row[] | null;
+  statusByTerminalId?: Record<string, string | null> | null;
+  onOpenTrace?: (terminalId: string) => void;
+  title?: ReactNode;
+  showLocal?: boolean;
+}
+
+export default function SessionsTable({ rows, statusByTerminalId, onOpenTrace, title, showLocal }: SessionsTableProps) {
+  const list: Row[] = Array.isArray(rows) ? rows : [];
+  const statuses: Record<string, string | null> =
+    statusByTerminalId && typeof statusByTerminalId === "object" ? statusByTerminalId : {};
 
   const cacheRead = sumColumn(list, "cache_read");
   const cacheWrite = sumColumn(list, "cache_write");
@@ -285,9 +312,9 @@ export default function SessionsTable({ rows, statusByTerminalId, onOpenTrace, t
             <tbody>
               {list.map((r, i) => (
                 <SessionRow
-                  key={r?.terminal_id || i}
+                  key={typeof r?.terminal_id === "string" && r.terminal_id ? r.terminal_id : i}
                   row={r}
-                  status={statuses[r?.terminal_id]}
+                  status={typeof r?.terminal_id === "string" ? statuses[r.terminal_id] : undefined}
                   onOpenTrace={onOpenTrace}
                   showLocal={showLocal}
                 />

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Settings ▸ Keys & secrets.
  *
@@ -31,8 +30,8 @@ const ENV_SET = { configured: true, source: "env", masked: "sk-e…4b1" };
  * Route-aware fetch mock. `get` maps route → GET payload; `post`/`del` map
  * route → {status, body} for the write verbs.
  */
-function mockFetch({ get = {}, post = {}, del = {}, getStatus = {} }) {
-  return vi.fn(async (url, options) => {
+function mockFetch({ get = {}, post = {}, del = {}, getStatus = {} }: { get?: Record<string, unknown>; post?: Record<string, { status?: number; body?: unknown }>; del?: Record<string, { status?: number; body?: unknown }>; getStatus?: Record<string, number> }) {
+  return vi.fn(async (url: string, options?: RequestInit) => {
     const route = String(url);
     const method = (options?.method || "GET").toUpperCase();
     const table = method === "POST" ? post : method === "DELETE" ? del : get;
@@ -40,7 +39,7 @@ function mockFetch({ get = {}, post = {}, del = {}, getStatus = {} }) {
       const status = getStatus[route] ?? 200;
       return { ok: status === 200, status, json: async () => table[route] ?? NOT_SET };
     }
-    const entry = table[route];
+    const entry = table[route] as { status?: number; body?: unknown } | undefined;
     if (!entry) return { ok: false, status: 500, json: async () => ({}) };
     return {
       ok: (entry.status ?? 200) === 200,
@@ -106,13 +105,14 @@ describe("KeysSettings", () => {
     // reaches the DOM -- while letting a non-secret field be a text field.
     const keyInputs = document.querySelectorAll('input[data-testid$="-input"]:not([data-testid$="-url-input"])');
     expect(keyInputs.length).toBeGreaterThan(0);
-    keyInputs.forEach((el) => {
+    keyInputs.forEach((node) => {
+      const el = node as HTMLInputElement;
       expect(el.value).toBe("");
       expect(el.type).toBe("password");
     });
     // ...and the address field, whatever it holds, is never a key.
     document.querySelectorAll('input[data-testid$="-url-input"]').forEach((el) => {
-      expect(el.value).not.toMatch(/sk-|plx_/);
+      expect((el as HTMLInputElement).value).not.toMatch(/sk-|plx_/);
     });
     expect(screen.queryByLabelText(/show typed key/i)).not.toBeInTheDocument();
   });
@@ -162,11 +162,11 @@ describe("KeysSettings", () => {
       (c) => String(c[0]) === A && c[1]?.method === "POST"
     );
     expect(post).toBeTruthy();
-    expect(JSON.parse(post[1].body)).toEqual({ key: "sk-ant-secretvalue-1234567890" });
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ key: "sk-ant-secretvalue-1234567890" });
 
     // The pasted key is cleared from the field, so it no longer exists anywhere
     // in the page's state or DOM.
-    expect(input.value).toBe("");
+    expect((input as HTMLInputElement).value).toBe("");
     expect(document.body.textContent).not.toMatch(/secretvalue/);
     expect(screen.getByTestId("anthropic-ok")).toHaveTextContent(/applies now/i);
   });

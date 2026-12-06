@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Plexar Harness model/effort pills on TopBar (CARD H-MODELS).
  *
@@ -12,7 +11,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
 function renderTopBar(props = {}) {
   const spies = {
@@ -25,7 +25,7 @@ function renderTopBar(props = {}) {
   };
   render(
     <ThemeProvider>
-      <TopBar
+      <PartialTopBar
         harness="plexar-harness"
         setHarness={spies.setHarness}
         model="claude-opus-4-8"
@@ -65,7 +65,7 @@ beforeEach(() => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ configured: false }) });
     }
     return Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
-  });
+  }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -83,7 +83,7 @@ describe("TopBar — Plexar Harness model pill", () => {
   });
 
   it("renders a visible error state rather than swallowing a fetch failure", async () => {
-    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: false, json: () => Promise.resolve({}) }));
+    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: false, json: () => Promise.resolve({}) })) as unknown as typeof fetch;
     renderTopBar();
     await waitFor(() => expect(screen.getByTestId("harness-model-pill")).toHaveTextContent("unavailable"));
   });
@@ -121,7 +121,7 @@ describe("TopBar — Plexar Harness model pill", () => {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ source: "none", models: [] }) });
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ configured: false }) });
-    });
+    }) as unknown as typeof fetch;
     renderTopBar();
     await waitFor(() => expect(screen.getByTestId("harness-model-pill")).toHaveTextContent("Model: harness default"));
     expect(screen.getByText("effort set after start")).toBeInTheDocument();

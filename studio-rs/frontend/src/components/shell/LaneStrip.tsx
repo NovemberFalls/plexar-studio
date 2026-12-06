@@ -1,13 +1,22 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- formatDuration is
    re-exported here so it stays unit-testable in isolation (see CLAUDE.md
    conventions for pure helpers alongside components). */
 import { ExternalLink, ChevronDown, Cpu } from "lucide-react";
+import type { CSSProperties, DragEvent } from "react";
+
+export interface LaneSession {
+  id: string | number;
+  name?: string;
+  terminalId?: string | null;
+  status?: string;
+  activityState?: string;
+  [extra: string]: unknown;
+}
 
 /** Map a session's activity state/status to a --cc-* state color token.
  * Mirrors the STATE_COLOR semantics already established in Sidebar.jsx /
  * TopBar.jsx — do not recompute lane numbers here, they arrive as props. */
-const STATE_COLOR = {
+const STATE_COLOR: Record<string, string> = {
   busy: "var(--cc-working)",
   working: "var(--cc-working)",
   thinking: "var(--cc-thinking)",
@@ -18,12 +27,12 @@ const STATE_COLOR = {
   starting: "var(--cc-muted)",
   history: "var(--cc-muted)",
 };
-function getStateColor(status) {
-  return STATE_COLOR[status] || STATE_COLOR.idle;
+function getStateColor(status: string | undefined): string {
+  return (status ? STATE_COLOR[status] : undefined) || STATE_COLOR.idle;
 }
 
 /** Pure formatter: 130 -> "2m10s", 45 -> "45s", null/NaN -> "-". */
-export function formatDuration(seconds) {
+export function formatDuration(seconds: unknown): string {
   if (typeof seconds !== "number" || !isFinite(seconds) || seconds < 0) return "—";
   const s = Math.round(seconds);
   if (s < 60) return `${s}s`;
@@ -32,7 +41,16 @@ export function formatDuration(seconds) {
   return rem > 0 ? `${m}m${rem}s` : `${m}m`;
 }
 
-function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSession, onChipDragStart }) {
+interface SessionChipProps {
+  session: LaneSession;
+  isFocused: boolean;
+  paneSlot?: number | null;
+  isPoppedOut: boolean;
+  onSelectSession?: (id: string | number) => void;
+  onChipDragStart?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
+}
+
+function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSession, onChipDragStart }: SessionChipProps) {
   // Mirror App.jsx's pane-grid derivation so the strip and the panes cannot
   // disagree: session.status only ever holds running/starting/exited — real
   // activity (busy/thinking/waiting/idle) lives on session.activityState.
@@ -40,7 +58,7 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
   const color = getStateColor(actState);
   const needsAttention = actState === "waiting";
 
-  const style = {
+  const style: CSSProperties = {
     display: "flex",
     alignItems: "center",
     gap: 6,
@@ -78,7 +96,7 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
       }}
       className="hover-bg-elevated transition-colors"
       style={style}
-      title={session?.name || session?.id}
+      title={session?.name || String(session?.id)}
       aria-label={`Select session ${session?.name || session?.id}`}
     >
       <span
@@ -147,7 +165,7 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
   );
 }
 
-function NewChip({ onNew }) {
+function NewChip({ onNew }: { onNew?: () => void }) {
   return (
     <button
       onClick={onNew}
@@ -200,13 +218,20 @@ function NewChip({ onNew }) {
  *  What remains is what was always measured rather than compared: how many
  *  requests are in flight, how many are queued behind them, and how long the
  *  lane is expected to take to drain. */
-function LaneMeter({ lane, onOpenLaneDetails }) {
+export interface LaneData {
+  inFlight?: number | null;
+  queued?: number | null;
+  predictedWaitSeconds?: number | null;
+  estimatedClearSeconds?: number | null;
+}
+
+function LaneMeter({ lane, onOpenLaneDetails }: { lane?: LaneData | null; onOpenLaneDetails?: () => void }) {
   if (!lane) return null;
 
-  const inFlight = Number.isFinite(lane.inFlight) ? lane.inFlight : 0;
-  const queued = Number.isFinite(lane.queued) ? lane.queued : 0;
-  const predictedWait = Number.isFinite(lane.predictedWaitSeconds) ? lane.predictedWaitSeconds : null;
-  const clear = Number.isFinite(lane.estimatedClearSeconds) ? lane.estimatedClearSeconds : null;
+  const inFlight = Number.isFinite(lane.inFlight) ? (lane.inFlight as number) : 0;
+  const queued = Number.isFinite(lane.queued) ? (lane.queued as number) : 0;
+  const predictedWait = Number.isFinite(lane.predictedWaitSeconds) ? (lane.predictedWaitSeconds as number) : null;
+  const clear = Number.isFinite(lane.estimatedClearSeconds) ? (lane.estimatedClearSeconds as number) : null;
 
   const sentence = `${inFlight} in flight, ${queued} queued. Predicted wait ${formatDuration(
     predictedWait
@@ -251,6 +276,18 @@ function LaneMeter({ lane, onOpenLaneDetails }) {
   );
 }
 
+interface LaneStripProps {
+  sessions?: LaneSession[] | null;
+  paneSlotById?: Map<string | number, number> | null;
+  focusedSessionId?: string | number | null;
+  poppedOutIds?: Set<string | null | undefined> | null;
+  onSelectSession?: (id: string | number) => void;
+  onNew?: () => void;
+  onChipDragStart?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
+  lane?: LaneData | null;
+  onOpenLaneDetails?: () => void;
+}
+
 export default function LaneStrip({
   sessions,
   paneSlotById,
@@ -261,7 +298,7 @@ export default function LaneStrip({
   onChipDragStart,
   lane,
   onOpenLaneDetails,
-}) {
+}: LaneStripProps) {
   const list = Array.isArray(sessions) ? sessions : [];
   const hasSlot = paneSlotById && typeof paneSlotById.get === "function";
   const hasPoppedOut = poppedOutIds && typeof poppedOutIds.has === "function";
@@ -289,8 +326,8 @@ export default function LaneStrip({
               key={session.id}
               session={session}
               isFocused={session.id === focusedSessionId}
-              paneSlot={hasSlot ? paneSlotById.get(session.id) : null}
-              isPoppedOut={hasPoppedOut ? poppedOutIds.has(session.terminalId) : false}
+              paneSlot={hasSlot ? (paneSlotById as Map<string | number, number>).get(session.id) : null}
+              isPoppedOut={hasPoppedOut ? (poppedOutIds as Set<string | null | undefined>).has(session.terminalId) : false}
               onSelectSession={onSelectSession}
               onChipDragStart={onChipDragStart}
             />

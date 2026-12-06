@@ -1,8 +1,35 @@
-// @ts-nocheck
-async function nativeImage() {
-  if (!window.__TAURI_INTERNALS__) return null;
+interface NativeClipboardImage { bytes: ArrayLike<number>; mime: string }
+
+export interface ClipboardTarget { term: { paste: (text: string) => void }; [extra: string]: unknown }
+export type NotifyKind = "error" | "success" | (string & {});
+interface ClipboardItemLike { types: readonly string[]; getType: (type: string) => Promise<Blob> }
+interface ClipboardLike {
+  read?: () => Promise<ClipboardItemLike[]>;
+  readText?: () => Promise<string>;
+}
+interface UploadResponse {
+  ok: boolean;
+  json: () => Promise<{ paths?: unknown; errors?: string[] }>;
+}
+interface PasteRequest {
+  controller: AbortController;
+  error: Error | null;
+  cancel: (message: string) => void;
+}
+
+export interface TerminalClipboardOptions {
+  captureTarget: () => ClipboardTarget | null | undefined;
+  isCurrent: (target: ClipboardTarget) => boolean;
+  notify: (message: string, kind: NotifyKind) => void;
+  readNative?: () => Promise<Blob | null>;
+  clipboard?: ClipboardLike;
+  upload?: (body: FormData, options: { signal: AbortSignal }) => Promise<UploadResponse>;
+}
+
+async function nativeImage(): Promise<Blob | null> {
+  if (!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) return null;
   const { invoke } = await import("@tauri-apps/api/core");
-  const image = await invoke("read_clipboard_image");
+  const image = await invoke<NativeClipboardImage | null>("read_clipboard_image");
   if (!image) return null;
   const blob = new Blob([new Uint8Array(image.bytes)], { type: image.mime });
   if (image.mime === "image/png") return blob;
@@ -13,7 +40,7 @@ async function nativeImage() {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Cannot convert clipboard image");
     context.drawImage(bitmap, 0, 0);
-    return await new Promise((resolve, reject) => canvas.toBlob(
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(
       (png) => png ? resolve(png) : reject(new Error("Cannot convert clipboard image")), "image/png"));
   } finally { bitmap.close(); }
 }
@@ -45,9 +72,9 @@ function uploadResourceUrl() {
 
 /** Milliseconds this upload spent queued/stalled before its request was sent,
  *  or null when the browser cannot tell us (no entry yet, or no API). */
-function queuedMsSince(perfStart) {
+function queuedMsSince(perfStart: number): number | null {
   try {
-    const entries = performance.getEntriesByName(uploadResourceUrl(), "resource") || [];
+    const entries = performance.getEntriesByName(uploadResourceUrl(), "resource") as PerformanceResourceTiming[] || [];
     const entry = entries.filter((e) => e.startTime >= perfStart - 1).pop();
     if (!entry || !entry.requestStart) return null;
     return Math.max(0, entry.requestStart - entry.startTime);
@@ -55,12 +82,12 @@ function queuedMsSince(perfStart) {
 }
 
 export function createTerminalClipboard({ captureTarget, isCurrent, notify, readNative = nativeImage,
-  clipboard = navigator.clipboard,
-  upload = (body, options) => fetch("/api/upload", { method: "POST", body, signal: options.signal }) }) {
+  clipboard = navigator.clipboard as unknown as ClipboardLike,
+  upload = (body, options) => fetch("/api/upload", { method: "POST", body, signal: options.signal }) }: TerminalClipboardOptions) {
   let busy = false;
   let disposed = false;
-  let active = null;
-  async function paste(event) {
+  let active: PasteRequest | null = null;
+  async function paste(event?: ClipboardEvent | null): Promise<void> {
     event?.preventDefault();
     event?.stopImmediatePropagation();
     if (disposed) return;
@@ -69,26 +96,29 @@ export function createTerminalClipboard({ captureTarget, isCurrent, notify, read
     if (!target) { notify("Paste failed: terminal is disconnected", "error"); return; }
     busy = true;
     const controller = new AbortController();
-    const request = { controller, error: null };
+    let rejectPending: (reason: Error) => void = () => {};
+    const request: PasteRequest = {
+      controller,
+      error: null,
+      cancel: (message: string) => {
+        request.error = new Error(message);
+        controller.abort();
+        rejectPending(request.error);
+      },
+    };
     active = request;
-    let rejectPending;
-    const cancelled = new Promise((_, reject) => { rejectPending = reject; });
+    const cancelled = new Promise<never>((_, reject) => { rejectPending = reject; });
     // Synchronous text pastes may never await this promise.
     cancelled.catch(() => {});
-    request.cancel = (message) => {
-      request.error = new Error(message);
-      controller.abort();
-      rejectPending(request.error);
-    };
     let clipboardElapsedMs = 0;
     let uploadElapsedMs = 0;
     const check = () => {
       if (request.error) throw request.error;
       if (disposed || active !== request) throw new Error("Paste cancelled");
     };
-    const wait = async (operation) => {
+    const wait = async <T>(operation: () => Promise<T> | T): Promise<T> => {
       check();
-      const result = await Promise.race([operation(), cancelled]).catch((error) => {
+      const result = await Promise.race([Promise.resolve(operation()), cancelled]).catch((error: unknown) => {
         if (request.error) throw request.error;
         throw error;
       });
@@ -98,13 +128,14 @@ export function createTerminalClipboard({ captureTarget, isCurrent, notify, read
     try {
       const transfer = event?.clipboardData;
       const item = Array.from(transfer?.items || []).find((entry) => entry.kind === "file" && entry.type?.startsWith("image/"));
-      let image = item?.getAsFile() || Array.from(transfer?.files || []).find((file) => file.type?.startsWith("image/"));
+      let image: Blob | File | null | undefined = item?.getAsFile() || Array.from(transfer?.files || []).find((file) => file.type?.startsWith("image/"));
       let text = transfer?.getData("text/plain") || "";
       // A timeout is never actionable; a real failure (e.g. "Focus the local terminal
       // window before pasting") always is. The most actionable error wins the report.
-      let actionableError;
+      let actionableError: Error | undefined;
       let hadTimeout = false;
-      const recordReadError = (error) => {
+      const recordReadError = (error: unknown) => {
+        if (!(error instanceof Error)) { actionableError = new Error(String(error)); return; }
         if (error.message === "Reading timed out") hadTimeout = true;
         else actionableError = error;
       };
@@ -113,15 +144,15 @@ export function createTerminalClipboard({ captureTarget, isCurrent, notify, read
         // already exhausted rejects locally and falls through, it never cancels the paste.
         const readPhaseStart = Date.now();
         const readDeadline = readPhaseStart + _READ_PHASE_MS;
-        const readStep = (operation) => wait(() => new Promise((resolve, reject) => {
+        const readStep = <T>(operation: () => Promise<T> | T | undefined): Promise<T | undefined> => wait(() => new Promise<T | undefined>((resolve, reject) => {
           // Always invoke the strategy — an operation that rejects with its own (actionable)
           // reason right away must win even with zero budget left; only a strategy that
           // actually hangs past the shared deadline gets the generic "Reading timed out".
           const budget = Math.min(_READ_STRATEGY_MS, Math.max(0, readDeadline - Date.now()));
           const stepTimer = setTimeout(() => reject(new Error("Reading timed out")), budget);
-          operation().then(
+          Promise.resolve(operation()).then(
             (value) => { clearTimeout(stepTimer); resolve(value); },
-            (error) => { clearTimeout(stepTimer); reject(error); });
+            (error: unknown) => { clearTimeout(stepTimer); reject(error); });
         }));
         try {
           try {
@@ -157,8 +188,8 @@ export function createTerminalClipboard({ captureTarget, isCurrent, notify, read
         const uploadStart = Date.now();
         let perfStart = 0;
         try { perfStart = performance.now(); } catch { perfStart = 0; }
-        let headersMs = null;
-        let bodyMs = null;
+        let headersMs: number | null = null;
+        let bodyMs: number | null = null;
         // The breakdown is computed at REPORT time, not at fetch time, so a
         // timeout (where nothing finished) and a late failure (where the
         // resource entry exists) both say as much as they honestly can.
@@ -177,7 +208,8 @@ export function createTerminalClipboard({ captureTarget, isCurrent, notify, read
             `(clipboard ${(clipboardElapsedMs / 1000).toFixed(1)}s, upload ${(uploadElapsedMs / 1000).toFixed(1)}s` +
             `: ${uploadDetail()}); please try pasting again`);
         }, _UPLOAD_MS);
-        let response, data;
+        let response: UploadResponse;
+        let data: Awaited<ReturnType<UploadResponse["json"]>>;
         try {
           response = await wait(() => upload(form, { signal: controller.signal }));
           headersMs = Date.now() - uploadStart;
@@ -191,13 +223,13 @@ export function createTerminalClipboard({ captureTarget, isCurrent, notify, read
           throw new Error(data.errors?.[0] || "Image upload did not return a file path");
         }
         if (disposed || !isCurrent(target)) throw new Error("Terminal changed during image upload; paste again in the intended session");
-        const path = data.paths[0];
+        const path = data.paths[0] as string;
         if (/[\r\n\0]/.test(path)) throw new Error("Image upload returned an invalid file path");
         target.term.paste(path.includes(" ") ? `"${path}"` : path);
         notify("Image pasted", "success");
       } else target.term.paste(text);
     } catch (error) {
-      if (!disposed) notify(`Paste failed: ${error.message || error}`, "error");
+      if (!disposed) notify(`Paste failed: ${(error as Error).message || error}`, "error");
     } finally {
       if (active === request) { active = null; busy = false; }
     }

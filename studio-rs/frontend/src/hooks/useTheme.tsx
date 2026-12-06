@@ -1,6 +1,6 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import type { ReactNode } from "react";
 import {
   getTheme, getSavedTheme, saveTheme, applyThemeToDOM, listThemes,
   getSavedAccent, saveAccent, getSavedGlowEnabled, saveGlowEnabled,
@@ -12,8 +12,53 @@ import {
   TOKEN_OVERRIDES_KEY, USER_PALETTES_KEY,
   THEME_KEY, ACCENT_KEY, GLOW_KEY, GLOW_SIZE_KEY,
 } from "../themes/themeData";
+import type { Theme, TokenOverrides, UserPalettes } from "../themes/themeData";
 
-const ThemeContext = createContext(null);
+export interface PersistResult { ok: boolean; error?: string; changed?: boolean }
+
+export interface BackgroundConfig {
+  enabled: boolean;
+  dim: number;
+  blur: number;
+  paneOpacity: number;
+  speed: number;
+}
+
+export interface TokenGroup { id: string; label: string; note: string; tokens: string[] }
+
+export interface ThemeContextValue {
+  themeId: string;
+  theme: Theme;
+  switchTheme: (id: string) => void;
+  themes: { id: string; label: string; group: string }[];
+  accent: string | null;
+  setAccent: (value: string | null) => void;
+  glowEnabled: boolean;
+  setGlowEnabled: (value: boolean) => void;
+  glowStrength: number;
+  setGlowStrength: (value: number) => void;
+  tokenOverrides: TokenOverrides;
+  backgroundConfig: BackgroundConfig;
+  setBackgroundConfig: (patch: Partial<BackgroundConfig>) => void;
+  backgroundImageSet: boolean;
+  setBackgroundImageSet: (value: boolean) => void;
+  backgroundActive: boolean;
+  backgroundPaneOpacity: number;
+  overrideCount: number;
+  setTokenOverride: (name: string, value: string) => void;
+  clearTokenOverride: (name: string) => Promise<PersistResult>;
+  resetTokenOverrides: () => Promise<PersistResult>;
+  persistTokenOverrides: (map: unknown) => Promise<PersistResult>;
+  userPalettes: UserPalettes;
+  savePalette: (name: string) => void;
+  applyPalette: (name: string) => void;
+  deletePalette: (name: string) => void;
+  adoptServerTheme: (payload: { tokenOverrides?: unknown; userPalettes?: unknown } | null | undefined) => void;
+  tokenGroups: TokenGroup[];
+  overridableTokens: string[];
+}
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 /**
  * Trailing-edge delay for publishing a token override to React state.
@@ -52,7 +97,7 @@ export const SETTINGS_CHANGED_EVENT = "cockpit:settings-changed";
  * success it did not get. A swallowed failure here would reproduce the original
  * bug in a new place.
  */
-export async function persistTokenOverrides(map) {
+export async function persistTokenOverrides(map: unknown): Promise<PersistResult> {
   const clean = sanitizeOverrides(map);
   try {
     const res = await fetch("/api/settings", {
@@ -61,7 +106,7 @@ export async function persistTokenOverrides(map) {
       body: JSON.stringify({ appearance: { token_overrides: clean } }),
     });
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       return { ok: false, error: data?.error || "The settings service rejected the change." };
     }
     window.dispatchEvent(
@@ -74,7 +119,7 @@ export async function persistTokenOverrides(map) {
 }
 
 /** Parses a `storage` event payload. Returns undefined when unusable. */
-function parseMirrorPayload(raw, sanitize) {
+function parseMirrorPayload<T>(raw: string | null, sanitize: (v: unknown) => T): T | Record<string, never> | undefined {
   if (raw === null) return {};        // key removed => a real "clear them all"
   try {
     const parsed = JSON.parse(raw);
@@ -85,9 +130,9 @@ function parseMirrorPayload(raw, sanitize) {
   }
 }
 
-const DEFAULT_BACKGROUND = Object.freeze({ enabled: false, dim: 0.55, blur: 0, paneOpacity: 0.85, speed: 1 });
+const DEFAULT_BACKGROUND: Readonly<BackgroundConfig> = Object.freeze({ enabled: false, dim: 0.55, blur: 0, paneOpacity: 0.85, speed: 1 });
 
-export function ThemeProvider({ children }) {
+export function ThemeProvider({ children }: { children?: ReactNode }) {
   const [themeId, setThemeId] = useState(() => getSavedTheme() || DEFAULT_THEME_ID);
   const [accent, setAccentState] = useState(() => getSavedAccent());
   const [glowEnabled, setGlowEnabledState] = useState(() => getSavedGlowEnabled());
@@ -103,9 +148,9 @@ export function ThemeProvider({ children }) {
   // solid surfaces. `active` needs BOTH the setting and an image on disk.
   const [backgroundConfig, setBackgroundConfigState] = useState(DEFAULT_BACKGROUND);
   const [backgroundImageSet, setBackgroundImageSet] = useState(false);
-  const setBackgroundConfig = useCallback((patch) => {
+  const setBackgroundConfig = useCallback((patch: Partial<BackgroundConfig>) => {
     if (!patch || typeof patch !== "object") return;
-    setBackgroundConfigState((prev) => {
+    setBackgroundConfigState((prev: BackgroundConfig) => {
       const next = { ...prev, ...patch };
       return next.enabled === prev.enabled && next.dim === prev.dim
         && next.blur === prev.blur && next.paneOpacity === prev.paneOpacity
@@ -115,7 +160,7 @@ export function ThemeProvider({ children }) {
   const backgroundActive = Boolean(backgroundConfig.enabled && backgroundImageSet);
   const backgroundPaneOpacity = backgroundConfig.paneOpacity;
 
-  const theme = getTheme(themeId) || getTheme(DEFAULT_THEME_ID);
+  const theme = (getTheme(themeId) || getTheme(DEFAULT_THEME_ID)) as Theme;
 
   useEffect(() => {
     applyThemeToDOM(theme, {
@@ -126,21 +171,21 @@ export function ThemeProvider({ children }) {
   }, [themeId, theme, accent, glowEnabled, glowStrength, tokenOverrides,
     backgroundActive, backgroundPaneOpacity]);
 
-  const switchTheme = useCallback((id) => {
+  const switchTheme = useCallback((id: string) => {
     if (getTheme(id)) setThemeId(id);
   }, []);
 
-  const setAccent = useCallback((value) => {
+  const setAccent = useCallback((value: string | null) => {
     setAccentState(value);
     saveAccent(value);
   }, []);
 
-  const setGlowEnabled = useCallback((value) => {
+  const setGlowEnabled = useCallback((value: boolean) => {
     setGlowEnabledState(value);
     saveGlowEnabled(value);
   }, []);
 
-  const setGlowStrength = useCallback((value) => {
+  const setGlowStrength = useCallback((value: number) => {
     setGlowStrengthState(value);
     saveGlowStrength(value);
   }, []);
@@ -150,7 +195,7 @@ export function ThemeProvider({ children }) {
   // racing stale React state, and the trailing commit always publishes the
   // final value rather than an intermediate one.
   const pendingRef = useRef(tokenOverrides);
-  const commitTimerRef = useRef(null);
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Latest paint inputs, so the immediate paint during a drag never reads a
   // stale closure and never has to be a dependency of the setters.
   const paintRef = useRef({ theme, accent, glowEnabled, glowStrength, backgroundActive, backgroundPaneOpacity });
@@ -174,7 +219,7 @@ export function ThemeProvider({ children }) {
   }, [cancelPendingCommit]);
 
   /** Immediate, identity-free paint. applyThemeToDOM stays the single writer. */
-  const paintOverrides = useCallback((map) => {
+  const paintOverrides = useCallback((map: TokenOverrides) => {
     const { theme: t, accent: a, glowEnabled: ge, glowStrength: gs, backgroundActive: ba, backgroundPaneOpacity: bo } = paintRef.current;
     applyThemeToDOM(t, {
       accent: a, glowEnabled: ge, glowStrength: gs, tokenOverrides: map,
@@ -182,7 +227,7 @@ export function ThemeProvider({ children }) {
     });
   }, []);
 
-  const commitOverrides = useCallback((next) => {
+  const commitOverrides = useCallback((next: unknown) => {
     cancelPendingCommit();
     const clean = sanitizeOverrides(next);
     pendingRef.current = clean;
@@ -190,13 +235,13 @@ export function ThemeProvider({ children }) {
     saveTokenOverrides(clean);
   }, [cancelPendingCommit]);
 
-  const commitPalettes = useCallback((next) => {
+  const commitPalettes = useCallback((next: unknown) => {
     const clean = sanitizePalettes(next);
     setUserPalettesState(clean);
     saveUserPalettes(clean);
   }, []);
 
-  const setTokenOverride = useCallback((name, value) => {
+  const setTokenOverride = useCallback((name: string, value: string) => {
     if (!OVERRIDABLE_TOKENS.includes(name) || typeof value !== "string") return;
     const next = { ...pendingRef.current, [name]: value };
     pendingRef.current = next;
@@ -218,7 +263,7 @@ export function ThemeProvider({ children }) {
    * what a failed PUT costs is durability, and the UI says so rather than
    * implying the override is gone for good.
    */
-  const clearTokenOverride = useCallback((name) => {
+  const clearTokenOverride = useCallback((name: string): Promise<PersistResult> => {
     if (!(name in pendingRef.current)) return Promise.resolve({ ok: true, changed: false });
     const next = { ...pendingRef.current };
     delete next[name];
@@ -226,7 +271,7 @@ export function ThemeProvider({ children }) {
     return persistTokenOverrides(next);
   }, [commitOverrides]);
 
-  const resetTokenOverrides = useCallback(() => {
+  const resetTokenOverrides = useCallback((): Promise<PersistResult> => {
     commitOverrides({});
     return persistTokenOverrides({});  // {} means "clear them all", not "leave alone"
   }, [commitOverrides]);
@@ -240,7 +285,7 @@ export function ThemeProvider({ children }) {
     }
   }, []);
 
-  const savePalette = useCallback((name) => {
+  const savePalette = useCallback((name: string) => {
     const key = typeof name === "string" ? name.trim() : "";
     if (!key) return;
     setUserPalettesState((prev) => {
@@ -252,14 +297,14 @@ export function ThemeProvider({ children }) {
     });
   }, [themeId]);
 
-  const applyPalette = useCallback((name) => {
+  const applyPalette = useCallback((name: string) => {
     const entry = userPalettes[name];
     if (!entry) return;
     if (getTheme(entry.base)) setThemeId(entry.base);
     commitOverrides(entry.overrides);
   }, [userPalettes, commitOverrides]);
 
-  const deletePalette = useCallback((name) => {
+  const deletePalette = useCallback((name: string) => {
     setUserPalettesState((prev) => {
       if (!(name in prev)) return prev;
       const next = { ...prev };
@@ -273,7 +318,7 @@ export function ThemeProvider({ children }) {
    * Reconciles from settings.json. A present key — even an empty object —
    * is authoritative ("no overrides"); an absent key leaves the mirror alone.
    */
-  const adoptServerTheme = useCallback((payload) => {
+  const adoptServerTheme = useCallback((payload: { tokenOverrides?: unknown; userPalettes?: unknown } | null | undefined) => {
     if (!payload || typeof payload !== "object") return;
     if (payload.tokenOverrides !== undefined) commitOverrides(payload.tokenOverrides);
     if (payload.userPalettes !== undefined) commitPalettes(payload.userPalettes);
@@ -288,7 +333,7 @@ export function ThemeProvider({ children }) {
       try {
         const res = await fetch("/api/settings");
         if (!res.ok) return;
-        const data = await res.json();
+        const data = (await res.json()) as { settings?: { appearance?: { token_overrides?: unknown; user_palettes?: unknown } } };
         const appearance = data?.settings?.appearance;
         if (cancelled || !appearance || typeof appearance !== "object") return;
         adoptServerTheme({
@@ -313,7 +358,7 @@ export function ThemeProvider({ children }) {
    * so they go through exactly the same sanitizers as a mount-time read.
    */
   useEffect(() => {
-    const onStorage = (e) => {
+    const onStorage = (e: StorageEvent) => {
       if (!e || !e.key) return;       // e.key === null means "storage cleared"
       switch (e.key) {
         case TOKEN_OVERRIDES_KEY: {
@@ -327,7 +372,7 @@ export function ThemeProvider({ children }) {
           break;
         }
         case THEME_KEY:
-          if (getTheme(e.newValue)) setThemeId(e.newValue);
+          if (e.newValue !== null && getTheme(e.newValue)) setThemeId(e.newValue);
           break;
         case ACCENT_KEY:
           setAccentState(e.newValue || null);
@@ -338,7 +383,7 @@ export function ThemeProvider({ children }) {
           }
           break;
         case GLOW_SIZE_KEY: {
-          const n = parseInt(e.newValue, 10);
+          const n = parseInt(e.newValue as string, 10);
           if (Number.isFinite(n)) setGlowStrengthState(n);
           break;
         }
@@ -372,7 +417,7 @@ export function ThemeProvider({ children }) {
   );
 }
 
-export function useTheme() {
+export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
   if (!ctx) throw new Error("useTheme must be used within ThemeProvider");
   return ctx;
@@ -384,10 +429,10 @@ export function useTheme() {
  * Returns the real context when available; falls back to the default theme
  * so purely decorative components stay functional without crashing.
  */
-export function useThemeSafe() {
+export function useThemeSafe(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
   if (ctx) return ctx;
-  const defaultTheme = getTheme(DEFAULT_THEME_ID);
+  const defaultTheme = getTheme(DEFAULT_THEME_ID) as Theme;
   return {
     themeId: DEFAULT_THEME_ID,
     theme: defaultTheme,

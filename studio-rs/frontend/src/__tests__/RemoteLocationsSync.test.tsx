@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * SPEC §2 (Plexar Mobile Stage 1c) — the desktop publishes its saved folders
  * to the remote gateway so Plexar Mobile's folder picker can list them:
@@ -16,7 +15,7 @@ import { cleanup, render, act } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 vi.mock("../components/TerminalPane", () => ({
-  default: forwardRef(function TerminalFixture({ session }, ref) {
+  default: forwardRef(function TerminalFixture({ session }: { session: Record<string, string> }, ref) {
     useImperativeHandle(ref, () => ({ focus() {}, fit() {} }), []);
     return <div data-testid={`terminal-${session.terminalId}`}>{session.name}</div>;
   }),
@@ -24,7 +23,7 @@ vi.mock("../components/TerminalPane", () => ({
 vi.mock("../hooks/useTheme", () => ({ useTheme: () => ({ theme: { accent: "#4ea1e8" } }) }));
 import App from "../App.tsx";
 
-let puts;
+let puts: unknown[];
 
 beforeEach(() => {
   puts = [];
@@ -34,11 +33,11 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 1; close() {} send() {} addEventListener() {} removeEventListener() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
-    let body = { ok: true };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    let body: Record<string, unknown> = { ok: true };
     if (url === "/api/terminals") body = { terminals: [] };
     else if (url === "/api/remote/locations" && options?.method === "PUT") {
-      const parsed = JSON.parse(options.body);
+      const parsed = JSON.parse(options!.body as string);
       puts.push(parsed);
       body = { count: parsed.locations.length };
     }
@@ -97,7 +96,7 @@ it("does not double-PUT for a redundant re-render within the debounce window", a
     JSON.stringify([{ path: "C:/Code/project", bypassPermissions: false }]),
   );
 
-  let rerender;
+  let rerender: (ui: React.ReactElement) => void;
   await act(async () => {
     ({ rerender } = render(<App />));
   });

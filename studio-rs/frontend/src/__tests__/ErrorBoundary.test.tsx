@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for ErrorBoundary + HexGrid crash-proof recovery UI.
  *
@@ -23,7 +22,7 @@ import "@testing-library/jest-dom";
 // ---------------------------------------------------------------------------
 
 if (typeof HTMLCanvasElement !== "undefined") {
-  HTMLCanvasElement.prototype.getContext = () => ({
+  HTMLCanvasElement.prototype.getContext = (() => ({
     clearRect: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
@@ -32,21 +31,21 @@ if (typeof HTMLCanvasElement !== "undefined") {
     stroke: vi.fn(),
     rect: vi.fn(),
     setTransform: vi.fn(),
-  });
+  })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 }
 
 if (typeof globalThis.requestAnimationFrame === "undefined") {
-  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => setTimeout(fn, 0)) as unknown as typeof requestAnimationFrame;
 }
 if (typeof globalThis.cancelAnimationFrame === "undefined") {
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
 }
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
     observe() {}
     unobserve() {}
     disconnect() {}
-  };
+  } as unknown as typeof ResizeObserver;
 }
 
 // ---------------------------------------------------------------------------
@@ -64,7 +63,7 @@ import { renderHook } from "@testing-library/react";
 /** A component that unconditionally throws during render — used to trip
  *  ErrorBoundary so we can test the fallback. */
 class BombComponent extends Component {
-  render() {
+  render(): React.ReactNode {
     throw new Error("test bomb error");
   }
 }
@@ -145,7 +144,7 @@ describe("useThemeSafe", () => {
 
   // 5 — returns real context when ThemeProvider is present
   it("returns the real ThemeProvider context when a provider is present", () => {
-    const wrapper = ({ children }) => <ThemeProvider>{children}</ThemeProvider>;
+    const wrapper = ({ children }: { children: React.ReactNode }) => <ThemeProvider>{children}</ThemeProvider>;
     const { result } = renderHook(() => useThemeSafe(), { wrapper });
 
     expect(result.current.themeId).toBeDefined();
@@ -161,10 +160,10 @@ describe("useThemeSafe", () => {
       try {
         return useTheme();
       } catch (e) {
-        return { threw: true, message: e.message };
+        return { threw: true, message: (e as Error).message };
       }
     });
-    expect(result.current.threw).toBe(true);
-    expect(result.current.message).toBe("useTheme must be used within ThemeProvider");
+    expect((result.current as { threw: boolean }).threw).toBe(true);
+    expect((result.current as { message: string }).message).toBe("useTheme must be used within ThemeProvider");
   });
 });

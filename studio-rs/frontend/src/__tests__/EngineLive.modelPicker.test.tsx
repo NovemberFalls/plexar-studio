@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Engine ▸ Live — the model swap/restart picker.
  *
@@ -61,10 +60,10 @@ const PAYLOADS = {
   "/restart": { ok: true },
 };
 
-function mockFetch(overrides = {}) {
-  return vi.fn((url) => {
+function mockFetch(overrides: Record<string, unknown> = {}) {
+  return vi.fn((url: string) => {
     const path = String(url).replace(/^\/api\/local\/[^/]+/, "").split("?")[0];
-    const body = overrides[path] ?? PAYLOADS[path];
+    const body = overrides[path] ?? (PAYLOADS as Record<string, unknown>)[path];
     if (!body) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
     return Promise.resolve({ ok: true, status: 200, json: async () => body });
   });
@@ -78,7 +77,7 @@ const settle = () => act(async () => {});
  * the poller next to the view, exactly as the shell does; the alternative
  * (reaching into the module store) would test a seam the product never uses.
  */
-function Harness(props) {
+function Harness(props: Partial<React.ComponentProps<typeof EngineView>>) {
   useLocalModelsPoller({ enabled: true, provider: VLLM, watching: true });
   return <EngineView provider={VLLM} onNavigate={vi.fn()} {...props} />;
 }
@@ -99,7 +98,7 @@ async function openPicker(props = {}) {
 describe("EngineLive — model swap picker", () => {
   beforeEach(() => {
     __resetLocalModelsStore();
-    globalThis.fetch = mockFetch();
+    globalThis.fetch = mockFetch() as unknown as typeof fetch;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -125,7 +124,7 @@ describe("EngineLive — model swap picker", () => {
     const loaded = Array.from(select.querySelectorAll("option")).find(
       (o) => o.value === "/models/Qwen3-30B-A3B-Instruct-2507-AWQ"
     );
-    expect(loaded.textContent).toMatch(/loaded/);
+    expect(loaded!.textContent).toMatch(/loaded/);
     await settle();
   });
 
@@ -136,22 +135,22 @@ describe("EngineLive — model swap picker", () => {
     fireEvent.click(screen.getByTestId("engine-swap-apply"));
     // Confirm-gated: the first click must not have written anything.
     expect(
-      globalThis.fetch.mock.calls.some(([u]) => String(u).includes("/restart"))
+      vi.mocked(globalThis.fetch).mock.calls.some(([u]) => String(u).includes("/restart"))
     ).toBe(false);
 
     fireEvent.click(screen.getByTestId("engine-swap-confirm"));
 
     await waitFor(() => {
-      const call = globalThis.fetch.mock.calls.find(([u]) => String(u).includes("/restart"));
+      const call = vi.mocked(globalThis.fetch).mock.calls.find(([u]) => String(u).includes("/restart"));
       expect(call).toBeTruthy();
-      expect(call[0]).toBe("/api/local/vllm-local/restart");
-      expect(call[1].method).toBe("POST");
-      expect(JSON.parse(call[1].body)).toEqual({ model: "/models/Qwen3-14B" });
+      expect(call![0]).toBe("/api/local/vllm-local/restart");
+      expect(call![1]!.method).toBe("POST");
+      expect(JSON.parse(call![1]!.body as string)).toEqual({ model: "/models/Qwen3-14B" });
     });
   });
 
   it("reports the refusal reason when the engine rejects the restart", async () => {
-    globalThis.fetch = mockFetch({ "/restart": { ok: false, error: "model path not found" } });
+    globalThis.fetch = mockFetch({ "/restart": { ok: false, error: "model path not found" } }) as unknown as typeof fetch;
     const onToast = vi.fn();
     const select = await openPicker({ onToast });
 
@@ -163,7 +162,7 @@ describe("EngineLive — model swap picker", () => {
   });
 
   it("keeps Apply disabled with an explanatory title while no model is chosen", async () => {
-    globalThis.fetch = mockFetch({ "/models": { reachable: true, models: [] } });
+    globalThis.fetch = mockFetch({ "/models": { reachable: true, models: [] } }) as unknown as typeof fetch;
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId("engine-swap")).toBeEnabled());
     fireEvent.click(screen.getByTestId("engine-swap"));

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * SpendGuardrails — Settings ▸ Reporting & retention.
  *
@@ -28,15 +27,15 @@ import SpendGuardrails, {
   validateResetDay,
 } from "../components/settings/SpendGuardrails.tsx";
 
-function jsonRes(body, ok = true, status = 200) {
+function jsonRes(body: unknown, ok = true, status = 200) {
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
 /** Minimal stand-in for useSettings: a draft + a spy on every write. */
-function Harness({ initial = {}, spy }) {
+function Harness({ initial = {}, spy }: { initial?: Record<string, unknown>; spy: ReturnType<typeof vi.fn> }) {
   const [draft, setDraft] = useState(initial);
-  const get = (path, fallback) => (path in draft ? draft[path] : fallback);
-  const setField = (path, value) => {
+  const get = (<T,>(path: string, fallback?: T) => (path in draft ? draft[path] : fallback) as T);
+  const setField = (path: string, value: unknown) => {
     spy(path, value);
     setDraft((prev) => ({ ...prev, [path]: value }));
   };
@@ -56,7 +55,7 @@ beforeEach(() => {
   globalThis.fetch = vi.fn((url) => {
     if (url === "/api/spend/status") return jsonRes(STATUS);
     return jsonRes({}, false, 404);
-  });
+  }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -345,7 +344,7 @@ describe("SpendGuardrails — live status card", () => {
         });
       }
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
 
     render(<Harness spy={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("status-blocking")).toBeInTheDocument());
@@ -355,7 +354,7 @@ describe("SpendGuardrails — live status card", () => {
   });
 
   it("still renders every control when /api/spend/status is missing", async () => {
-    globalThis.fetch = vi.fn(() => jsonRes({ error: "not found" }, false, 404));
+    globalThis.fetch = vi.fn(() => jsonRes({ error: "not found" }, false, 404)) as unknown as typeof fetch;
 
     const spy = vi.fn();
     render(<Harness spy={spy} initial={{ [SPEND.capReal]: 20 }} />);
@@ -376,7 +375,7 @@ describe("SpendGuardrails — live status card", () => {
   it("fetches the status once — no polling", async () => {
     render(<Harness spy={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("status-meter-real")).toBeInTheDocument());
-    const calls = globalThis.fetch.mock.calls.filter((c) => c[0] === "/api/spend/status");
+    const calls = vi.mocked(globalThis.fetch).mock.calls.filter((c) => c[0] === "/api/spend/status");
     expect(calls).toHaveLength(1);
   });
 });
@@ -412,7 +411,7 @@ describe("SpendGuardrails — caveats and enforcement availability", () => {
     globalThis.fetch = vi.fn((url) => {
       if (url === "/api/spend/status") return jsonRes(LIVE_STATUS);
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
   });
 
   it("renders every caveat VERBATIM as a note", async () => {
@@ -434,7 +433,7 @@ describe("SpendGuardrails — caveats and enforcement availability", () => {
     ];
     globalThis.fetch = vi.fn((url) =>
       url === "/api/spend/status" ? jsonRes({ ...LIVE_STATUS, caveats: two }) : jsonRes({}, false, 404)
-    );
+    ) as unknown as typeof fetch;
 
     render(<Harness spy={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("status-caveats")).toBeInTheDocument());
@@ -447,7 +446,7 @@ describe("SpendGuardrails — caveats and enforcement availability", () => {
     expect(caveats).toBeDefined(); // the fixture really did have one to remove
     globalThis.fetch = vi.fn((url) =>
       url === "/api/spend/status" ? jsonRes(noCaveats) : jsonRes({}, false, 404)
-    );
+    ) as unknown as typeof fetch;
 
     render(<Harness spy={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("status-meter-real")).toBeInTheDocument());
@@ -493,7 +492,7 @@ describe("SpendGuardrails — caveats and enforcement availability", () => {
             real: { ...LIVE_STATUS.real, enforcement_available: true },
           })
         : jsonRes({}, false, 404)
-    );
+    ) as unknown as typeof fetch;
 
     render(<Harness spy={vi.fn()} initial={{ [SPEND.blockReal]: true }} />);
     await waitFor(() => expect(screen.getByTestId("status-meter-real")).toBeInTheDocument());
@@ -628,7 +627,7 @@ describe("SpendGuardrails — page layout", () => {
     const root = screen.getByTestId("spend-guardrails");
     expect(root.style.flexWrap).toBe("wrap");
     expect(root.style.maxWidth).toBe("");
-    const ids = (col) => [...screen.getByTestId(col).children].map((el) => el.getAttribute("data-testid"));
+    const ids = (col: string) => [...screen.getByTestId(col).children].map((el) => el.getAttribute("data-testid"));
     expect(ids("spend-column-settings")).toEqual(["card-spend-mode", "card-spend-period", "card-spend-caps"]);
     expect(ids("spend-column-status")).toEqual(["card-spend-enforce", "card-spend-status", "spend-honesty"]);
     expect([...root.children].map((el) => el.getAttribute("data-testid"))).toEqual(["spend-column-settings", "spend-column-status"]);

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for web/frontend/src/utils/platformInfo.js — the cached
  * GET /api/platform fetch and the buildWindowsPtyOption() shape guard used to

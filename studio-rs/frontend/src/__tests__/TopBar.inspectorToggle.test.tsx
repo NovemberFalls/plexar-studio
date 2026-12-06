@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * The Inspector's collapse used to be a ONE-WAY DOOR: `Inspector` had an
  * `onCollapse` that set `inspectorOpen` false, and nothing anywhere set it back
@@ -16,13 +15,14 @@ import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 // TopBar calls useTheme(), which needs a provider — same wrapper TopBar.test.jsx uses.
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
 // The model picker fetches a live catalog; the toggle under test does not care.
 beforeEach(() => {
   globalThis.fetch = vi.fn(() =>
     Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
-  );
+  ) as unknown as typeof fetch;
 });
 
 /** Minimal host that owns `inspectorOpen` exactly the way App.jsx does. */
@@ -30,7 +30,7 @@ function Host() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   return (
     <ThemeProvider>
-      <TopBar
+      <PartialTopBar
         model="claude-opus-5"
         setModel={() => {}}
         permissionMode="default"
@@ -72,7 +72,7 @@ describe("Inspector toggle in the TopBar", () => {
   it("renders no toggle when the host does not wire one up", () => {
     render(
       <ThemeProvider>
-        <TopBar
+        <PartialTopBar
         model="claude-opus-5"
         setModel={() => {}}
         permissionMode="default"

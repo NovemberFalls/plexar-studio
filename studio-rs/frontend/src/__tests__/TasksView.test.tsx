@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * TasksView — HANDOFF-studio-framework-pilot.md §3.2 (B1-B9).
  *
@@ -69,11 +68,11 @@ describe("resolveBucket", () => {
 });
 
 describe("TasksView", () => {
-  let fetchMock;
+  let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     fetchMock = vi.fn();
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     _resetTasksCache();
   });
 
@@ -111,7 +110,7 @@ describe("TasksView", () => {
       observe() {}
       unobserve() {}
       disconnect() {}
-    };
+    } as unknown as typeof ResizeObserver;
     try {
       render(<TasksView />);
       await waitFor(() =>
@@ -123,8 +122,8 @@ describe("TasksView", () => {
       const link = screen.getByRole("link", { name: /open in browser/i });
       expect(link).toHaveAttribute("href", "http://127.0.0.1:8430/app");
     } finally {
-      delete window.__TAURI_INTERNALS__;
-      globalThis.ResizeObserver = OriginalRO;
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      globalThis.ResizeObserver = OriginalRO as unknown as typeof ResizeObserver;
     }
   });
 
@@ -168,7 +167,7 @@ describe("TasksView load time (2.1.48)", () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true, json: async () => ({ up: false, base: "http://127.0.0.1:8430", reason: "unreachable" }),
     });
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     await prefetchFrameworkProbe();
     render(<TasksView />);
     // Synchronous: the cached "down" answer is on screen on the first render.
@@ -178,7 +177,7 @@ describe("TasksView load time (2.1.48)", () => {
 
   it("concurrent prefetches share one request", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ up: false }) });
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     await Promise.all([prefetchFrameworkProbe(), prefetchFrameworkProbe()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

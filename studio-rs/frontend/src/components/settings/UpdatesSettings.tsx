@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- platformLabel and
    runUpdateCheck are pure/async helpers unit-tested directly; neither is a
    component and neither participates in fast-refresh state. */
@@ -37,22 +36,22 @@
  * launch, always) instead of offering a switch wired to nothing.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import { CircleCheck, Download, RefreshCw, TriangleAlert } from "lucide-react";
 import { isTauriRuntime } from "../folderPath.ts";
 
 // ── tokens / shared style fragments (same idiom as ProvidersSettings) ──
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -74,20 +73,32 @@ const DISABLED_REASON =
   "updater talking to GitHub Releases.";
 
 /** sys.platform values → what a human calls them. Unknown values pass through. */
-const PLATFORM_NAMES = {
+const PLATFORM_NAMES: Record<string, string> = {
   win32: "Windows",
   darwin: "macOS",
   linux: "Linux",
 };
 
-export function platformLabel(raw) {
+export function platformLabel(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw) return null;
   return PLATFORM_NAMES[raw] ? `${PLATFORM_NAMES[raw]} (${raw})` : raw;
 }
 
 // ── primitives ────────────────────────────────────────────
 
-function CardHeader({ icon: Icon, token, name, children }) {
+type IconComponent = ComponentType<{ size?: number; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+
+function CardHeader({
+  icon: Icon,
+  token,
+  name,
+  children,
+}: {
+  icon: IconComponent;
+  token: string;
+  name: string;
+  children?: ReactNode;
+}) {
   return (
     <div
       style={{
@@ -125,7 +136,17 @@ function CardHeader({ icon: Icon, token, name, children }) {
   );
 }
 
-function FactRow({ label, value, testId, hint }) {
+function FactRow({
+  label,
+  value,
+  testId,
+  hint,
+}: {
+  label: string;
+  value: ReactNode;
+  testId?: string;
+  hint?: string;
+}) {
   return (
     <div
       style={{
@@ -158,7 +179,19 @@ function FactRow({ label, value, testId, hint }) {
   );
 }
 
-function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, children, testId, alert }) {
+function Callout({
+  token = "var(--cc-waiting)",
+  icon: Icon = TriangleAlert,
+  children,
+  testId,
+  alert,
+}: {
+  token?: string;
+  icon?: IconComponent;
+  children?: ReactNode;
+  testId?: string;
+  alert?: boolean;
+}) {
   return (
     <div
       data-testid={testId}
@@ -183,7 +216,23 @@ function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, chil
   );
 }
 
-function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon }) {
+function ActionButton({
+  label,
+  onClick,
+  disabled,
+  title,
+  accent,
+  testId,
+  icon: Icon,
+}: {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  testId?: string;
+  icon?: IconComponent;
+}) {
   return (
     <button
       type="button"
@@ -227,18 +276,39 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
  * "up to date": a build without the updater has not been told anything about
  * newer releases.
  */
-export async function runUpdateCheck() {
+export type UpdateCheckResult =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "up-to-date" }
+  | { kind: "available"; version: string | null }
+  | { kind: "failed"; error: string }
+  | { kind: "unavailable"; reason: string };
+
+/** GET /api/version, the fields this page reads. */
+interface VersionInfo {
+  app?: string;
+  cli?: string | null;
+  python?: string | null;
+  platform?: string | null;
+  [extra: string]: unknown;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "";
+}
+
+export async function runUpdateCheck(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     return { kind: UNAVAILABLE, reason: "This is not the desktop app." };
   }
-  let check;
+  let check: (() => Promise<{ version?: unknown } | null>) | undefined;
   try {
     const mod = await import("@tauri-apps/plugin-updater");
-    check = mod?.check;
+    check = mod?.check as typeof check;
   } catch (err) {
     return {
       kind: UNAVAILABLE,
-      reason: `The updater plugin could not be loaded (${err?.message || "unknown error"}).`,
+      reason: `The updater plugin could not be loaded (${errorMessage(err) || "unknown error"}).`,
     };
   }
   if (typeof check !== "function") {
@@ -250,7 +320,7 @@ export async function runUpdateCheck() {
     if (update) return { kind: AVAILABLE, version: null };
     return { kind: UP_TO_DATE };
   } catch (err) {
-    return { kind: FAILED, error: err?.message || String(err) };
+    return { kind: FAILED, error: errorMessage(err) || String(err) };
   }
 }
 
@@ -261,17 +331,17 @@ export default function UpdatesSettings() {
   // stub the env before mounting.
   const appVersion = import.meta.env?.VITE_APP_VERSION || null;
 
-  const [info, setInfo] = useState(undefined); // undefined = reading, null = unreachable
-  const [result, setResult] = useState({ kind: IDLE });
+  const [info, setInfo] = useState<VersionInfo | null | undefined>(undefined); // undefined = reading, null = unreachable
+  const [result, setResult] = useState<UpdateCheckResult>({ kind: IDLE });
   const desktop = isTauriRuntime();
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      let data = null;
+      let data: VersionInfo | null = null;
       try {
         const res = await fetch("/api/version");
-        data = res.ok ? await res.json() : null;
+        data = res.ok ? ((await res.json()) as VersionInfo) : null;
       } catch {
         data = null; // best-effort: supporting facts, not the headline
       }
@@ -290,7 +360,7 @@ export default function UpdatesSettings() {
 
   const serverApp = info && typeof info.app === "string" && info.app ? info.app : null;
   const unknown = <span style={{ color: "var(--cc-muted)" }}>unknown</span>;
-  const fact = (value) => (value ? value : unknown);
+  const fact = (value: ReactNode) => (value ? value : unknown);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16, minWidth: 0 }}>

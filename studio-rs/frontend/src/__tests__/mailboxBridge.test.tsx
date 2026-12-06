@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Frontend tests for the V4 mailbox bridge.
  *
@@ -22,10 +21,13 @@ import {
   computeEndEvents,
   computePauseEvents,
   formatEndEventToast,
+  type EndEvent,
   buildBusyTerminalIds,
   isTerminalState,
   MAILBOX_KIND,
 } from "../utils/bridgeEvents";
+
+const fmt = formatEndEventToast as unknown as (e: Partial<EndEvent> | Record<string, unknown>) => ReturnType<typeof formatEndEventToast>;
 import MailboxOverlay from "../components/MailboxOverlay";
 
 const mbx = (over = {}) => ({
@@ -71,7 +73,7 @@ describe("isTerminalState", () => {
 describe("computeEndEvents with mailbox bridges", () => {
   it("does NOT fire an end event when a bridge merely pauses", () => {
     const prev = new Map();
-    const seen = new Set();
+    const seen = new Set<string>();
     computeEndEvents(MAILBOX_KIND, [mbx()], prev, seen);
     const events = computeEndEvents(MAILBOX_KIND, [mbx({ state: "awaiting_human" })], prev, seen);
     expect(events).toEqual([]);
@@ -80,7 +82,7 @@ describe("computeEndEvents with mailbox bridges", () => {
 
   it("fires when a PAUSED bridge later ends", () => {
     const prev = new Map();
-    const seen = new Set();
+    const seen = new Set<string>();
     computeEndEvents(MAILBOX_KIND, [mbx({ state: "awaiting_human" })], prev, seen);
     const events = computeEndEvents(MAILBOX_KIND, [mbx({ state: "ended_capped" })], prev, seen);
     expect(events).toHaveLength(1);
@@ -89,7 +91,7 @@ describe("computeEndEvents with mailbox bridges", () => {
 
   it("fires exactly once across active -> paused -> active -> ended", () => {
     const prev = new Map();
-    const seen = new Set();
+    const seen = new Set<string>();
     const seq = ["active", "awaiting_human", "active", "ended_agreed", "ended_agreed"];
     const fired = seq.flatMap((state) =>
       computeEndEvents(MAILBOX_KIND, [mbx({ state })], prev, seen)
@@ -100,7 +102,7 @@ describe("computeEndEvents with mailbox bridges", () => {
 
   it("fires for a paused bridge that vanishes from the payload", () => {
     const prev = new Map();
-    const seen = new Set();
+    const seen = new Set<string>();
     computeEndEvents(MAILBOX_KIND, [mbx({ state: "awaiting_human" })], prev, seen);
     const events = computeEndEvents(MAILBOX_KIND, [], prev, seen);
     expect(events).toHaveLength(1);
@@ -114,7 +116,7 @@ describe("computeEndEvents with mailbox bridges", () => {
 
 describe("computePauseEvents", () => {
   it("announces a pause once, not once per poll", () => {
-    const seenPaused = new Set();
+    const seenPaused = new Set<string>();
     const paused = mbx({ state: "awaiting_human" });
     expect(computePauseEvents([paused], seenPaused)).toHaveLength(1);
     expect(computePauseEvents([paused], seenPaused)).toHaveLength(0);
@@ -122,23 +124,23 @@ describe("computePauseEvents", () => {
   });
 
   it("announces a SECOND pause after a resume", () => {
-    const seenPaused = new Set();
+    const seenPaused = new Set<string>();
     computePauseEvents([mbx({ state: "awaiting_human" })], seenPaused);
     computePauseEvents([mbx({ state: "active" })], seenPaused);
     expect(computePauseEvents([mbx({ state: "awaiting_human" })], seenPaused)).toHaveLength(1);
   });
 
   it("stays silent for running and ended bridges", () => {
-    const seenPaused = new Set();
+    const seenPaused = new Set<string>();
     expect(computePauseEvents([mbx()], seenPaused)).toEqual([]);
     expect(computePauseEvents([mbx({ state: "ended_agreed" })], seenPaused)).toEqual([]);
   });
 
   it("tolerates junk without throwing", () => {
-    const seenPaused = new Set();
+    const seenPaused = new Set<string>();
     expect(computePauseEvents(null, seenPaused)).toEqual([]);
     expect(computePauseEvents([null, 5, {}], seenPaused)).toEqual([]);
-    expect(computePauseEvents([mbx()], undefined)).toEqual([]);
+    expect(computePauseEvents([mbx()], undefined as never)).toEqual([]);
   });
 });
 
@@ -148,7 +150,7 @@ describe("computePauseEvents", () => {
 
 describe("formatEndEventToast for mailbox bridges", () => {
   it("distinguishes mutual agreement from the old one-sided sentinel", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_agreed",
       record: mbx({ state: "ended_agreed" }),
@@ -159,7 +161,7 @@ describe("formatEndEventToast for mailbox bridges", () => {
   });
 
   it("prefers the server's end_reason over generic turn-limit wording", () => {
-    const { message } = formatEndEventToast({
+    const { message } = fmt({
       kind: MAILBOX_KIND,
       endState: "ended_capped",
       record: mbx({
@@ -171,7 +173,7 @@ describe("formatEndEventToast for mailbox bridges", () => {
   });
 
   it("surfaces the reason a bridge errored", () => {
-    const { message, type } = formatEndEventToast({
+    const { message, type } = fmt({
       kind: MAILBOX_KIND,
       endState: "errored",
       record: mbx({ state: "errored", end_reason: 'Session "Beta" is no longer running.' }),
@@ -257,7 +259,7 @@ describe("MailboxOverlay", () => {
     render(
       <MailboxOverlay
         info={info({ state: "awaiting_human", rounds_used: 12 })}
-        onExtend={onExtend}
+        onExtend={onExtend as never}
         onStop={vi.fn()}
       />
     );
@@ -283,10 +285,10 @@ describe("MailboxOverlay", () => {
   });
 
   it("does not fire a second grant while the first is in flight", async () => {
-    let release;
-    const onExtend = vi.fn(() => new Promise((r) => { release = r; }));
+    let release!: () => void;
+    const onExtend = vi.fn(() => new Promise<void>((r) => { release = r; }));
     render(
-      <MailboxOverlay info={info({ state: "awaiting_human" })} onExtend={onExtend} onStop={vi.fn()} />
+      <MailboxOverlay info={info({ state: "awaiting_human" })} onExtend={onExtend as never} onStop={vi.fn()} />
     );
     const plus5 = screen.getByRole("button", { name: "+5" });
     fireEvent.click(plus5);

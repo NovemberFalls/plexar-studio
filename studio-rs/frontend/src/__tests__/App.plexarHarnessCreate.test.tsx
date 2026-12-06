@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Plexar Harness is a PTY harness like codex: createSession must POST
  * /api/terminals with harness "plexar-harness", the TopBar harness-model pill's
@@ -11,7 +10,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 vi.mock("../components/TerminalPane", () => ({
-  default: forwardRef(function TerminalFixture({ session }, ref) {
+  default: forwardRef(function TerminalFixture({ session }: { session: Record<string, string> }, ref) {
     useImperativeHandle(ref, () => ({ focus() {}, fit() {} }), []);
     return <div data-testid={`terminal-${session.terminalId}`}>{session.harness}</div>;
   }),
@@ -20,8 +19,8 @@ vi.mock("../hooks/useTheme", () => ({ useTheme: () => ({ theme: { accent: "#4ea1
 import App from "../App.tsx";
 
 const HARNESS_MODEL = '["plexar","qwen3.8-27b"]';
-let posts;
-let calls;
+let posts: Array<Record<string, unknown>>;
+let calls: string[];
 beforeEach(() => {
   posts = []; calls = [];
   localStorage.clear();
@@ -36,12 +35,12 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 1; close() {} send() {} addEventListener() {} removeEventListener() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
     calls.push(String(url));
-    let body = { ok: true };
+    let body: Record<string, unknown> = { ok: true };
     if (url === "/api/terminals") {
       if (options?.method === "POST") {
-        posts.push(JSON.parse(options.body));
+        posts.push(JSON.parse(options.body as string));
         body = { id: "harness-pty" };
       } else body = { terminals: [] };
     }
@@ -60,6 +59,6 @@ it("sends harness plexar-harness to /api/terminals with the harness pills' model
   expect(posts[0]).toMatchObject({ harness: "plexar-harness", model: HARNESS_MODEL, effort: "off", fast: false });
   expect(posts[0]).not.toHaveProperty("provider");
   expect(posts[0]).not.toHaveProperty("providerModel");
-  expect(calls.some((u) => u.startsWith("/api/harness/sessions"))).toBe(false);
+  expect(calls.some((u: string) => u.startsWith("/api/harness/sessions"))).toBe(false);
   expect(screen.getByTestId("terminal-harness-pty")).toHaveTextContent("plexar-harness");
 });

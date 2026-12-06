@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for Settings ▸ Pricing table.
  *
@@ -30,8 +29,8 @@ const SETTINGS_PATH = "C:\\Users\\x\\settings.json";
 // the relative-time assertions ("1 hour ago") hold whenever the suite runs.
 const NOW = new Date().toISOString();
 const HOUR_MS = 3600_000;
-const ago = (ms) => new Date(Date.now() - ms).toISOString();
-const ahead = (ms) => new Date(Date.now() + ms).toISOString();
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
 
 const PAYLOAD = {
   models: [
@@ -74,19 +73,19 @@ const PAYLOAD = {
   refresh_hours: 12,
 };
 
-function jsonRes(body, ok = true, status = 200) {
+function jsonRes(body: unknown, ok = true, status = 200) {
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
-let intervalSpy;
+let intervalSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
-  intervalSpy = vi.spyOn(globalThis, "setInterval");
+  intervalSpy = vi.spyOn(globalThis, "setInterval") as unknown as ReturnType<typeof vi.spyOn>;
   globalThis.fetch = vi.fn((url) => {
     if (url === "/api/pricing") return jsonRes(PAYLOAD);
     if (url === "/api/pricing/refresh") return jsonRes(PAYLOAD);
     return jsonRes({}, false, 404);
-  });
+  }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -197,7 +196,7 @@ describe("PricingSettings — the table", () => {
       ([fn]) => typeof fn !== "function" || fn.name !== "checkRealTimersCallback"
     );
     expect(ours).toHaveLength(0);
-    expect(globalThis.fetch.mock.calls.filter((c) => c[0] === "/api/pricing")).toHaveLength(1);
+    expect(vi.mocked(globalThis.fetch).mock.calls.filter((c) => c[0] === "/api/pricing")).toHaveLength(1);
   });
 });
 
@@ -212,7 +211,7 @@ describe("PricingSettings — Refresh", () => {
       if (url === "/api/pricing") return jsonRes(PAYLOAD);
       if (url === "/api/pricing/refresh" && opts?.method === "POST") return jsonRes(REFRESHED);
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
 
     render(<PricingSettings />);
     await waitFor(() => expect(screen.getAllByTestId(/^pricing-row-/)).toHaveLength(3));
@@ -234,7 +233,7 @@ describe("PricingSettings — Refresh", () => {
         return jsonRes({ error: "OpenRouter unreachable" }, false, 502);
       }
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
 
     render(<PricingSettings />);
     await waitFor(() => expect(screen.getAllByTestId(/^pricing-row-/)).toHaveLength(3));
@@ -252,7 +251,7 @@ describe("PricingSettings — Refresh", () => {
 
 describe("PricingSettings — honest empty and offline states", () => {
   it("a fetch failure renders an alert and NO table", async () => {
-    globalThis.fetch = vi.fn(() => Promise.reject(new Error("network down")));
+    globalThis.fetch = vi.fn(() => Promise.reject(new Error("network down"))) as unknown as typeof fetch;
     render(<PricingSettings />);
 
     await waitFor(() => expect(screen.getByTestId("pricing-fetch-error")).toBeInTheDocument());
@@ -263,7 +262,7 @@ describe("PricingSettings — honest empty and offline states", () => {
   });
 
   it("a non-OK response also renders an alert and no table", async () => {
-    globalThis.fetch = vi.fn(() => jsonRes({}, false, 500));
+    globalThis.fetch = vi.fn(() => jsonRes({}, false, 500)) as unknown as typeof fetch;
     render(<PricingSettings />);
 
     await waitFor(() => expect(screen.getByTestId("pricing-fetch-error")).toBeInTheDocument());
@@ -276,7 +275,7 @@ describe("PricingSettings — honest empty and offline states", () => {
         return jsonRes({ models: [], last_refresh: {}, next_refresh: null, refresh_hours: 12 });
       }
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
     render(<PricingSettings />);
 
     await waitFor(() => expect(screen.getByTestId("pricing-empty")).toBeInTheDocument());
@@ -340,7 +339,7 @@ describe("SettingsView — pricing routing", () => {
       if (url === "/api/settings") return jsonRes({ path: SETTINGS_PATH, settings: {} });
       if (url === "/api/pricing") return jsonRes(PAYLOAD);
       return jsonRes({}, false, 404);
-    });
+    }) as unknown as typeof fetch;
 
     render(<SettingsView section="pricing" onSelectSection={() => {}} />);
 

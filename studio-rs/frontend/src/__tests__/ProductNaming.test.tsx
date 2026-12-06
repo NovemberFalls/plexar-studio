@@ -1,14 +1,15 @@
-// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { parse } from "@babel/parser";
 import { THEMES } from "../themes/themeData.ts";
 
 const sources = import.meta.glob("../**/*.{js,jsx}", { query: "?raw", import: "default", eager: true });
 
-function oldProductNames(source) {
+import type { MockBag } from "./helpers/mockTypes";
+
+function oldProductNames(source: string) {
   const ast = parse(source, { sourceType: "module", plugins: ["jsx"] });
-  const matches = [];
-  const visit = (node) => {
+  const matches: string[] = [];
+  const visit = (node: MockBag) => {
     if (!node || typeof node !== "object") return;
     const text = node.type === "StringLiteral" || node.type === "JSXText"
       ? node.value : node.type === "TemplateElement" ? node.value.raw : null;

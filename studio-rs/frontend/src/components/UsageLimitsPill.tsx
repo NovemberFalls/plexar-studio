@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Gauge } from "lucide-react";
 
@@ -15,15 +14,46 @@ import { Gauge } from "lucide-react";
 // forces a fresh read anyway.
 const POLL_MS = 300_000;
 
+export interface UsageLimit {
+  kind?: string;
+  label?: string;
+  percent: number;
+  severity?: string;
+  resets_at?: string | number | null;
+}
+
+export interface UsageData {
+  available?: boolean;
+  limits?: UsageLimit[];
+  detail?: string;
+  observed_at?: string | number | null;
+  extra_usage?: { spend_limit_reached?: boolean } | null;
+  [extra: string]: unknown;
+}
+
+export interface UsageLimitsSession {
+  harness?: string;
+  terminalId?: string | null;
+  [extra: string]: unknown;
+}
+
+export interface UsageLimitsPillProps {
+  open?: boolean;
+  onToggle?: () => void;
+  onClose?: () => void;
+  session?: UsageLimitsSession | null;
+  [extra: string]: unknown;
+}
+
 /** Bar colour by how close to the cap we are. Severity comes from the API. */
-function toneFor(percent, severity) {
+function toneFor(percent: number, severity?: string) {
   if (severity === "critical" || percent >= 90) return "var(--cc-error, var(--error))";
   if (severity === "warning" || percent >= 75) return "var(--cc-waiting, var(--warning))";
   return "var(--cc-accent, var(--accent))";
 }
 
 /** "4h 12m" / "3d 2h" — how long until the window resets. */
-function untilReset(resetsAt) {
+function untilReset(resetsAt?: string | number | null) {
   if (!resetsAt) return null;
   const ms = new Date(resetsAt).getTime() - Date.now();
   if (!Number.isFinite(ms) || ms <= 0) return null;
@@ -36,7 +66,7 @@ function untilReset(resetsAt) {
 }
 
 /** Local wall-clock time of the reset, matching how the CLI presents it. */
-function resetClock(resetsAt) {
+function resetClock(resetsAt?: string | number | null) {
   if (!resetsAt) return null;
   const d = new Date(resetsAt);
   if (Number.isNaN(d.getTime())) return null;
@@ -47,7 +77,7 @@ function resetClock(resetsAt) {
   });
 }
 
-function LimitBar({ limit }) {
+function LimitBar({ limit }: { limit: UsageLimit }) {
   const pct = Math.max(0, Math.min(100, limit.percent));
   const tone = toneFor(pct, limit.severity);
   const remaining = untilReset(limit.resets_at);
@@ -104,7 +134,7 @@ function LimitBar({ limit }) {
   );
 }
 
-export default function UsageLimitsPill(props) {
+export default function UsageLimitsPill(props: UsageLimitsPillProps) {
   // The keyed boundary clears data synchronously when focus changes. A pending
   // response from another pane must never paint under the new provider label.
   const session = props.session === undefined ? { harness: "claude-code" } : props.session;
@@ -112,8 +142,8 @@ export default function UsageLimitsPill(props) {
   return <UsageLimitsView key={identity} {...props} session={session} />;
 }
 
-function UsageLimitsView({ open, onToggle, onClose, session }) {
-  const [data, setData] = useState(null);
+function UsageLimitsView({ open, onToggle, onClose, session }: UsageLimitsPillProps) {
+  const [data, setData] = useState<UsageData | null>(null);
   const [loading, setLoading] = useState(true);
   const request = useRef(0);
   const mounted = useRef(true);
@@ -132,13 +162,13 @@ function UsageLimitsView({ open, onToggle, onClose, session }) {
     }
     try {
       const url = harness === "codex"
-        ? `/api/terminals/${encodeURIComponent(terminalId)}/usage`
+        ? `/api/terminals/${encodeURIComponent(terminalId ?? "")}/usage`
         : `/api/anthropic/usage${force ? "?refresh=true" : ""}`;
       const res = await fetch(url);
       if (!res.ok) return;
       const payload = await res.json();
       if (!mounted.current || generation !== request.current) return;
-      setData(harness === "codex" ? payload.subscription_limits || {
+      setData(harness === "codex" ? (payload.subscription_limits as UsageData | undefined) || {
         available: false, detail: "No subscription limits have been observed in this Codex session.",
       } : payload);
     } catch {

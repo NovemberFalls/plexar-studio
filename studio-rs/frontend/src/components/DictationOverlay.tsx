@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Loader2, Mic } from "lucide-react";
 import { useDictationState } from "../hooks/useDictation";
 
@@ -8,7 +7,7 @@ const BAR_WEIGHTS = [0.55, 0.85, 1, 0.8, 0.5];
 const BAR_MIN = 4;
 const BAR_MAX = 22;
 
-function clock(ms) {
+function clock(ms: number) {
   const total = Math.floor(ms / 1000);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }

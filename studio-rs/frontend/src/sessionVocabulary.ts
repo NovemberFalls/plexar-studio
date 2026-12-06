@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * sessionVocabulary — the single source for the non-model vocabularies a Claude
  * Code session can be configured with: permission modes and thinking effort.
@@ -40,7 +39,10 @@
  * site — `PERMISSION_MODES.map(({ id, label }) => ({ value: id, label }))` —
  * rather than forking the list.
  */
-export const PERMISSION_MODES = [
+export interface VocabOption { id: string; label: string }
+export interface VocabChoice { option: VocabOption | null; label: string; known: boolean }
+
+export const PERMISSION_MODES: VocabOption[] = [
   { id: "default", label: "Ask" },
   { id: "plan", label: "Plan" },
   { id: "acceptEdits", label: "Accept Edits" },
@@ -62,7 +64,7 @@ export const PERMISSION_MODES = [
  * a menu that misrepresents what a session can be. NewSessionDialog shipped
  * without `xhigh` and `max` for exactly that reason.
  */
-export const EFFORT_OPTIONS = [
+export const EFFORT_OPTIONS: VocabOption[] = [
   { id: "", label: "Auto" },
   { id: "low", label: "Low" },
   { id: "medium", label: "Medium" },
@@ -88,10 +90,10 @@ export const EFFORT_OPTIONS = [
  * genuine "nothing chosen" and still resolves to the first option — that is what
  * EFFORT_OPTIONS' `{ id: "" }` entry means, and it is a real choice, not a miss.
  */
-export function resolveVocabChoice(id, options) {
+export function resolveVocabChoice(id: string | null | undefined, options: VocabOption[]): VocabChoice {
   const option = options.find((o) => o.id === id);
   if (option) return { option, label: option.label, known: true };
   // "" (and null/undefined) are unset, not unrecognised — no lie is possible.
   if (!id) return { option: options[0], label: options[0].label, known: true };
-  return { option: null, label: id, known: false };
+  return { option: null, label: id as string, known: false };
 }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ToolsBreakdown — the Reports ▸ Tools tab, built from `by_tool`.
  *
@@ -16,9 +15,10 @@
  * reachable directly and must not be the one screen that omits the caveat.
  */
 
+import type { CSSProperties, ReactNode } from "react";
 import { fmtCount, fmtPct } from "./format.ts";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
@@ -46,7 +46,15 @@ const CARD = {
   flexShrink: 0,
 };
 
-function ToolBar({ row, maxCalls }) {
+/** One by_tool row of GET /api/usage/report. */
+export interface ToolRow {
+  tool_name?: string | null;
+  calls?: number | null;
+  share?: number | null;
+  [extra: string]: unknown;
+}
+
+function ToolBar({ row, maxCalls }: { row: ToolRow | null | undefined; maxCalls: number }) {
   const name = row?.tool_name || "unknown tool";
   const calls = typeof row?.calls === "number" && Number.isFinite(row.calls) ? row.calls : null;
   // MEASURED 2026-08-03 on the live 7d report: 30 tools, 3679 calls down to 1.
@@ -119,8 +127,8 @@ function ToolBar({ row, maxCalls }) {
   );
 }
 
-export default function ToolsBreakdown({ byTool, note }) {
-  const rows = Array.isArray(byTool) ? byTool : [];
+export default function ToolsBreakdown({ byTool, note }: { byTool?: ToolRow[] | null; note?: ReactNode }) {
+  const rows: ToolRow[] = Array.isArray(byTool) ? byTool : [];
   const maxCalls = rows.reduce(
     (acc, r) => (typeof r?.calls === "number" && Number.isFinite(r.calls) ? Math.max(acc, r.calls) : acc),
     0

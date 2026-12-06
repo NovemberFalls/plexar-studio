@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for App.jsx's createSession() -> POST /api/terminals body shape when
  * an OpenRouter model is selected (see task brief: OpenRouter model levers).
@@ -33,15 +32,15 @@ let nextLocalId = 1;
 /**
  * Minimal harness replicating App.jsx's createSession() body construction.
  */
-function CreateSessionHarness({ toast }) {
-  const [sessions, setSessions] = useState([]);
+function CreateSessionHarness({ toast }: { toast: (msg: string, kind?: string) => void }) {
+  const [sessions, setSessions] = useState<Array<{ id: number; name: string; terminalId: string; model: string }>>([]);
   const permissionMode = "default";
   const effort = "";
   const fast = false;
 
   // Mirrors App.jsx's createSession body exactly (spawn-time fields only).
   const createSession = useCallback(
-    async (name, workdir, sessionModel) => {
+    async (name: string, workdir: string, sessionModel: string) => {
       const localId = nextLocalId++;
       const sessionName = name || `Session ${localId}`;
       const dir = workdir || "C:\\Code";
@@ -135,7 +134,7 @@ describe("App.jsx createSession contract — OpenRouter provider fields", () => 
   it("POSTs provider + providerModel for an OpenRouter selection, and keeps model as the slug", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       json: vi.fn().mockResolvedValue({ id: "term-1" }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<CreateSessionHarness toast={toast} />);
 
@@ -150,8 +149,8 @@ describe("App.jsx createSession contract — OpenRouter provider fields", () => 
       );
     });
 
-    const [, options] = globalThis.fetch.mock.calls[0];
-    const body = JSON.parse(options.body);
+    const [, options] = vi.mocked(globalThis.fetch).mock.calls[0];
+    const body = JSON.parse(options!.body as string);
     expect(body.provider).toBe("openrouter");
     expect(body.providerModel).toBe("deepseek/deepseek-v4-pro");
     expect(body.model).toBe("deepseek/deepseek-v4-pro");
@@ -162,7 +161,7 @@ describe("App.jsx createSession contract — OpenRouter provider fields", () => 
   it("does NOT add provider/providerModel for an Anthropic selection", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       json: vi.fn().mockResolvedValue({ id: "term-2" }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<CreateSessionHarness toast={toast} />);
 
@@ -174,8 +173,8 @@ describe("App.jsx createSession contract — OpenRouter provider fields", () => 
       expect(globalThis.fetch).toHaveBeenCalled();
     });
 
-    const [, options] = globalThis.fetch.mock.calls[0];
-    const body = JSON.parse(options.body);
+    const [, options] = vi.mocked(globalThis.fetch).mock.calls[0];
+    const body = JSON.parse(options!.body as string);
     expect(body.provider).toBeUndefined();
     expect(body.providerModel).toBeUndefined();
     expect(body.model).toBe("sonnet");
@@ -187,7 +186,7 @@ describe("App.jsx createSession contract — OpenRouter provider fields", () => 
   it("POSTs provider + providerModel (double-colon joined) for a local selection, and keeps model as the picker id", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       json: vi.fn().mockResolvedValue({ id: "term-3" }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<CreateSessionHarness toast={toast} />);
 
@@ -202,8 +201,8 @@ describe("App.jsx createSession contract — OpenRouter provider fields", () => 
       );
     });
 
-    const [, options] = globalThis.fetch.mock.calls[0];
-    const body = JSON.parse(options.body);
+    const [, options] = vi.mocked(globalThis.fetch).mock.calls[0];
+    const body = JSON.parse(options!.body as string);
     expect(body.provider).toBe("local");
     expect(body.providerModel).toBe("lmstudio-local::qwen3-coder-30b-awq");
     expect(body.model).toBe("local:lmstudio-local:qwen3-coder-30b-awq");

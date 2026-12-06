@@ -1,30 +1,97 @@
-// @ts-nocheck
 import { Plus, X, FolderOpen, ChevronRight, ChevronDown, GitBranch, ShieldOff, Save, Trash2, Play, LifeBuoy, Search, Monitor, Pencil } from "lucide-react";
 import OrchestratorsList from "./OrchestratorsList";
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
+import type { SessionRecord, PeerEntry, PeerStatus, RemoteSessionRow } from "../types/api";
+import type { OrchRun, OrchestratorRow } from "../utils/orchRuns";
 import { groupWorkers } from "../subsessions.ts";
 import { describePeerStatus, peerDragData, peersApi } from "../utils/peers";
 
+/** A saved folder ("Location") in the tree. */
+export interface SavedLocationRow {
+  path: string;
+  bypassPermissions?: boolean;
+  [extra: string]: unknown;
+}
+
+interface LocationTreeNode {
+  path: string;
+  name: string;
+  bypassPermissions: boolean;
+  children: LocationTreeNode[];
+}
+
+/** One of Claude Code's in-process subagents (GET /api/subagents). */
+export interface SubagentRow {
+  id: string;
+  status?: string;
+  description?: string;
+  agent_type?: string;
+  model?: string | null;
+  [extra: string]: unknown;
+}
+
+export interface GitStatusRow {
+  git?: boolean;
+  branch: string;
+  dirty?: boolean;
+  files_changed?: number;
+  [extra: string]: unknown;
+}
+
+/** A paired machine as the sidebar receives it (hooks/usePeers, merged with its live state). */
+export interface SidebarPeer extends PeerEntry {
+  status?: PeerStatus;
+  sessions?: RemoteSessionRow[] | null;
+  subagents?: Record<string, unknown>;
+  url?: string;
+  error?: string | null;
+}
+
+export interface WorkspacePresetRow {
+  name?: string;
+  sessions?: unknown[];
+  layout?: unknown;
+  [extra: string]: unknown;
+}
+
+/** A session row as the sidebar reads it (App's client-side session record). */
+export interface SessionRow {
+  id: string | number;
+  name: string;
+  terminalId: string | null;
+  workdir?: string;
+  status?: string;
+  activityState?: string;
+  harness?: string;
+  fromPhone?: boolean;
+  bypassPermissions?: boolean;
+  machine?: string | null;
+  remoteId?: string | null;
+  tokensPerSec?: number;
+  [extra: string]: unknown;
+}
+
 /** Open a URL in the system's default browser (Tauri-safe), falling back to a new tab. */
-function openExternal(url) {
+function openExternal(url: string) {
   fetch("/api/open-url", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) })
     .catch(() => window.open(url, "_blank"));
 }
 
 /** Normalize path separators to backslash for comparison */
-function norm(dir) {
+function norm(dir: string) {
   return dir.replace(/\//g, "\\").replace(/\\$/, "");
 }
 
 /** Get the last segment of a path */
-function shortPath(dir) {
+function shortPath(dir?: string | null) {
   if (!dir) return "";
   const parts = norm(dir).split("\\").filter(Boolean);
   return parts[parts.length - 1] || dir;
 }
 
 /** Map a session's activity state/status to a --cc-* state color token */
-const STATE_COLOR = {
+const STATE_COLOR: Record<string, string> = {
   busy: "var(--cc-working)",
   working: "var(--cc-working)",
   thinking: "var(--cc-thinking)",
@@ -35,10 +102,10 @@ const STATE_COLOR = {
   starting: "var(--cc-muted)",
   history: "var(--cc-muted)",
 };
-function getStateColor(state) {
-  return STATE_COLOR[state] || STATE_COLOR.idle;
+function getStateColor(state?: string | null) {
+  return (state && STATE_COLOR[state]) || STATE_COLOR.idle;
 }
-function isPulseState(state) {
+function isPulseState(state?: string | null) {
   return state === "busy" || state === "working" || state === "thinking";
 }
 
@@ -46,10 +113,10 @@ function isPulseState(state) {
  * Build a location tree from a flat list of location objects.
  * Each node: { path, name, bypassPermissions, children: [] }
  */
-function buildLocationTree(locations) {
+function buildLocationTree(locations: SavedLocationRow[]): LocationTreeNode[] {
   const sorted = [...locations].sort((a, b) => norm(a.path).localeCompare(norm(b.path)));
-  const roots = [];
-  const nodes = new Map();
+  const roots: LocationTreeNode[] = [];
+  const nodes = new Map<string, LocationTreeNode>();
 
   for (const loc of sorted) {
     const n = norm(loc.path);
@@ -61,7 +128,7 @@ function buildLocationTree(locations) {
     for (let i = parts.length - 1; i > 0; i--) {
       const parentPath = parts.slice(0, i).join("\\");
       if (nodes.has(parentPath)) {
-        nodes.get(parentPath).children.push(node);
+        nodes.get(parentPath)?.children.push(node);
         placed = true;
         break;
       }
@@ -76,8 +143,22 @@ function buildLocationTree(locations) {
 // Context menu for location nodes
 // ---------------------------------------------------------------------------
 
-function LocationContextMenu({ x, y, path, isBypass, onExpand, onNewAt, onRemove, onToggleBypass, onClose }) {
-  const menuRef = useCallback((el) => {
+interface LocationContextMenuProps {
+  x: number;
+  y: number;
+  path: string;
+  isBypass: boolean;
+  onExpand: (path: string) => void;
+  onNewAt: (path: string) => void;
+  onRemove: (path: string) => void;
+  onToggleBypass: (path: string) => void;
+  onClose: () => void;
+}
+
+function LocationContextMenu({ x, y, path, isBypass, onExpand, onNewAt, onRemove, onToggleBypass, onClose }: LocationContextMenuProps) {
+  const menuElRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useCallback((el: HTMLDivElement | null) => {
+    menuElRef.current = el;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (x + rect.width > window.innerWidth) el.style.left = `${window.innerWidth - rect.width - 4}px`;
@@ -85,13 +166,13 @@ function LocationContextMenu({ x, y, path, isBypass, onExpand, onNewAt, onRemove
   }, [x, y]);
 
   useEffect(() => {
-    const handler = (e) => {
+    const handler = (e: MouseEvent) => {
       if (
-        menuRef.current &&
-        !menuRef.current.contains(e.target)
+        menuElRef.current &&
+        !menuElRef.current.contains(e.target as Node)
       ) onClose();
     };
-    const handleKey = (e) => { if (e.key === "Escape") onClose(); };
+    const handleKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("mousedown", handler);
     document.addEventListener("keydown", handleKey);
     return () => {
@@ -171,7 +252,14 @@ function LocationContextMenu({ x, y, path, isBypass, onExpand, onNewAt, onRemove
 // Session list components
 // ---------------------------------------------------------------------------
 
-function SessionItem({ session, isActive, onSelect, onDelete }) {
+interface SessionItemProps {
+  session: SessionRow;
+  isActive: boolean;
+  onSelect: (id: string | number) => void;
+  onDelete: (id: string | number) => void;
+}
+
+function SessionItem({ session, isActive, onSelect, onDelete }: SessionItemProps) {
   const state = session.activityState || session.status;
   const color = getStateColor(state);
   const pulsing = isPulseState(state);
@@ -228,12 +316,12 @@ function SessionItem({ session, isActive, onSelect, onDelete }) {
           <ShieldOff
             size={10}
             style={{ color: "var(--cc-waiting)", flexShrink: 0 }}
-            title="Permissions bypassed"
+            {...{ title: "Permissions bypassed" }}
           />
         )}
-        {session.tokensPerSec > 0 && (
+        {(session.tokensPerSec ?? 0) > 0 && (
           <span className="text-[9px] flex-shrink-0" style={{ color: "var(--cc-fn)" }}>
-            {Math.round(session.tokensPerSec)}t/s
+            {Math.round(session.tokensPerSec ?? 0)}t/s
           </span>
         )}
       </button>
@@ -256,9 +344,15 @@ function SessionItem({ session, isActive, onSelect, onDelete }) {
 /** One of Claude Code's IN-PROCESS subagents (Agent tool), read-only. It has no
  *  terminal, so it is never a pane: the row shows what it is doing and a click shows its
  *  latest text (its report once done). Data: GET /api/subagents (subagent_watch.py). */
-function AgentRow({ agent, terminalId, loadReport = null }) {
+interface AgentRowProps {
+  agent: SubagentRow;
+  terminalId?: string | null;
+  loadReport?: ((agent: SubagentRow) => Promise<{ text?: string } | null | undefined>) | null;
+}
+
+function AgentRow({ agent, terminalId, loadReport = null }: AgentRowProps) {
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState(null);
+  const [text, setText] = useState<string | null>(null);
   const color = agent.status === "running" ? "var(--cc-accent)"
     : agent.status === "done" ? "var(--cc-success, #3fb950)" : "var(--cc-muted)";
   const toggle = async () => {
@@ -267,7 +361,7 @@ function AgentRow({ agent, terminalId, loadReport = null }) {
     if (next) {
       try {
         // A machine's agent loads its report through the peer proxy; the local one is unchanged.
-        let d;
+        let d: { text?: string } | null | undefined;
         if (loadReport) {
           d = await loadReport(agent);
         } else {
@@ -309,7 +403,16 @@ function AgentRow({ agent, terminalId, loadReport = null }) {
   );
 }
 
-function SessionWithWorkers({ session, workers = [], agents = [], activeIds, onSelect, onDelete }) {
+interface SessionWithWorkersProps {
+  session: SessionRow;
+  workers?: SessionRow[];
+  agents?: SubagentRow[];
+  activeIds: (string | number)[];
+  onSelect: (id: string | number) => void;
+  onDelete: (id: string | number) => void;
+}
+
+function SessionWithWorkers({ session, workers = [], agents = [], activeIds, onSelect, onDelete }: SessionWithWorkersProps) {
   const [open, setOpen] = useState(true);
   if (workers.length === 0 && agents.length === 0) {
     return <SessionItem session={session} isActive={activeIds.includes(session.id)} onSelect={onSelect} onDelete={onDelete} />;
@@ -360,7 +463,23 @@ function SessionWithWorkers({ session, workers = [], agents = [], activeIds, onS
   );
 }
 
-function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf = {}, activeIds, onSelect, onDelete, gitStatuses, onNewAt, onContextMenu, onFocusFolder, visibleFolder }) {
+interface LocationNodeProps {
+  node: LocationTreeNode;
+  depth?: number;
+  sessionsByDir: Record<string, SessionRow[]>;
+  workersOf?: Record<string, SessionRow[]>;
+  agentsOf?: Record<string, SubagentRow[]>;
+  activeIds: (string | number)[];
+  onSelect: (id: string | number) => void;
+  onDelete: (id: string | number) => void;
+  gitStatuses: Record<string, GitStatusRow | undefined>;
+  onNewAt: (path: string) => void;
+  onContextMenu: (e: ReactMouseEvent, path: string) => void;
+  onFocusFolder?: (path: string) => boolean;
+  visibleFolder: string | null;
+}
+
+function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf = {}, activeIds, onSelect, onDelete, gitStatuses, onNewAt, onContextMenu, onFocusFolder, visibleFolder }: LocationNodeProps) {
   const sessionsHere = sessionsByDir[norm(node.path)] || [];
   const hasChildren = node.children.length > 0 || sessionsHere.length > 0;
   const [expanded, setExpanded] = useState(true);
@@ -416,7 +535,7 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
           <FolderOpen size={12} style={{ color: "var(--cc-accent)", flexShrink: 0 }} />
           <span className="text-xs truncate" style={{ color: "var(--cc-fg)", fontWeight: 700 }}>{node.name}</span>
           {node.bypassPermissions && (
-            <ShieldOff size={10} style={{ color: "var(--cc-waiting)", flexShrink: 0 }} title="Bypass permissions enabled" />
+            <ShieldOff size={10} style={{ color: "var(--cc-waiting)", flexShrink: 0 }} {...{ title: "Bypass permissions enabled" }} />
           )}
         </button>
 
@@ -460,7 +579,7 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
           {sessionsHere.length > 0 && (
             <div style={{ paddingLeft: `${depth * 12 + 20}px`, display: "flex", flexDirection: "column", gap: "1px" }}>
               {sessionsHere.map((s) => (
-                <SessionWithWorkers key={s.id} session={s} workers={workersOf[s.terminalId]} agents={agentsOf[s.terminalId]} activeIds={activeIds} onSelect={onSelect} onDelete={onDelete} />
+                <SessionWithWorkers key={s.id} session={s} workers={s.terminalId ? workersOf[s.terminalId] : undefined} agents={s.terminalId ? agentsOf[s.terminalId] : undefined} activeIds={activeIds} onSelect={onSelect} onDelete={onDelete} />
               ))}
             </div>
           )}
@@ -477,7 +596,15 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
  *  drag places it in the grid exactly like a local row. The End control sits
  *  beside the row (a button cannot nest in a button): the first click asks, the
  *  second ends; leaving the row, losing focus or Escape cancels. */
-function PeerSessionItem({ peerId, remote, isActive, onSelect, onEnd }) {
+interface PeerSessionItemProps {
+  peerId: string;
+  remote: RemoteSessionRow;
+  isActive: boolean;
+  onSelect: (peerId: string, remote: RemoteSessionRow) => void;
+  onEnd?: (peerId: string, remote: RemoteSessionRow) => void;
+}
+
+function PeerSessionItem({ peerId, remote, isActive, onSelect, onEnd }: PeerSessionItemProps) {
   const [confirming, setConfirming] = useState(false);
   // The confirm appears where the first click landed, so a double-click must
   // not count as both: it only acts a moment after it was shown.
@@ -558,13 +685,23 @@ function PeerSessionItem({ peerId, remote, isActive, onSelect, onEnd }) {
 }
 
 /** A peer session row with its nested workers and its read-only Claude agents. */
-function PeerSessionBranch({ peerId, remote, workers, agents, activeKeys, onSelect, onEnd }) {
-  const loadReport = (sessionId) => async (a) => {
+interface PeerSessionBranchProps {
+  peerId: string;
+  remote: RemoteSessionRow;
+  workers: RemoteSessionRow[];
+  agents?: Record<string, unknown>;
+  activeKeys: Set<string>;
+  onSelect: (peerId: string, remote: RemoteSessionRow) => void;
+  onEnd?: (peerId: string, remote: RemoteSessionRow) => void;
+}
+
+function PeerSessionBranch({ peerId, remote, workers, agents, activeKeys, onSelect, onEnd }: PeerSessionBranchProps) {
+  const loadReport = (sessionId: string) => async (a: SubagentRow) => {
     const r = await peersApi.subagentReport(peerId, sessionId, a.id);
-    return r.ok ? r.data : null;
+    return r.ok ? (r.data as { text?: string }) : null;
   };
-  const nested = (r) => {
-    const list = agents?.[r.id] || [];
+  const nested = (r: RemoteSessionRow) => {
+    const list = (agents?.[r.id] as SubagentRow[] | undefined) || [];
     return list.length > 0 && (
       <div style={{ marginLeft: "8px", paddingLeft: "6px", borderLeft: "1px solid var(--cc-border)" }}>
         {list.map((a) => <AgentRow key={a.id} agent={a} loadReport={loadReport(r.id)} />)}
@@ -591,19 +728,29 @@ function PeerSessionBranch({ peerId, remote, workers, agents, activeKeys, onSele
 
 /** A paired machine's group. An error renders its reason and remedy, never an
  *  empty list that would read as "no sessions there". */
-function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, onRename }) {
+interface PeerGroupProps {
+  peer: SidebarPeer;
+  activeKeys: Set<string>;
+  filter: string;
+  onSelect: (peerId: string, remote: RemoteSessionRow) => void;
+  onNewSession?: (peerId: string) => void;
+  onEnd?: (peerId: string, remote: RemoteSessionRow) => void;
+  onRename?: (peerId: string, label: string) => Promise<string | null>;
+}
+
+function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, onRename }: PeerGroupProps) {
   const [expanded, setExpanded] = useState(true);
   // Inline rename: null = not editing. Enter saves, Escape or leaving cancels;
   // a refused name stays open with the reason shown.
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useState<string | null>(null);
   const [renameError, setRenameError] = useState("");
   const [renaming, setRenaming] = useState(false);
-  const saveRename = async (e) => {
+  const saveRename = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = (draft || "").trim();
     if (!name || name === peer.label) { setDraft(null); setRenameError(""); return; }
     setRenaming(true);
-    const error = await onRename(peer.id, name);
+    const error = onRename ? await onRename(peer.id, name) : undefined;
     setRenaming(false);
     if (error) { setRenameError(error); return; }
     setDraft(null);
@@ -616,10 +763,11 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
   // Workers nest under their parent; one whose parent is not listed (filtered out,
   // or gone) stays top-level so it never disappears.
   const present = new Set(visible.map((r) => r.id));
-  const workersOf = {};
-  const sessions = [];
+  const workersOf: Record<string, RemoteSessionRow[]> = {};
+  const sessions: RemoteSessionRow[] = [];
   for (const r of visible) {
-    if (r.parent_id && present.has(r.parent_id)) (workersOf[r.parent_id] ||= []).push(r);
+    const parentId = typeof r.parent_id === "string" ? r.parent_id : null;
+    if (parentId && present.has(parentId)) (workersOf[parentId] ||= []).push(r);
     else sessions.push(r);
   }
   return (
@@ -707,6 +855,38 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
 // Sidebar — main export
 // ---------------------------------------------------------------------------
 
+export interface SidebarProps {
+  sessions: SessionRow[];
+  activeIds: (string | number)[];
+  onSelect: (id: string | number) => void;
+  onNew?: () => void;
+  onNewAt: (path: string) => void;
+  onDelete: (id: string | number) => void;
+  onFocusFolder?: (path: string) => boolean;
+  visibleFolder?: string | null;
+  open: boolean;
+  savedLocations: SavedLocationRow[];
+  onAddLocations: (paths: string[]) => void;
+  onRemoveLocation: (path: string) => void;
+  onToggleLocationBypass: (path: string) => void;
+  gitStatuses?: Record<string, GitStatusRow | undefined>;
+  subagentsByTerminal?: Record<string, SubagentRow[]>;
+  workspacePresets?: WorkspacePresetRow[];
+  onSaveWorkspace?: (name: string) => void;
+  onLoadWorkspace?: (preset: WorkspacePresetRow) => void;
+  onDeleteWorkspace?: (name: string) => void;
+  peers?: SidebarPeer[];
+  onSelectPeerSession?: (peerId: string, remote: RemoteSessionRow) => void;
+  onNewPeerSession?: (peerId: string) => void;
+  onEndPeerSession?: (peerId: string, remote: RemoteSessionRow) => void;
+  onRenamePeer?: (peerId: string, label: string) => Promise<string | null>;
+  orchRows?: OrchestratorRow<SessionRow>[];
+  selectedRunId?: string | null;
+  onPickRun?: (run: OrchRun, session: SessionRow | null) => void;
+  /** Passed by App; the sidebar does not read it. */
+  backendReady?: boolean;
+}
+
 export default function Sidebar({
   sessions,
   activeIds,
@@ -746,9 +926,9 @@ export default function Sidebar({
   orchRows = [],
   selectedRunId = null,
   onPickRun,
-}) {
+}: SidebarProps) {
   // Context menu state (location tree)
-  const [ctxMenu, setCtxMenu] = useState(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; path: string; isBypass: boolean } | null>(null);
   // Session filter
   const [sessionFilter, setSessionFilter] = useState("");
   // Workspace save dialog
@@ -772,11 +952,14 @@ export default function Sidebar({
 
   // Pre-compute workdir → sessions[] map (O(n) once, not per LocationNode)
   // Workers nest under their parent row, so only top-level rows go in the folder map.
-  const { top: topSessions, workersOf } = useMemo(() => groupWorkers(filteredSessions), [filteredSessions]);
+  const { top: topSessions, workersOf } = useMemo(
+    () => groupWorkers(filteredSessions as unknown as SessionRecord[]) as unknown as { top: SessionRow[]; workersOf: Record<string, SessionRow[]> },
+    [filteredSessions],
+  );
   const sessionsByDir = useMemo(() => {
-    const map = {};
+    const map: Record<string, SessionRow[]> = {};
     for (const s of topSessions) {
-      const key = norm(s.workdir);
+      const key = norm(s.workdir ?? "");
       if (!map[key]) map[key] = [];
       map[key].push(s);
     }
@@ -784,7 +967,7 @@ export default function Sidebar({
   }, [topSessions]);
 
   // Expand 1 layer: fetch subdirs from backend and add them
-  const handleExpand = useCallback(async (path) => {
+  const handleExpand = useCallback(async (path: string) => {
     try {
       const res = await fetch(`/api/browse?path=${encodeURIComponent(path)}`);
       if (!res.ok) return;
@@ -801,7 +984,7 @@ export default function Sidebar({
     sessions.filter((s) => s.machine && s.remoteId && activeIds.includes(s.id)).map((s) => `${s.machine}/${s.remoteId}`),
   ), [sessions, activeIds]);
 
-  const handleContextMenu = useCallback((e, path) => {
+  const handleContextMenu = useCallback((e: ReactMouseEvent, path: string) => {
     const loc = savedLocations.find((l) => l.path === path);
     setCtxMenu({ x: e.clientX, y: e.clientY, path, isBypass: loc?.bypassPermissions || false });
   }, [savedLocations]);
@@ -862,7 +1045,7 @@ export default function Sidebar({
           </div>
         )}
 
-        <OrchestratorsList rows={orchRows} selectedRunId={selectedRunId} onPick={onPickRun} />
+        <OrchestratorsList rows={orchRows as unknown as OrchestratorRow<SessionRecord>[]} selectedRunId={selectedRunId} onPick={(onPickRun ?? (() => {})) as (run: OrchRun, session: SessionRecord | null) => void} />
 
         {/* Workspace presets */}
         <div className="mb-2" style={{ padding: "0 2px" }}>
@@ -916,18 +1099,18 @@ export default function Sidebar({
                   <button
                     onClick={() => onLoadWorkspace?.(preset)}
                     className="flex items-center gap-1.5 flex-1 text-left min-w-0"
-                    title={`Load workspace: ${preset.sessions.length} session(s), layout ${preset.layout}`}
+                    title={`Load workspace: ${preset.sessions?.length ?? 0} session(s), layout ${preset.layout}`}
                   >
                     <Play size={10} style={{ color: "var(--cc-accent)", flexShrink: 0 }} />
                     <span className="text-xs truncate" style={{ color: "var(--cc-dim)" }}>
                       {preset.name}
                     </span>
                     <span className="text-[9px]" style={{ color: "var(--cc-muted)" }}>
-                      {preset.sessions.length}s
+                      {preset.sessions?.length}s
                     </span>
                   </button>
                   <button
-                    onClick={() => onDeleteWorkspace?.(preset.name)}
+                    onClick={() => onDeleteWorkspace?.(preset.name as string)}
                     className="opacity-0 group-hover:opacity-100 p-0.5 rounded transition-all hover-color-red"
                     style={{ color: "var(--cc-muted)" }}
                     title="Delete workspace"

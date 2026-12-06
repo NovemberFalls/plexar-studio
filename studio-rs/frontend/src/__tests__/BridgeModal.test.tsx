@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for BridgeModal (web/frontend/src/components/BridgeModal.jsx).
  *
@@ -32,7 +31,7 @@ import BridgeModal from "../components/BridgeModal.tsx";
 // ---------------------------------------------------------------------------
 
 vi.mock("../components/StateIcon.tsx", () => ({
-  default: ({ state }) => <span data-testid="state-icon" data-state={state} />,
+  default: ({ state }: { state: string }) => <span data-testid="state-icon" data-state={state} />,
 }));
 
 // ---------------------------------------------------------------------------
@@ -175,7 +174,7 @@ describe("BridgeModal", () => {
 
     // Pick Beta as the receiver
     const betaRadio = screen.getByRole("radio");
-    fireEvent.click(betaRadio);
+    fireEvent.click(betaRadio!);
 
     await waitFor(() => {
       expect(fetchLatestAssistant).toHaveBeenCalledTimes(1);
@@ -195,7 +194,7 @@ describe("BridgeModal", () => {
 
     const textarea = document.getElementById("bridge-custom-text");
     expect(textarea).not.toBeNull();
-    expect(textarea.value).toContain("blast radius");
+    expect((textarea as HTMLTextAreaElement).value).toContain("blast radius");
   });
 
   // 10
@@ -246,9 +245,9 @@ describe("BridgeModal", () => {
   /** Fill in a startable bridge: Beta leads, Zeta works, with an objective. */
   function fillBridgeForm(topic = "Reconcile our work") {
     const leadRadios = screen.getAllByRole("radio", { name: /Beta|Zeta/i });
-    fireEvent.click(leadRadios.find((r) => r.textContent.includes("Beta")));
+    fireEvent.click(leadRadios.find((r) => r.textContent!.includes("Beta"))!);
     const workers = screen.getAllByRole("checkbox");
-    fireEvent.click(workers.find((c) => c.textContent.includes("Zeta")));
+    fireEvent.click(workers.find((c) => c.textContent!.includes("Zeta"))!);
     fireEvent.change(screen.getByLabelText(/objective/i), { target: { value: topic } });
   }
 
@@ -387,15 +386,15 @@ describe("BridgeModal", () => {
     fireEvent.click(screen.getByRole("tab", { name: /^bridge$/i }));
 
     const leadRadios = screen.getAllByRole("radio", { name: /Beta|Zeta/i });
-    const betaRadio = leadRadios.find((r) => r.textContent.includes("Beta"));
-    const zetaRadio = leadRadios.find((r) => r.textContent.includes("Zeta"));
+    const betaRadio = leadRadios.find((r) => r.textContent!.includes("Beta"));
+    const zetaRadio = leadRadios.find((r) => r.textContent!.includes("Zeta"));
 
     expect(betaRadio).toBeDisabled();
-    expect(betaRadio.textContent.toLowerCase()).toContain("in bridge");
+    expect(betaRadio!.textContent.toLowerCase()).toContain("in bridge");
     expect(zetaRadio).not.toBeDisabled();
 
     // Clicking the disabled (busy) lead candidate must not select it.
-    fireEvent.click(betaRadio);
+    fireEvent.click(betaRadio!);
     expect(betaRadio).toHaveAttribute("aria-checked", "false");
 
     // Worker section still prompts to pick a lead first — nothing got selected.
@@ -419,16 +418,16 @@ describe("BridgeModal", () => {
 
     // Pick the non-busy session (Zeta) as lead so the worker list renders.
     const leadRadios = screen.getAllByRole("radio", { name: /Beta|Zeta/i });
-    const zetaLeadRadio = leadRadios.find((r) => r.textContent.includes("Zeta"));
-    fireEvent.click(zetaLeadRadio);
+    const zetaLeadRadio = leadRadios.find((r) => r.textContent!.includes("Zeta"));
+    fireEvent.click(zetaLeadRadio!);
 
     const workerCheckboxes = screen.getAllByRole("checkbox");
-    const betaWorkerCheckbox = workerCheckboxes.find((c) => c.textContent.includes("Beta"));
+    const betaWorkerCheckbox = workerCheckboxes.find((c) => c.textContent!.includes("Beta"));
 
     expect(betaWorkerCheckbox).toBeDisabled();
-    expect(betaWorkerCheckbox.textContent.toLowerCase()).toContain("in bridge");
+    expect(betaWorkerCheckbox!.textContent.toLowerCase()).toContain("in bridge");
 
-    fireEvent.click(betaWorkerCheckbox);
+    fireEvent.click(betaWorkerCheckbox!);
     expect(betaWorkerCheckbox).toHaveAttribute("aria-checked", "false");
   });
 });

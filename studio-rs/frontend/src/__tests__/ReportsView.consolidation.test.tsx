@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * S26 — REPORTS CONSOLIDATION, AND THE HONESTY THAT HAD TO SURVIVE IT.
  *
@@ -32,8 +31,8 @@ import LogsTab from "../components/reports/LogsTab.tsx";
 import { ENGINE_TABS } from "../components/engine/ui.tsx";
 import { REPORTS_TABS } from "../components/reports/format.ts";
 
-function mockFetch(routes) {
-  return vi.fn(async (url) => {
+function mockFetch(routes: Array<[string, unknown]>) {
+  return vi.fn(async (url: unknown) => {
     for (const [frag, body] of routes) {
       if (String(url).includes(frag)) {
         return { ok: true, json: async () => body };

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Settings ▸ Providers — the page is TWO half-width pairs, and nothing is
  * full width.
@@ -66,13 +65,13 @@ const OWNERSHIP = {
   reason: "vLLM is external — start and stop it where you started it.",
 };
 
-const json = (body) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+const json = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
 
 function harness() {
-  const store = {};
+  const store: Record<string, unknown> = {};
   return {
-    get: (path, fallback) => (path in store ? store[path] : fallback),
-    setField: (path, value) => { store[path] = value; },
+    get: (<T,>(path: string, fallback?: T) => (path in store ? store[path] : fallback) as T),
+    setField: (path: string, value: unknown) => { store[path] = value; },
     isDirty: () => false,
   };
 }
@@ -100,7 +99,7 @@ describe("Providers page layout — two half-width pairs", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  for (const [rowId, cardIds] of ROWS) {
+  for (const [rowId, cardIds] of ROWS as Array<[string, string[]]>) {
     it(`${rowId} is a two-column grid holding ${cardIds.join(" + ")}`, async () => {
       const h = harness();
       render(<ProvidersSettings {...h} />);
@@ -147,7 +146,7 @@ describe("Providers page layout — two half-width pairs", () => {
     const { container } = render(<ProvidersSettings {...h} />);
     await screen.findByTestId("row-vllm-lmstudio");
 
-    const rows = ROWS.map(([id]) => screen.getByTestId(id));
+    const rows = (ROWS as Array<[string, string[]]>).map(([id]) => screen.getByTestId(id));
     const cards = Array.from(container.querySelectorAll('[data-testid^="card-"]'));
 
     // Guard against the assertion passing vacuously: if the selector stops

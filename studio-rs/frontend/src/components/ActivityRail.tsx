@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState } from "react";
 import { useTheme } from "../hooks/useTheme";
 
@@ -13,7 +12,22 @@ const NOTE_TOKEN = "var(--cc-waiting, #e0b060)";
  * only half a fix, so every note here carries at least one clear action.
  * Module scope per the project's sub-component convention.
  */
-function OverrideNote({ id, testId, lines, actions, onClear, error }) {
+interface OverrideAction {
+  token: string;
+  label: string;
+  text: string;
+}
+
+interface OverrideNoteProps {
+  id: string;
+  testId: string;
+  lines: Array<string | false | null | undefined>;
+  actions: Array<OverrideAction | false | null | undefined>;
+  onClear: (token: string) => void;
+  error?: string | null;
+}
+
+function OverrideNote({ id, testId, lines, actions, onClear, error }: OverrideNoteProps) {
   return (
     <div
       id={id}
@@ -30,11 +44,11 @@ function OverrideNote({ id, testId, lines, actions, onClear, error }) {
         border: `1px solid color-mix(in srgb, ${NOTE_TOKEN} 35%, transparent)`,
       }}
     >
-      {lines.filter(Boolean).map((line) => (
+      {lines.filter((l): l is string => Boolean(l)).map((line) => (
         <div key={line}>{line}</div>
       ))}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-        {actions.filter(Boolean).map((a) => (
+        {actions.filter((a): a is OverrideAction => Boolean(a)).map((a) => (
           <button
             key={a.token}
             type="button"
@@ -99,7 +113,7 @@ function OverrideNote({ id, testId, lines, actions, onClear, error }) {
  * `--cc-working`, which the accent retints — an override on it stops the pane
  * glow from following the accent.
  */
-export function ThemePopover({ onClose, align = "right" }) {
+export function ThemePopover({ onClose, align = "right" }: { onClose: () => void; align?: string }) {
   const t = useTheme();
   const {
     themeId,
@@ -120,12 +134,12 @@ export function ThemePopover({ onClose, align = "right" }) {
   const workingOverride = typeof overrides["--cc-working"] === "string" ? overrides["--cc-working"] : null;
   const superseded = Boolean(accentOverride);
 
-  const [clearError, setClearError] = useState(null);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   // clearTokenOverride persists to settings.json and resolves {ok, error}. A
   // failure is SHOWN, never swallowed: the override survives on the server and
   // would silently return on the next launch.
-  const handleClear = async (token) => {
+  const handleClear = async (token: string) => {
     setClearError(null);
     const result = await clearTokenOverride?.(token);
     if (result && result.ok === false) {

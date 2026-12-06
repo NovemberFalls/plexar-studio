@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for OpenRouterModal (web/frontend/src/components/OpenRouterModal.jsx).
  *
@@ -20,7 +19,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import OpenRouterModal from "../components/OpenRouterModal.tsx";
 
-function jsonResponse(body, ok = true) {
+function jsonResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, status: ok ? 200 : 400, json: () => Promise.resolve(body) });
 }
 
@@ -42,7 +41,7 @@ describe("OpenRouterModal", () => {
   it("renders_not_configured_state_from_get", async () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: false, source: null, masked: null })
-    );
+    ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps()} />);
 
@@ -57,7 +56,7 @@ describe("OpenRouterModal", () => {
   it("renders_ui_key_state_from_get", async () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: true, source: "ui", masked: "sk-or-v1…338d" })
-    );
+    ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps()} />);
 
@@ -73,7 +72,7 @@ describe("OpenRouterModal", () => {
   it("renders_env_key_state_from_get", async () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: true, source: "env", masked: "sk-or-v1…9999" })
-    );
+    ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps()} />);
 
@@ -94,7 +93,7 @@ describe("OpenRouterModal", () => {
       .mockReturnValueOnce(jsonResponse({ configured: false, source: null, masked: null }))
       .mockReturnValueOnce(
         jsonResponse({ ok: true, masked: "sk-or-v1…338d", credits_remaining: 49.83 })
-      );
+      ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps({ onToast })} />);
 
@@ -115,7 +114,7 @@ describe("OpenRouterModal", () => {
     expect(onToast).toHaveBeenCalledWith(expect.stringContaining("sk-or-v1…338d"), "success");
 
     // The full key the user typed must never leak back into the input.
-    expect(input.value).toBe("");
+    expect((input as HTMLInputElement).value).toBe("");
   });
 
   // 5
@@ -126,7 +125,7 @@ describe("OpenRouterModal", () => {
       .mockReturnValueOnce(jsonResponse({ configured: false, source: null, masked: null }))
       .mockReturnValueOnce(
         jsonResponse({ ok: false, error: "OpenRouter rejected the key" }, false)
-      );
+      ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps({ onToast })} />);
 
@@ -149,7 +148,7 @@ describe("OpenRouterModal", () => {
   it("client_side_rejects_empty_or_whitespace_key_without_fetching", async () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: false, source: null, masked: null })
-    );
+    ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps()} />);
 
@@ -182,7 +181,7 @@ describe("OpenRouterModal", () => {
       .mockReturnValueOnce(
         jsonResponse({ configured: true, source: "ui", masked: "sk-or-v1…338d" })
       )
-      .mockReturnValueOnce(jsonResponse({ ok: true, configured: true, source: "env" }));
+      .mockReturnValueOnce(jsonResponse({ ok: true, configured: true, source: "env" })) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps({ onToast })} />);
 
@@ -209,7 +208,7 @@ describe("OpenRouterModal", () => {
       .mockReturnValueOnce(
         jsonResponse({ configured: true, source: "ui", masked: "sk-or-v1…338d" })
       )
-      .mockReturnValueOnce(jsonResponse({ ok: true, configured: false, source: null }));
+      .mockReturnValueOnce(jsonResponse({ ok: true, configured: false, source: null })) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps()} />);
 
@@ -228,7 +227,7 @@ describe("OpenRouterModal", () => {
   it("input_never_displays_the_fetched_masked_key", async () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: true, source: "ui", masked: "sk-or-v1…338d" })
-    );
+    ) as unknown as typeof fetch;
 
     render(<OpenRouterModal {...defaultProps()} />);
 
@@ -239,14 +238,14 @@ describe("OpenRouterModal", () => {
     );
 
     const input = screen.getByLabelText(/api key/i);
-    expect(input.value).toBe("");
-    expect(input.type).toBe("password");
+    expect((input as HTMLInputElement).value).toBe("");
+    expect((input as HTMLInputElement).type).toBe("password");
     expect(screen.queryByDisplayValue("sk-or-v1…338d")).not.toBeInTheDocument();
   });
 
   // 10
   it("renders_nothing_when_open_false", () => {
-    globalThis.fetch = vi.fn();
+    globalThis.fetch = vi.fn() as unknown as typeof fetch;
     const { container } = render(<OpenRouterModal {...defaultProps({ open: false })} />);
     expect(container).toBeEmptyDOMElement();
     expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -257,7 +256,7 @@ describe("OpenRouterModal", () => {
     const onClose = vi.fn();
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: false, source: null, masked: null })
-    );
+    ) as unknown as typeof fetch;
     render(<OpenRouterModal {...defaultProps({ onClose })} />);
 
     await waitFor(() =>
@@ -272,7 +271,7 @@ describe("OpenRouterModal", () => {
   it("show_hide_toggle_switches_input_type", async () => {
     globalThis.fetch = vi.fn().mockReturnValueOnce(
       jsonResponse({ configured: false, source: null, masked: null })
-    );
+    ) as unknown as typeof fetch;
     render(<OpenRouterModal {...defaultProps()} />);
 
     await waitFor(() =>
@@ -280,12 +279,12 @@ describe("OpenRouterModal", () => {
     );
 
     const input = screen.getByLabelText(/api key/i);
-    expect(input.type).toBe("password");
+    expect((input as HTMLInputElement).type).toBe("password");
 
     fireEvent.click(screen.getByRole("button", { name: /show key/i }));
-    expect(input.type).toBe("text");
+    expect((input as HTMLInputElement).type).toBe("text");
 
     fireEvent.click(screen.getByRole("button", { name: /hide key/i }));
-    expect(input.type).toBe("password");
+    expect((input as HTMLInputElement).type).toBe("password");
   });
 });

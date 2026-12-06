@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * The composition test that was missing. See buildBusyTerminalIds.test.js's
  * header for the lesson: every individual component (Rail, CommandBar,
@@ -24,6 +23,7 @@
  *      remount here would silently kill every live xterm instance and its
  *      WebSocket without any visible error.
  */
+import type { MockBag } from "./helpers/mockTypes";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -43,22 +43,22 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     observe() {}
     unobserve() {}
     disconnect() {}
-  };
+  } as unknown as typeof ResizeObserver;
 }
 if (typeof globalThis.requestAnimationFrame === "undefined") {
-  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => setTimeout(fn, 0)) as unknown as typeof requestAnimationFrame;
 }
 if (typeof globalThis.cancelAnimationFrame === "undefined") {
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
 }
 if (typeof globalThis.matchMedia === "undefined") {
-  globalThis.matchMedia = () => ({
+  globalThis.matchMedia = (() => ({
     matches: false,
     addListener: () => {},
     removeListener: () => {},
     addEventListener: () => {},
     removeEventListener: () => {},
-  });
+  })) as unknown as typeof matchMedia;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +115,7 @@ vi.mock("../components/StateIcon", () => ({
 // ---------------------------------------------------------------------------
 
 class MockWebSocket {
+  [key: string]: MockBag[string];
   constructor() {
     this.readyState = 1;
     this.send = vi.fn();
@@ -123,15 +124,15 @@ class MockWebSocket {
     this.removeEventListener = vi.fn();
   }
 }
-MockWebSocket.OPEN = 1;
-MockWebSocket.CONNECTING = 0;
-MockWebSocket.CLOSING = 2;
-MockWebSocket.CLOSED = 3;
-globalThis.WebSocket = MockWebSocket;
+(MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+(MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+(MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+(MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
 async function setupTerminalMock() {
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation(() => ({
+  vi.mocked(Terminal).mockImplementation((() => ({
     loadAddon: vi.fn(),
     open: vi.fn(),
     paste: vi.fn(),
@@ -152,7 +153,7 @@ async function setupTerminalMock() {
     dispose: vi.fn(),
     options: { theme: {}, fontSize: 13 },
     _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-  }));
+  })) as never);
 }
 
 // ---------------------------------------------------------------------------
@@ -160,7 +161,7 @@ async function setupTerminalMock() {
 // not explicitly listed so unrecognized polling calls don't throw.
 // ---------------------------------------------------------------------------
 
-function jsonResponse(body, ok = true, status = 200) {
+function jsonResponse(body: unknown, ok = true, status = 200) {
   return Promise.resolve({
     ok,
     status,
@@ -184,12 +185,12 @@ function makeFetchStub() {
 
 // ---------------------------------------------------------------------------
 
-let consoleErrorSpy;
+let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
   vi.resetModules();
   await setupTerminalMock();
-  globalThis.fetch = makeFetchStub();
+  globalThis.fetch = makeFetchStub() as unknown as typeof fetch;
   consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -200,7 +201,7 @@ afterEach(() => {
 
 async function renderApp() {
   const { default: App } = await import("../App.tsx");
-  let result;
+  let result!: ReturnType<typeof render>;
   await act(async () => {
     result = render(React.createElement(App));
   });
@@ -258,7 +259,7 @@ describe("AppShell — App.jsx composition root", () => {
 
     const mainBefore = container.querySelector("main");
     expect(mainBefore).not.toBeNull();
-    expect(mainBefore.style.display).not.toBe("none");
+    expect(mainBefore!.style.display).not.toBe("none");
 
     // Navigate to Fleet.
     await act(async () => {
@@ -266,7 +267,7 @@ describe("AppShell — App.jsx composition root", () => {
     });
     const mainDuringFleet = container.querySelector("main");
     expect(mainDuringFleet).toBe(mainBefore); // identity, not just deep-equal
-    expect(mainDuringFleet.style.display).toBe("none");
+    expect(mainDuringFleet!.style.display).toBe("none");
 
     // Navigate to Engine.
     await act(async () => {
@@ -274,7 +275,7 @@ describe("AppShell — App.jsx composition root", () => {
     });
     const mainDuringEngine = container.querySelector("main");
     expect(mainDuringEngine).toBe(mainBefore);
-    expect(mainDuringEngine.style.display).toBe("none");
+    expect(mainDuringEngine!.style.display).toBe("none");
 
     // Back to Work.
     await act(async () => {
@@ -282,6 +283,6 @@ describe("AppShell — App.jsx composition root", () => {
     });
     const mainAfter = container.querySelector("main");
     expect(mainAfter).toBe(mainBefore);
-    expect(mainAfter.style.display).not.toBe("none");
+    expect(mainAfter!.style.display).not.toBe("none");
   });
 });

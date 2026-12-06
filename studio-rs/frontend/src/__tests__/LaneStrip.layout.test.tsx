@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * LaneStrip layout-invariant tests.
  *
@@ -38,7 +37,7 @@ describe("LaneStrip layout invariants (structural, not a fake scrollWidth check)
         onNew={() => {}}
       />
     );
-    const strip = container.firstChild;
+    const strip = container.firstChild as HTMLElement;
     expect(strip.style.overflow).not.toBe("hidden");
   });
 

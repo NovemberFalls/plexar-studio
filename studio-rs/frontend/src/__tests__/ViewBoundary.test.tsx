@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * S21 — per-view error boundaries.
  *
@@ -41,12 +40,12 @@ const APP_JSX = path.join(HERE, "..", "App.tsx");
 /** Throws on render when told to. A render-phase throw is the only kind a
  *  boundary catches — an async/handler throw is not, and pretending otherwise
  *  would make this suite claim more than it proves. */
-function Boom({ explode, label }) {
+function Boom({ explode, label }: { explode?: boolean; label?: string }) {
   if (explode) throw new Error("boom in " + label);
   return <div data-testid={`ok-${label}`}>{label} is fine</div>;
 }
 
-let errSpy;
+let errSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   // React logs caught boundary errors to console.error; silence, don't hide.
   errSpy = vi.spyOn(console, "error").mockImplementation(() => {});

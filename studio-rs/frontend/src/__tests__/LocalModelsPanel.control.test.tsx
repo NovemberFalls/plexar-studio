@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
@@ -54,12 +53,12 @@ describe("LocalModelsPanel control face", () => {
     render(<LocalModelsPanel models={models} controlEnabled busyModelId="cold-model" />);
     // the busy row's button reads "…" and is disabled — and ANNOUNCES what it is
     // doing, since "…" is nothing to a screen reader.
-    const busyBtn = screen.getByRole("button", { name: "Loading cold-model" });
+    const busyBtn = screen.getByRole<HTMLButtonElement>("button", { name: "Loading cold-model" });
     expect(busyBtn).toHaveTextContent("…");
     expect(busyBtn.disabled).toBe(true);
     expect(busyBtn).toHaveAttribute("aria-busy", "true");
     // the other row is still actionable
-    expect(screen.getByRole("button", { name: "Unload loaded-model" }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Unload loaded-model" }).disabled).toBe(false);
   });
 });
 

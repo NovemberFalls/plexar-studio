@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { installApiBase } from "./apiBase";
 installApiBase();
 import { StrictMode } from "react";
@@ -15,7 +14,7 @@ const popoutTerminalId = params.get("popout");
 const popoutName = params.get("name") || "Terminal";
 const popoutModel = params.get("model") || "";
 
-createRoot(document.getElementById("root")).render(
+createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <ErrorBoundary>
       <ThemeProvider>

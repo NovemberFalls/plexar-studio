@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for WorkflowsPanel (web/frontend/src/components/WorkflowsPanel.jsx).
  *
@@ -90,7 +89,7 @@ describe("WorkflowsPanel — workflow rows", () => {
     // Query all divs that have an animation style containing "state-pulse".
     const dots = container.querySelectorAll("div[aria-hidden='true']");
     const pulsingDot = Array.from(dots).find(
-      (el) => el.style.animation && el.style.animation.includes("state-pulse")
+      (el) => (el as HTMLElement).style.animation && (el as HTMLElement).style.animation.includes("state-pulse")
     );
 
     expect(pulsingDot).toBeTruthy();
@@ -109,7 +108,7 @@ describe("WorkflowsPanel — error state", () => {
 
     const dots = container.querySelectorAll("div[aria-hidden='true']");
     const redDot = Array.from(dots).find(
-      (el) => el.style.backgroundColor === "var(--red)"
+      (el) => (el as HTMLElement).style.backgroundColor === "var(--red)"
     );
 
     expect(redDot).toBeTruthy();
@@ -131,7 +130,7 @@ describe("WorkflowsPanel — backdrop", () => {
     const backdrop = container.querySelector(".fixed.inset-0.z-40");
     expect(backdrop).toBeTruthy();
 
-    fireEvent.click(backdrop);
+    fireEvent.click(backdrop!);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Pane-header legibility (owner, 2026-10-06: "the top bars are clobbered
  * together and not legible" at 7-8 columns).
@@ -34,7 +33,7 @@ describe("pane header sheds items instead of overlapping", () => {
         new RegExp(`@container pane-head \\(max-width: (\\d+)px\\) \\{\\s*\\.ph-${t} \\{ display: none !important; \\}`),
       );
       expect(m, `no container rule for ph-${t}`).toBeTruthy();
-      return Number(m[1]);
+      return Number(m![1]);
     });
     expect(widths[0]).toBeGreaterThan(widths[1]);
     expect(widths[1]).toBeGreaterThan(widths[2]);

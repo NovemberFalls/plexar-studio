@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { useEffect, useRef, useCallback, useState } from "react";
+import type { Dims } from "../utils/terminalFit";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -22,39 +22,46 @@ import { buildXtermTheme } from "../utils/xtermTheme";
 import { diagnoseSocketFailure, WS_REFUSED, REFUSED_MESSAGE } from "../wsDiagnose";
 import "@xterm/xterm/css/xterm.css";
 
-export default function PopoutTerminal({ terminalId, name, model, harness }) {
+interface PopoutTerminalProps {
+  terminalId: string;
+  name: string;
+  model?: string;
+  harness?: string;
+}
+
+export default function PopoutTerminal({ terminalId, name, model, harness }: PopoutTerminalProps) {
   // Long OpenRouter slugs would overflow the pill — show the friendly label
   // when known, falling back to the raw string (mirrors TerminalPane.jsx).
   const modelLabel = MODELS.find((m) => m.id === model)?.label || model;
-  const termRef = useRef(null);
-  const xtermRef = useRef(null);
-  const fitRef = useRef(null);
-  const canvasAddonRef = useRef(null); // CanvasAddon instance (for explicit pre-dispose)
-  const wsRef = useRef(null);
+  const termRef = useRef<HTMLDivElement | null>(null);
+  const xtermRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const canvasAddonRef = useRef<CanvasAddon | null>(null); // CanvasAddon instance (for explicit pre-dispose)
+  const wsRef = useRef<WebSocket | null>(null);
   const currentTerminalIdRef = useRef(terminalId);
   currentTerminalIdRef.current = terminalId;
-  const [pasteNotice, setPasteNotice] = useState(null);
+  const [pasteNotice, setPasteNotice] = useState<{ message: string; kind: string } | null>(null);
   const replayCursorRef = useRef(createReplayCursor());
-  const [historyWarning, setHistoryWarning] = useState(null);
-  const [showTranscript, setShowTranscript] = useState(false);
-  const [transcriptStatusHost, setTranscriptStatusHost] = useState(null);
+  const [historyWarning, setHistoryWarning] = useState<string | null>(null);
+  const [showTranscript, setShowTranscript] = useState<boolean | "scroll">(false);
+  const [transcriptStatusHost, setTranscriptStatusHost] = useState<HTMLDivElement | null>(null);
   const transcriptOpenRef = useRef(false);
   transcriptOpenRef.current = Boolean(showTranscript);
   const codexRef = useRef(false);
   codexRef.current = harness === "codex" || getModelHarness(model) === "codex";
-  const lastSentDimsRef = useRef(null); // { cols, rows } last successfully sent to the backend — dedupes redundant resize sends
+  const lastSentDimsRef = useRef<Dims | null>(null); // { cols, rows } last successfully sent to the backend — dedupes redundant resize sends
   // The follower rule, as in TerminalPane: a size another pane set is kept
   // (no layout fits) until the user acts on this window.
   const followerRef = useRef(false);
-  const claimedDimsRef = useRef(null); // the size THIS window last asked for
+  const claimedDimsRef = useRef<Dims | null>(null); // the size THIS window last asked for
   const [foreignSize, setForeignSize] = useState(false);
-  const reconnectTimer = useRef(null);
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttempts = useRef(0);
   // Sticky refusal — see TerminalPane.
   const originRefused = useRef(false);
   const pendingDataRef = useRef("");
-  const writeRafRef = useRef(null);
-  const connectWsRef = useRef(null);
+  const writeRafRef = useRef<number | null>(null);
+  const connectWsRef = useRef<((tid: string) => void) | null>(null);
   const { theme, accent, tokenOverrides } = useTheme();
 
   // Latest theme inputs, readable from the mount-only construction effect.
@@ -108,7 +115,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
   // zoom starts at the wrong font size and reports the wrong cols/rows to the
   // backend PTY until it is reclaimed.
   useEffect(() => {
-    const handleStorage = (e) => {
+    const handleStorage = (e: StorageEvent) => {
       if (e.key !== ZOOM_STORAGE_KEY || !xtermRef.current) return;
       const next = loadPersistedZoom();
       if (xtermRef.current.options.fontSize === next) return;
@@ -123,9 +130,10 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
   useEffect(() => {
     const bc = new BroadcastChannel("cockpit-popout");
 
-    const handleMessage = async (event) => {
+    const handleMessage = async (event: MessageEvent) => {
       if (event.data?.type === "RECLAIM" && event.data.terminalId === terminalId) {
-        if (window.__TAURI_INTERNALS__ || window.__TAURI__) {
+        const tauriWin = window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown };
+        if (tauriWin.__TAURI_INTERNALS__ || tauriWin.__TAURI__) {
           try {
             const { getCurrentWindow } = await import("@tauri-apps/api/window");
             await getCurrentWindow().close();
@@ -171,7 +179,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
     let cancelled = false;
     let cleanup = () => {};
 
-    const buildTerminal = (windowsPty) => {
+    const buildTerminal = (windowsPty: ReturnType<typeof buildWindowsPtyOption>) => {
       const term = new Terminal({
         cursorBlink: true,
         cursorStyle: "bar",
@@ -197,12 +205,13 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: uri }),
         })
-          .then((r) => { if (!r.ok) throw new Error(r.status); })
+          .then((r) => { if (!r.ok) throw new Error(String(r.status)); })
           .catch(() => window.open(uri, "_blank"));
       });
       term.loadAddon(fitAddon);
       term.loadAddon(webLinksAddon);
-      term.open(termRef.current);
+      const termHost = termRef.current as HTMLDivElement;
+      term.open(termHost);
 
       // Canvas renderer — no GPU texture atlas, so it is immune to the
       // multi-context glyph-atlas desync that corrupted WebGL output across
@@ -218,7 +227,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
       // Checking linkifier here (right after open()) is safe: open() sets it before
       // returning, so Canvas still loads in the normal case.
       try {
-        const core = term._core; // private but stable; same accessor CanvasAddon uses internally
+        const core = (term as unknown as { _core?: { linkifier?: unknown } })._core; // private but stable; same accessor CanvasAddon uses internally
         if (core && core.linkifier) {
           const canvas = new CanvasAddon();
           term.loadAddon(canvas);
@@ -236,14 +245,14 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
         captureTarget: () => wsRef.current?.readyState === WebSocket.OPEN
           ? { term, socket: wsRef.current, terminalId } : null,
         isCurrent: (target) => !cancelled && xtermRef.current === target.term
-          && wsRef.current === target.socket && target.socket.readyState === WebSocket.OPEN
+          && wsRef.current === target.socket && (target.socket as WebSocket).readyState === WebSocket.OPEN
           && currentTerminalIdRef.current === target.terminalId,
         notify: (message, kind) => setPasteNotice({ message, kind }),
       });
       const pasteHandler = clipboardPaste.paste;
       const handleAltVPaste = () => clipboardPaste.paste();
 
-      const termEl = termRef.current;
+      const termEl = termHost;
       const historyScroll = attachCodexHistoryScroll(term, termEl, {
         enabled: () => codexRef.current && !transcriptOpenRef.current,
         onHistory: () => setShowTranscript("scroll"),
@@ -307,7 +316,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
 
       const debouncedFit = debounce(safeFit, 150);
       const resizeObserver = new ResizeObserver(debouncedFit);
-      resizeObserver.observe(termRef.current);
+      resizeObserver.observe(termHost);
 
       // Safety net for the popout window being minimized/backgrounded — no DOM
       // resize fires while merely occluded, so re-measure once visible again.
@@ -321,7 +330,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
       termEl.addEventListener("focusin", handleClaim);
 
       // Terminal input -> WebSocket
-      term.onData((data) => {
+      term.onData((data: string) => {
         if (wsRef.current?.readyState === WebSocket.OPEN) {
           wsRef.current.send(data);
         }
@@ -330,7 +339,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
       // -------------------------------------------------------------------------
       // WebSocket connection
       // -------------------------------------------------------------------------
-      const connectWs = (tid) => {
+      const connectWs = (tid: string) => {
         if (!xtermRef.current) return;
         if (originRefused.current) return;
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -359,12 +368,12 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
             lastSentDimsRef.current = null;
             return;
           }
-          const enqueue = (data) => { pendingDataRef.current += data; };
+          const enqueue = (data: string) => { pendingDataRef.current += data; };
           if (!consumeReplayFrame(evt.data, replayCursorRef.current, {
             enqueue,
             warning: setHistoryWarning,
             reset: () => {
-              cancelAnimationFrame(writeRafRef.current);
+              if (writeRafRef.current !== null) cancelAnimationFrame(writeRafRef.current);
               writeRafRef.current = null;
               pendingDataRef.current = "";
               xtermRef.current?.write("\x1bc");
@@ -402,7 +411,7 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
               if (wsRef.current !== ws) return;
               if (verdict !== WS_REFUSED) return;
               originRefused.current = true;
-              clearTimeout(reconnectTimer.current);
+              if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
               xtermRef.current?.write(REFUSED_MESSAGE);
             });
           }
@@ -435,8 +444,8 @@ export default function PopoutTerminal({ terminalId, name, model, harness }) {
         termEl.removeEventListener("mousedown", handleClaim, { capture: true });
         termEl.removeEventListener("focusin", handleClaim);
         debouncedFit.cancel();
-        clearTimeout(reconnectTimer.current);
-        cancelAnimationFrame(writeRafRef.current);
+        if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+        if (writeRafRef.current !== null) cancelAnimationFrame(writeRafRef.current);
         resizeObserver.disconnect();
         const socket = wsRef.current;
         wsRef.current = null;

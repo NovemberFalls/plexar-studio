@@ -1,17 +1,16 @@
-// @ts-nocheck
 import React, { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 vi.mock("../components/TerminalPane", () => ({
-  default: forwardRef(function TerminalFixture({ session }, ref) {
-    const input = useRef(null);
+  default: forwardRef(function TerminalFixture({ session }: { session: Record<string, string> }, ref) {
+    const input = useRef<HTMLTextAreaElement>(null);
     useImperativeHandle(ref, () => ({ focus() { input.current?.focus(); }, fit() {} }), []);
     return <textarea ref={input} aria-label={`Type in ${session.terminalId}`} />;
   }),
 }));
-vi.mock("../components/TopBar", async (importOriginal) => ({ ...await importOriginal(), default: ({ setHarness }) => <>
+vi.mock("../components/TopBar", async (importOriginal) => ({ ...await importOriginal(), default: ({ setHarness }: { setHarness: (h: string) => void }) => <>
   <button onClick={() => setHarness("claude-code")}>Choose Claude default</button>
   <button onClick={() => setHarness("codex")}>Choose Codex default</button>
 </> }));
@@ -31,8 +30,8 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 1; close() {} send() {} addEventListener() {} removeEventListener() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (url) => {
-    let body = { ok: true };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    let body: Record<string, unknown> = { ok: true };
     if (url === "/api/terminals") body = { terminals: sessions.map((session) => ({ ...session, id: session.terminalId, working_dir: session.workdir, alive: true })) };
     else if (url.startsWith("/api/anthropic/usage")) body = { available: true, limits: [{ kind: "week", label: "Claude week", percent: 72 }] };
     else if (url === "/api/terminals/codex-one/usage") body = { subscription_limits: { available: true, limits: [{ kind: "codex:primary", label: "Codex week", percent: 28 }] } };

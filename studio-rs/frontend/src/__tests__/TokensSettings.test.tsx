@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { SettingsGet } from "../components/settings/SettingsNav";
 /**
  * TokensSettings — Settings ▸ Design tokens page.
  *
@@ -19,6 +19,7 @@
  * useTheme is mocked: this page must be testable without the theming plumbing
  * landing first.
  */
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
@@ -36,7 +37,7 @@ const THEME = {
 
 const ALL_TOKENS = TOKEN_GROUPS.flatMap((g) => g.tokens);
 
-let themeApi;
+let themeApi: MockBag;
 
 vi.mock("../hooks/useTheme.tsx", () => ({
   useTheme: () => themeApi,
@@ -71,12 +72,12 @@ function makeTheme({ tokenOverrides = {}, userPalettes = {}, glowStrength = 30 }
 }
 
 /** A minimal stand-in for the Settings shell's draft store. */
-function makeShell({ draft = {}, dirtyPaths = [] } = {}) {
+function makeShell({ draft = {}, dirtyPaths = [] }: { draft?: Record<string, unknown>; dirtyPaths?: string[] } = {}) {
   return {
-    get: (path, fallback) => (path in draft ? draft[path] : fallback),
+    get: (<T,>(path: string, fallback?: T) => (path in draft ? draft[path] : fallback)) as SettingsGet,
     setField: vi.fn(),
     deleteField: vi.fn(),
-    isDirty: (path) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
+    isDirty: (path: string) => dirtyPaths.some((p) => p === path || p.startsWith(`${path}.`)),
   };
 }
 
@@ -88,8 +89,8 @@ function setup({ theme = {}, shell = {} } = {}) {
 }
 
 /** The map a given setField call sent for the token-overrides path. */
-function lastOverrideMap(setField) {
-  const calls = setField.mock.calls.filter((c) => c[0] === "appearance.token_overrides");
+function lastOverrideMap(setField: ReturnType<typeof vi.fn>) {
+  const calls = setField.mock.calls.filter((c: unknown[]) => c[0] === "appearance.token_overrides");
   return calls.length ? calls[calls.length - 1][1] : null;
 }
 
@@ -208,7 +209,7 @@ describe("TokensSettings", () => {
     themeApi = makeTheme({ tokenOverrides: { "--cc-bg": "#000000" } });
     const setField = vi.fn();
     render(
-      <TokensSettings get={() => undefined} setField={setField} isDirty={() => false} />
+      <TokensSettings get={(() => undefined) as never} setField={setField} isDirty={() => false} />
     );
     fireEvent.click(screen.getByTestId("reset-overrides"));
     expect(setField).toHaveBeenCalledWith("appearance.token_overrides", {});
@@ -224,12 +225,12 @@ describe("TokensSettings", () => {
     });
     globalThis.URL.createObjectURL = createObjectURL;
     globalThis.URL.revokeObjectURL = vi.fn();
-    let text = null;
+    let text: string | null = null;
     const OriginalBlob = globalThis.Blob;
     globalThis.Blob = class extends OriginalBlob {
-      constructor(parts, opts) {
+      constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
         super(parts, opts);
-        text = String(parts[0]);
+        text = String(parts![0]);
       }
     };
 
@@ -238,7 +239,7 @@ describe("TokensSettings", () => {
 
     globalThis.Blob = OriginalBlob;
     expect(createObjectURL).toHaveBeenCalled();
-    const doc = JSON.parse(text);
+    const doc = JSON.parse(text!);
     expect(doc).toEqual({ base: "va-night", overrides });
   });
 

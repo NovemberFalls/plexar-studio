@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the paste handler logic ported into PopoutTerminal.
  * (web/frontend/src/components/PopoutTerminal.jsx)
@@ -22,6 +21,7 @@
  * PopoutTerminal has no `toast` prop — errors are swallowed silently.
  */
 
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, waitFor, screen, fireEvent } from "@testing-library/react";
@@ -33,19 +33,20 @@ import "@testing-library/jest-dom";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
-    constructor(cb) { this._cb = cb; }
+    _cb: unknown;
+    constructor(cb: unknown) { this._cb = cb; }
     observe() {}
     unobserve() {}
     disconnect() {}
-  };
+  } as unknown as typeof ResizeObserver;
 }
 
 if (typeof globalThis.requestAnimationFrame === "undefined") {
-  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => setTimeout(fn, 0)) as unknown as typeof requestAnimationFrame;
 }
 
 if (typeof globalThis.cancelAnimationFrame === "undefined") {
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
 }
 
 if (typeof globalThis.BroadcastChannel === "undefined") {
@@ -55,7 +56,7 @@ if (typeof globalThis.BroadcastChannel === "undefined") {
     addEventListener() {}
     removeEventListener() {}
     close() {}
-  };
+  } as unknown as typeof BroadcastChannel;
 }
 
 // ---------------------------------------------------------------------------
@@ -63,16 +64,16 @@ if (typeof globalThis.BroadcastChannel === "undefined") {
 // ---------------------------------------------------------------------------
 
 let _wsSendSpy = vi.fn();
-let _wsInstance = null;
+let _wsInstance: MockBag | null = null;
 
 // ---------------------------------------------------------------------------
 // Tracking variables for captured handlers (reset per test)
 // ---------------------------------------------------------------------------
 
-let capturedPasteHandler = null;
-let capturedPasteTarget = null;
-let capturedKeyHandler = null;
-let mockTermPaste = null;
+let capturedPasteHandler: ((ev: unknown) => unknown) | null = null;
+let capturedPasteTarget: HTMLElement | null = null;
+let capturedKeyHandler: ((ev: unknown) => unknown) | null = null;
+let mockTermPaste: ReturnType<typeof vi.fn> | null = null;
 
 // ---------------------------------------------------------------------------
 // Mock xterm and addons BEFORE importing the component.
@@ -133,8 +134,8 @@ const _origAddEventListener = EventTarget.prototype.addEventListener;
 function patchListeners() {
   EventTarget.prototype.addEventListener = function (type, listener, options) {
     if (type === "paste") {
-      capturedPasteHandler = listener;
-      capturedPasteTarget = this;
+      capturedPasteHandler = listener as (ev: unknown) => unknown;
+      capturedPasteTarget = this as unknown as HTMLElement;
     }
     return _origAddEventListener.call(this, type, listener, options);
   };
@@ -154,7 +155,7 @@ async function setupTerminalMock() {
   capturedKeyHandler = null;
   mockTermPaste = vi.fn();
 
-  Terminal.mockImplementation(() => ({
+  vi.mocked(Terminal).mockImplementation((() => ({
     loadAddon: vi.fn(),
     open: vi.fn(),
     paste: mockTermPaste,
@@ -179,14 +180,14 @@ async function setupTerminalMock() {
     // _core.linkifier must be truthy so the CanvasAddon guard passes (happy path).
     // When linkifier is absent, Canvas is intentionally skipped — tested separately.
     _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-  }));
+  })) as never);
 }
 
 // ---------------------------------------------------------------------------
 // renderPopout — render PopoutTerminal with a mock WebSocket
 // ---------------------------------------------------------------------------
 
-async function renderPopout({ clipboard } = {}) {
+async function renderPopout({ clipboard }: { clipboard?: unknown } = {}) {
   if (clipboard) Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
   _wsSendSpy = vi.fn();
   _wsInstance = {
@@ -198,15 +199,15 @@ async function renderPopout({ clipboard } = {}) {
   };
 
   const MockWebSocket = vi.fn().mockImplementation(() => _wsInstance);
-  MockWebSocket.OPEN = 1;
-  MockWebSocket.CONNECTING = 0;
-  MockWebSocket.CLOSING = 2;
-  MockWebSocket.CLOSED = 3;
-  globalThis.WebSocket = MockWebSocket;
+  (MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+  (MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+  (MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+  (MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+  globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
   const { default: PopoutTerminal } = await import("../components/PopoutTerminal.tsx");
 
-  let unmount;
+  let unmount!: () => void;
   await act(async () => {
     const result = render(
       React.createElement(PopoutTerminal, {
@@ -225,7 +226,7 @@ async function renderPopout({ clipboard } = {}) {
 // Helpers — build fake clipboard events (same shape as TerminalPane paste tests)
 // ---------------------------------------------------------------------------
 
-function makePasteEvent(clipboardData) {
+function makePasteEvent(clipboardData: unknown) {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: clipboardData });
   return event;
@@ -238,7 +239,7 @@ function makeTextPasteEvent(text = "hello world") {
   });
 }
 
-function makeImagePasteEvent({ type = "image/png" } = {}) {
+function makeImagePasteEvent({ type = "image/png" }: { type?: string } = {}) {
   const blob = new Blob(["fake-image-bytes"], { type });
   const item = {
     kind: "file",
@@ -255,7 +256,7 @@ function makeImagePasteEvent({ type = "image/png" } = {}) {
 // Helpers — fake navigator.clipboard objects for Alt+V tests
 // ---------------------------------------------------------------------------
 
-function makeClipboardWithImage({ type = "image/png" } = {}) {
+function makeClipboardWithImage({ type = "image/png" }: { type?: string } = {}) {
   const blob = new Blob(["fake-image-bytes"], { type });
   const clipboardItem = {
     types: [type],
@@ -302,7 +303,7 @@ describe("PopoutTerminal paste handler", () => {
   afterEach(() => {
     unpatchListeners();
     if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
-    else delete navigator.clipboard;
+    else delete (navigator as unknown as Record<string, unknown>).clipboard;
     vi.clearAllMocks();
   });
 
@@ -314,7 +315,7 @@ describe("PopoutTerminal paste handler", () => {
 
     const ev = makeTextPasteEvent("my pasted text");
     await act(async () => {
-      await capturedPasteHandler(ev);
+      await capturedPasteHandler!(ev);
     });
 
     // xterm.paste() must be called exactly once with the text
@@ -333,11 +334,11 @@ describe("PopoutTerminal paste handler", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ paths: ["C:\\uploads\\paste.png"] }),
-    });
+    }) as unknown as typeof fetch;
 
     const ev = makeImagePasteEvent({ type: "image/png" });
     await act(async () => {
-      await capturedPasteHandler(ev);
+      await capturedPasteHandler!(ev);
     });
 
     await waitFor(() => {
@@ -352,7 +353,7 @@ describe("PopoutTerminal paste handler", () => {
       expect(mockTermPaste).toHaveBeenCalled();
     });
 
-    const sent = mockTermPaste.mock.calls[0][0];
+    const sent = mockTermPaste!.mock.calls[0][0];
     // Path has no spaces — must NOT be quoted
     expect(sent).toBe("C:\\uploads\\paste.png");
     // ws.send must NOT be called directly for image paths
@@ -368,11 +369,11 @@ describe("PopoutTerminal paste handler", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ paths: ["C:\\my uploads\\paste.png"] }),
-    });
+    }) as unknown as typeof fetch;
 
     const ev = makeImagePasteEvent({ type: "image/png" });
     await act(async () => {
-      await capturedPasteHandler(ev);
+      await capturedPasteHandler!(ev);
     });
 
     // Image path is now injected via xterm.paste() (bracketed-paste-aware), NOT ws.send
@@ -380,7 +381,7 @@ describe("PopoutTerminal paste handler", () => {
       expect(mockTermPaste).toHaveBeenCalled();
     });
 
-    const sent = mockTermPaste.mock.calls[0][0];
+    const sent = mockTermPaste!.mock.calls[0][0];
     // Path contains a space → must be wrapped in double quotes
     expect(sent).toBe('"C:\\my uploads\\paste.png"');
     // ws.send must NOT be called directly for image paths
@@ -394,7 +395,7 @@ describe("PopoutTerminal paste handler", () => {
     const { unmount } = await renderPopout();
 
     const ev = makeTextPasteEvent("test");
-    const target = capturedPasteTarget;
+    const target = capturedPasteTarget!;
     const duplicatePaste = vi.fn();
     const ancestorPaste = vi.fn();
     _origAddEventListener.call(target, "paste", duplicatePaste);
@@ -427,7 +428,7 @@ describe("PopoutTerminal paste handler", () => {
       key: "v",
     });
 
-    const result = capturedKeyHandler(ctrlVEvent);
+    const result = capturedKeyHandler!(ctrlVEvent);
     // Must return false so xterm does not send raw \x16 to the PTY
     expect(result).toBe(false);
 
@@ -447,7 +448,7 @@ describe("PopoutTerminal paste handler", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ paths: ["C:\\uploads\\altv.png"] }),
-    });
+    }) as unknown as typeof fetch;
 
     const altVEvent = new KeyboardEvent("keydown", {
       cancelable: true,
@@ -459,7 +460,7 @@ describe("PopoutTerminal paste handler", () => {
     });
 
     // Handler fires handleAltVPaste() asynchronously then returns false
-    const result = capturedKeyHandler(altVEvent);
+    const result = capturedKeyHandler!(altVEvent);
     expect(result).toBe(false);
 
     // Wait for the async upload to complete
@@ -475,7 +476,7 @@ describe("PopoutTerminal paste handler", () => {
       expect(mockTermPaste).toHaveBeenCalled();
     });
 
-    const sent = mockTermPaste.mock.calls[0][0];
+    const sent = mockTermPaste!.mock.calls[0][0];
     // Path has no spaces — unquoted
     expect(sent).toBe("C:\\uploads\\altv.png");
     // ws.send must NOT be called directly for image paths
@@ -503,7 +504,7 @@ describe("PopoutTerminal paste handler", () => {
       key: "v",
     });
 
-    const result = capturedKeyHandler(altVEvent);
+    const result = capturedKeyHandler!(altVEvent);
     expect(result).toBe(false);
 
     // xterm.paste() should be called with the clipboard text
@@ -539,7 +540,7 @@ describe("PopoutTerminal paste handler", () => {
     // Must not throw — the handler wraps everything in try/catch
     let threw = false;
     try {
-      const result = capturedKeyHandler(altVEvent);
+      const result = capturedKeyHandler!(altVEvent);
       expect(result).toBe(false);
       // Let the async chain settle — error is swallowed inside handleAltVPaste
       await act(async () => {
@@ -566,7 +567,7 @@ describe("PopoutTerminal paste handler", () => {
     const { unmount } = await renderPopout({ clipboard });
     const event = new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, cancelable: true });
     await act(async () => {
-      expect(capturedKeyHandler(event)).toBe(false);
+      expect(capturedKeyHandler!(event)).toBe(false);
     });
     expect(event.defaultPrevented).toBe(true);
     expect(clipboard.read).toHaveBeenCalledTimes(1);
@@ -578,10 +579,10 @@ describe("PopoutTerminal paste handler", () => {
   it("pending_image_upload_cannot_paste_after_unmount", async () => {
     const { unmount } = await renderPopout();
     const originalFetch = globalThis.fetch;
-    let resolveUpload;
-    globalThis.fetch = vi.fn(() => new Promise((resolve) => { resolveUpload = resolve; }));
-    let pending;
-    await act(async () => { pending = capturedPasteHandler(makeImagePasteEvent()); });
+    let resolveUpload!: Resolver;
+    globalThis.fetch = vi.fn(() => new Promise((resolve) => { resolveUpload = resolve; })) as unknown as typeof fetch;
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = capturedPasteHandler!(makeImagePasteEvent()) as Promise<unknown>; });
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     unmount();
     await act(async () => {
@@ -590,7 +591,7 @@ describe("PopoutTerminal paste handler", () => {
     });
     expect(mockTermPaste).not.toHaveBeenCalled();
     expect(_wsSendSpy).not.toHaveBeenCalled();
-    globalThis.fetch = originalFetch;
+    globalThis.fetch = originalFetch as unknown as typeof fetch;
   });
 
   it("canvas_loaded_when_linkifier_present", async () => {
@@ -598,7 +599,7 @@ describe("PopoutTerminal paste handler", () => {
     const { Terminal } = await import("@xterm/xterm");
 
     // Ensure the mock exposes a truthy linkifier (default in setupTerminalMock)
-    Terminal.mockImplementation(() => ({
+    vi.mocked(Terminal).mockImplementation((() => ({
       loadAddon: vi.fn(),
       open: vi.fn(),
       paste: vi.fn(),
@@ -619,7 +620,7 @@ describe("PopoutTerminal paste handler", () => {
       dispose: vi.fn(),
       options: { theme: {}, fontSize: 13 },
       _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-    }));
+    })) as never);
 
     const { unmount } = await renderPopout();
 
@@ -627,7 +628,7 @@ describe("PopoutTerminal paste handler", () => {
     expect(CanvasAddon).toHaveBeenCalled();
 
     // loadAddon called >= 3 times: FitAddon + WebLinksAddon + CanvasAddon
-    const termInstance = Terminal.mock.results[Terminal.mock.results.length - 1].value;
+    const termInstance = vi.mocked(Terminal).mock.results[vi.mocked(Terminal).mock.results.length - 1].value;
     expect(termInstance.loadAddon.mock.calls.length).toBeGreaterThanOrEqual(3);
 
     unmount();
@@ -643,12 +644,12 @@ describe("PopoutTerminal paste handler", () => {
     const { Terminal } = await import("@xterm/xterm");
 
     // Make CanvasAddon.dispose() simulate the linkifier teardown race crash
-    CanvasAddon.mockImplementation(() => ({
+    vi.mocked(CanvasAddon).mockImplementation((() => ({
       activate: vi.fn(),
       dispose: vi.fn(() => { throw new Error("onShowLinkUnderline"); }),
-    }));
+    })) as never);
 
-    Terminal.mockImplementation(() => ({
+    vi.mocked(Terminal).mockImplementation((() => ({
       loadAddon: vi.fn(),
       open: vi.fn(),
       paste: vi.fn(),
@@ -669,7 +670,7 @@ describe("PopoutTerminal paste handler", () => {
       dispose: vi.fn(),
       options: { theme: {}, fontSize: 13 },
       _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-    }));
+    })) as never);
 
     let threw = false;
     try {
@@ -694,7 +695,7 @@ describe("PopoutTerminal paste handler", () => {
     const { Terminal } = await import("@xterm/xterm");
 
     // Override the mock to simulate the degenerate state: element present, linkifier undefined
-    Terminal.mockImplementation(() => ({
+    vi.mocked(Terminal).mockImplementation((() => ({
       loadAddon: vi.fn(),
       open: vi.fn(),
       paste: vi.fn(),
@@ -716,7 +717,7 @@ describe("PopoutTerminal paste handler", () => {
       options: { theme: {}, fontSize: 13 },
       element: document.createElement("div"), // element IS set
       _core: {}, // linkifier is undefined — the crash window
-    }));
+    })) as never);
 
     let threw = false;
     try {

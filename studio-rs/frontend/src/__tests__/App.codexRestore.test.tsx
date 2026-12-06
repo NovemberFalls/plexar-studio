@@ -1,11 +1,10 @@
-// @ts-nocheck
 import React, { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 vi.mock("../components/TerminalPane", () => ({
-  default: forwardRef(function TerminalFixture({ session }, ref) {
+  default: forwardRef(function TerminalFixture({ session }: { session: { terminalId: string; name: string; status: string } }, ref) {
     useImperativeHandle(ref, () => ({ focus() {}, fit() {} }), []);
     return <div data-testid={`terminal-${session.terminalId}`}>{session.name}:{session.status}</div>;
   }),
@@ -16,9 +15,9 @@ import App from "../App.tsx";
 const saved = { name: "Same name", workdir: "C:/Code/project", model: "gpt-6-astra",
   harness: "codex", terminalId: "old-pty", codex_session_id: "exact-chat",
   permissionMode: "default", effort: "high", bypassPermissions: false };
-let terminals;
-let posts;
-let spawnError;
+let terminals: Array<{ codex_session_id: string | null; [key: string]: unknown }>;
+let posts: Array<Record<string, unknown>>;
+let spawnError: string | null;
 beforeEach(() => {
   terminals = []; posts = []; spawnError = null;
   localStorage.clear();
@@ -28,11 +27,11 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("WebSocket", class { static OPEN = 1; readyState = 1; close() {} send() {} addEventListener() {} removeEventListener() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
-    let body = { ok: true };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    let body: Record<string, unknown> = { ok: true };
     if (url === "/api/terminals") {
       if (options?.method === "POST") {
-        posts.push(JSON.parse(options.body));
+        posts.push(JSON.parse(options.body as string));
         body = spawnError ? { error: spawnError } : { id: "new-pty", codex_session_id: "exact-chat" };
       } else body = { terminals };
     }
@@ -47,7 +46,7 @@ it("resumes the exact saved Codex chat after backend restart and persists its ne
   expect(posts).toHaveLength(1);
   expect(posts[0]).toMatchObject({ harness: "codex", resume_session_id: "exact-chat", model: "gpt-6-astra", effort: "high", permissionMode: "default" });
   expect(posts[0]).not.toHaveProperty("continue");
-  await waitFor(() => expect(JSON.parse(localStorage.getItem("cockpit-sessions"))[0]).toMatchObject({ terminalId: "new-pty", codex_session_id: "exact-chat", harness: "codex" }));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("cockpit-sessions")!)[0]).toMatchObject({ terminalId: "new-pty", codex_session_id: "exact-chat", harness: "codex" }));
 });
 
 it("reattaches by exact identity despite concurrent identical names and folders, then survives reload", async () => {
@@ -70,14 +69,14 @@ it("preserves an unknown Codex chat visibly without resuming an arbitrary latest
   render(<App />);
   await screen.findByText(/its Codex session ID was not recorded/);
   expect(posts).toEqual([]);
-  expect(JSON.parse(localStorage.getItem("cockpit-sessions"))[0].name).toBe(saved.name);
+  expect(JSON.parse(localStorage.getItem("cockpit-sessions")!)[0].name).toBe(saved.name);
 });
 
 it("shows stale exact-resume errors and retains the identity without creating a fresh chat", async () => {
   spawnError = "Codex session no longer exists";
   render(<App />);
   await screen.findByText(spawnError);
-  await waitFor(() => expect(JSON.parse(localStorage.getItem("cockpit-sessions"))[0].codex_session_id).toBe("exact-chat"));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("cockpit-sessions")!)[0].codex_session_id).toBe("exact-chat"));
   expect(posts).toHaveLength(1);
   expect(posts[0].resume_session_id).toBe("exact-chat");
 });
@@ -88,7 +87,7 @@ it("persists a Codex identity discovered by polling without a session-count chan
   render(<App />);
   await screen.findByTestId("terminal-old-pty");
   terminals[0].codex_session_id = "newly-discovered-chat";
-  await waitFor(() => expect(JSON.parse(localStorage.getItem("cockpit-sessions"))[0].codex_session_id).toBe("newly-discovered-chat"), { timeout: 4000 });
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("cockpit-sessions")!)[0].codex_session_id).toBe("newly-discovered-chat"), { timeout: 4000 });
   expect(posts).toEqual([]);
 });
 

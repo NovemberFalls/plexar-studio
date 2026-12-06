@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import AgentApprovalDialog from "../components/AgentApprovalDialog";
@@ -17,20 +16,20 @@ describe("AgentApprovalDialog", () => {
 
   it("names both sessions and answers with the request id", async () => {
     const onAnswer = vi.fn().mockResolvedValue({ ok: true });
-    render(<AgentApprovalDialog request={adopt} onAnswer={onAnswer} onDismiss={vi.fn()} />);
+    render(<AgentApprovalDialog request={adopt as never} onAnswer={onAnswer} onDismiss={vi.fn()} />);
     expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe("implementation wants to take over FW-World");
     fireEvent.click(screen.getByText("Allow takeover"));
     await waitFor(() => expect(onAnswer).toHaveBeenCalledWith("a1", true));
   });
 
   it("shows the boot line for a self-refresh", () => {
-    render(<AgentApprovalDialog request={refresh} onAnswer={vi.fn()} onDismiss={vi.fn()} />);
+    render(<AgentApprovalDialog request={refresh as never} onAnswer={vi.fn()} onDismiss={vi.fn()} />);
     expect(screen.getByText("Read HANDOFF.md")).toBeTruthy();
   });
 
   it("keeps the dialog open and shows the refusal when the answer fails", async () => {
     const onAnswer = vi.fn().mockResolvedValue({ ok: false, error: "session is gone" });
-    render(<AgentApprovalDialog request={adopt} onAnswer={onAnswer} onDismiss={vi.fn()} />);
+    render(<AgentApprovalDialog request={adopt as never} onAnswer={onAnswer} onDismiss={vi.fn()} />);
     fireEvent.click(screen.getByText("Deny"));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "session is gone");
     expect(screen.getByRole("dialog")).toBeTruthy();
@@ -39,7 +38,7 @@ describe("AgentApprovalDialog", () => {
   it("Escape dismisses without answering", () => {
     const onAnswer = vi.fn();
     const onDismiss = vi.fn();
-    render(<AgentApprovalDialog request={adopt} onAnswer={onAnswer} onDismiss={onDismiss} />);
+    render(<AgentApprovalDialog request={adopt as never} onAnswer={onAnswer} onDismiss={onDismiss} />);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onDismiss).toHaveBeenCalled();
     expect(onAnswer).not.toHaveBeenCalled();

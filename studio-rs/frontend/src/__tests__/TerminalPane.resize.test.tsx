@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the resize/refit-notify path in TerminalPane.jsx (safeFit +
  * debounced ResizeObserver + zoom refit + visibilitychange refit + dedupe),
@@ -33,6 +32,7 @@
  *      when the container's dims changed while occluded
  */
 
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
@@ -43,20 +43,20 @@ import "@testing-library/jest-dom";
 // a synthetic "resize tick" directly.
 // ---------------------------------------------------------------------------
 
-let capturedResizeCallback = null;
+let capturedResizeCallback: (() => void) | null = null;
 globalThis.ResizeObserver = class ResizeObserver {
-  constructor(cb) { capturedResizeCallback = cb; }
+  constructor(cb: () => void) { capturedResizeCallback = cb; }
   observe() {}
   unobserve() {}
   disconnect() {}
-};
+} as unknown as typeof ResizeObserver;
 
 
 // Synchronous rAF shim: the zoom effect's double-rAF resolves in the same
 // tick, so tests don't need to juggle two async microtask hops on top of
 // fake timers for the 120ms fallback.
-globalThis.requestAnimationFrame = (fn) => { fn(); return 0; };
-globalThis.cancelAnimationFrame = () => {};
+globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => { fn(0); return 0; }) as unknown as typeof requestAnimationFrame;
+globalThis.cancelAnimationFrame = (() => {}) as unknown as typeof cancelAnimationFrame;
 
 // ---------------------------------------------------------------------------
 // xterm + addon mocks
@@ -108,8 +108,8 @@ vi.mock("../components/StateIcon", () => ({
 // WebSocket mock
 // ---------------------------------------------------------------------------
 
-let wsSendSpy;
-let wsInstance;
+let wsSendSpy: ReturnType<typeof vi.fn>;
+let wsInstance: MockBag;
 
 function installWebSocketMock() {
   wsSendSpy = vi.fn();
@@ -121,18 +121,18 @@ function installWebSocketMock() {
     removeEventListener: vi.fn(),
   };
   const MockWebSocket = vi.fn().mockImplementation(() => wsInstance);
-  MockWebSocket.OPEN = 1;
-  MockWebSocket.CONNECTING = 0;
-  MockWebSocket.CLOSING = 2;
-  MockWebSocket.CLOSED = 3;
-  globalThis.WebSocket = MockWebSocket;
+  (MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+  (MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+  (MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+  (MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+  globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 }
 
 /** Extract the {cols, rows} payloads from every "resize" message sent over the WS mock. */
 function sentResizes() {
   return wsSendSpy.mock.calls
     .map(([raw]) => JSON.parse(raw))
-    .filter((msg) => msg.type === "resize");
+    .filter((msg: { type?: string }) => msg.type === "resize");
 }
 
 // ---------------------------------------------------------------------------
@@ -140,11 +140,11 @@ function sentResizes() {
 // FitAddon.fit() would have computed for the current font size/container.
 // ---------------------------------------------------------------------------
 
-let mockTerm;
+let mockTerm: MockBag;
 
 async function setupTerminalMock() {
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation(() => {
+  vi.mocked(Terminal).mockImplementation((() => {
     mockTerm = {
       loadAddon: vi.fn(),
       open: vi.fn(),
@@ -170,7 +170,7 @@ async function setupTerminalMock() {
       _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
     };
     return mockTerm;
-  });
+  }) as never);
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +193,7 @@ const BASE_SESSION = {
 // still shadow this with an own-property override (e.g. to simulate a
 // hidden/zero-size pane), since an own property always wins over an
 // inherited accessor.
-let restoreClientSizeProto;
+let restoreClientSizeProto: (() => void) | undefined;
 function mockDefaultClientSize(width = 800, height = 400) {
   const widthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
   const heightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
@@ -207,7 +207,7 @@ function mockDefaultClientSize(width = 800, height = 400) {
 
 /** Shadow a specific element's clientWidth/clientHeight with an own property
  *  (e.g. to simulate a hidden/zero-size pane for one test). */
-function overrideElementClientSize(container, { width, height }) {
+function overrideElementClientSize(container: HTMLElement, { width, height }: { width: number; height: number }) {
   const el = container.querySelector(".w-full.h-full");
   Object.defineProperty(el, "clientWidth", { value: width, configurable: true });
   Object.defineProperty(el, "clientHeight", { value: height, configurable: true });
@@ -225,7 +225,7 @@ async function renderPane(extraProps = {}) {
   const { getPlatformInfo } = await import("../utils/platformInfo");
   await getPlatformInfo();
 
-  let result;
+  let result!: ReturnType<typeof render>;
   await act(async () => {
     result = render(
       React.createElement(TerminalPane, {
@@ -252,7 +252,7 @@ beforeEach(async () => {
     ok: true,
     status: 200,
     json: vi.fn().mockResolvedValue({ ok: true }),
-  });
+  }) as unknown as typeof fetch;
   mockDefaultClientSize(800, 400);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
@@ -275,7 +275,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
 
     expect(capturedResizeCallback).toBeTypeOf("function");
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
 
@@ -289,7 +289,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
 
     await act(async () => {
       for (let i = 0; i < 20; i++) {
-        capturedResizeCallback();
+        capturedResizeCallback!();
         await vi.advanceTimersByTimeAsync(10); // always within the 150ms debounce window
       }
       await vi.advanceTimersByTimeAsync(150);
@@ -304,7 +304,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
     mockTerm.cols = 140;
 
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toHaveLength(1);
@@ -312,7 +312,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
     // A second, independent resize tick (e.g. window resized back to the same
     // size) computes identical cols/rows — should be suppressed by dedupe.
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toHaveLength(1);
@@ -324,7 +324,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
     mockTerm.cols = 140;
 
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toEqual([{ type: "resize", cols: 140, rows: 26 }]);
@@ -332,7 +332,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
     mockTerm.cols = 180;
     mockTerm.rows = 30;
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
     expect(sentResizes()).toEqual([
@@ -349,7 +349,7 @@ describe("TerminalPane — resize observer (debounce + dedupe)", () => {
     fitSpy.mockClear();
 
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
 
@@ -425,7 +425,7 @@ describe("TerminalPane — zoom-triggered refit", () => {
 // ===========================================================================
 
 describe("TerminalPane — visibilitychange refit", () => {
-  function setDocumentHidden(hidden) {
+  function setDocumentHidden(hidden: unknown) {
     Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
   }
 
@@ -527,7 +527,7 @@ describe("TerminalPane — resize_failed clears the dedupe cache", () => {
     // Without the cache-clear, a same-dims tick would be suppressed by
     // dedupe. cols/rows haven't changed, but the fix must still re-send.
     await act(async () => {
-      capturedResizeCallback();
+      capturedResizeCallback!();
       await vi.advanceTimersByTimeAsync(150);
     });
 

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
@@ -15,8 +14,8 @@ const mount = () => render(
 );
 // jsdom has no PointerEvent, so the library's pointer helpers drop clientX. A
 // MouseEvent with the pointer event's name carries it and reaches React the same way.
-const pointer = (el, type, clientX) => fireEvent(el, new MouseEvent(type, { bubbles: true, clientX }));
-const box = (el, rect) => { el.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, ...rect }); };
+const pointer = (el: Element, type: string, clientX: number) => fireEvent(el, new MouseEvent(type, { bubbles: true, clientX }));
+const box = (el: HTMLElement | null, rect: Record<string, number>) => { el!.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, ...rect }) as DOMRect; };
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);

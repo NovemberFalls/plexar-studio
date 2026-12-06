@@ -1,11 +1,11 @@
-// @ts-nocheck
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Resolver } from "./helpers/mockTypes";
 import { createTerminalClipboard } from "../utils/terminalClipboard";
 
-function fixture(overrides = {}) {
+function fixture(overrides: Record<string, unknown> = {}) {
   const target = { term: { paste: vi.fn() } };
   const notify = vi.fn();
-  const upload = vi.fn(async () => ({ ok: true, json: async () => ({ paths: ["C:\\Image Folder\\paste.png"] }) }));
+  const upload = vi.fn(async (_body?: FormData, _opts?: { signal: AbortSignal }) => ({ ok: true, json: async () => ({ paths: ["C:\\Image Folder\\paste.png"] }) }));
   const readNative = vi.fn(async () => null);
   const options = { captureTarget: () => target, isCurrent: () => true, notify, upload, readNative, clipboard: {}, ...overrides };
   return { target, ...options, ...createTerminalClipboard(options) };
@@ -13,14 +13,14 @@ function fixture(overrides = {}) {
 const image = () => new Blob([Uint8Array.from(atob(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSioAAAAASUVORK5CYII="),
   (character) => character.charCodeAt(0))], { type: "image/png" });
-const event = (blob = null, text = "") => ({ preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(),
-  clipboardData: { items: blob ? [{ kind: "file", type: blob.type, getAsFile: () => blob }] : [], getData: () => text } });
+const event = (blob: Blob | null = null, text = "") => ({ preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(),
+  clipboardData: { items: blob ? [{ kind: "file", type: blob.type, getAsFile: () => blob }] : [], getData: () => text } }) as unknown as ClipboardEvent;
 
 describe("terminal clipboard gesture pipeline", () => {
   afterEach(() => vi.useRealTimers());
   it("bounds a hanging clipboard.read to the shared read-phase budget, permits retry, and ignores its late image", async () => {
     vi.useFakeTimers();
-    let finish;
+    let finish!: Resolver;
     const f = fixture({ clipboard: { read: () => new Promise((resolve) => { finish = resolve; }), readText: async () => "" } });
     const pending = f.paste(event());
     await vi.advanceTimersByTimeAsync(5000);
@@ -71,8 +71,8 @@ describe("terminal clipboard gesture pipeline", () => {
   });
   it("succeeds when a read phase that hangs for the full 5s is followed by an upload that takes 6s", async () => {
     vi.useFakeTimers();
-    let finishUpload;
-    const upload = vi.fn(() => new Promise((resolve) => { finishUpload = resolve; }));
+    let finishUpload!: Resolver;
+    const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise((resolve) => { finishUpload = resolve; }));
     const f = fixture({
       clipboard: { read: () => new Promise(() => {}), readText: () => new Promise(() => {}) },
       readNative: () => new Promise(() => {}),
@@ -87,7 +87,7 @@ describe("terminal clipboard gesture pipeline", () => {
   });
   it("names the split between clipboard and upload time in the upload timeout message", async () => {
     vi.useFakeTimers();
-    const upload = vi.fn(() => new Promise(() => {}));
+    const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise(() => {}));
     const f = fixture({ upload });
     const pending = f.paste(event(image()));
     await vi.advanceTimersByTimeAsync(20000);
@@ -98,8 +98,8 @@ describe("terminal clipboard gesture pipeline", () => {
   });
   it("attributes the upload to headers vs body when the response arrives but the body never does", async () => {
     vi.useFakeTimers();
-    let finishHeaders;
-    const upload = vi.fn(() => new Promise((resolve) => { finishHeaders = resolve; }));
+    let finishHeaders!: Resolver;
+    const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise((resolve) => { finishHeaders = resolve; }));
     const f = fixture({ upload });
     const pending = f.paste(event(image()));
     await vi.advanceTimersByTimeAsync(4000);
@@ -111,7 +111,7 @@ describe("terminal clipboard gesture pipeline", () => {
   });
   it("reports our own timeout reason, never the browser's AbortError, when the aborted fetch wins the race", async () => {
     vi.useFakeTimers();
-    const upload = vi.fn((_, { signal }) => new Promise((_resolve, reject) => {
+    const upload = vi.fn((_: FormData, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => reject(new DOMException("signal is aborted without reason", "AbortError")));
     }));
     const f = fixture({ upload });
@@ -123,8 +123,8 @@ describe("terminal clipboard gesture pipeline", () => {
   });
   it("aborts a hanging upload and ignores its late response after retry", async () => {
     vi.useFakeTimers();
-    let finish;
-    const upload = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    let finish!: Resolver;
+    const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise((resolve) => { finish = resolve; }));
     const f = fixture({ upload });
     const pending = f.paste(event(image()));
     await vi.advanceTimersByTimeAsync(20000);
@@ -137,7 +137,7 @@ describe("terminal clipboard gesture pipeline", () => {
     expect(f.notify).toHaveBeenCalledTimes(1);
   });
   it("aborts disposal during upload without notifications or insertion", async () => {
-    const upload = vi.fn(() => new Promise(() => {}));
+    const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise(() => {}));
     const f = fixture({ upload });
     const pending = f.paste(event(image()));
     f.dispose();
@@ -174,8 +174,8 @@ describe("terminal clipboard gesture pipeline", () => {
     await f.paste(); expect(f.target.term.paste).toHaveBeenCalledExactlyOnceWith("text only");
   });
   it("prevents overlapping paste events and rejects destination changes during upload", async () => {
-    let finish; let current = true;
-    const upload = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    let finish!: Resolver; let current = true;
+    const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise((resolve) => { finish = resolve; }));
     const f = fixture({ upload, isCurrent: () => current });
     const pending = f.paste(event(image()));
     await f.paste(event(image()));

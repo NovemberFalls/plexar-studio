@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * FolderBrowser + NewSessionDialog — Phase 9 (screen 3b).
  *
@@ -47,7 +46,7 @@ const DEFAULT_OVERRIDES = {
   harness: "claude-code",
 };
 
-const entry = (name, over = {}) => ({
+const entry = (name: string, over = {}) => ({
   name,
   path: `C:\\Code\\${name}`,
   git: false,
@@ -70,8 +69,8 @@ const LISTING = {
 };
 
 /** Route fetches by URL so browse / git / anything-else are independent. */
-function mockFetch(routes) {
-  return vi.fn(async (url) => {
+function mockFetch(routes: Array<[string, (u: string) => unknown]>) {
+  return vi.fn(async (url: string) => {
     const u = String(url);
     for (const [frag, handler] of routes) {
       if (u.includes(frag)) return handler(u);
@@ -80,17 +79,17 @@ function mockFetch(routes) {
   });
 }
 
-const jsonOk = (body) => () => ({ ok: true, status: 200, json: async () => body });
+const jsonOk = (body: unknown) => () => ({ ok: true, status: 200, json: async () => body });
 
-function browseRoutes(listing = LISTING, git = { git: false, branch: null, dirty: null, changed: null }) {
+function browseRoutes(listing: Record<string, unknown> = LISTING, git: Record<string, unknown> = { git: false, branch: null, dirty: null, changed: null }): Array<[string, (u: string) => unknown]> {
   return [
     ["/api/browse/git", jsonOk(git)],
     ["/api/browse", jsonOk(listing)],
   ];
 }
 
-async function renderBrowser(props = {}, routes = browseRoutes()) {
-  globalThis.fetch = mockFetch(routes);
+async function renderBrowser(props = {}, routes: Array<[string, (u: string) => unknown]> = browseRoutes()) {
+  globalThis.fetch = mockFetch(routes) as unknown as typeof fetch;
   const onPathChange = vi.fn();
   const onSelectPath = vi.fn();
   const onCreateHere = vi.fn();
@@ -114,13 +113,13 @@ async function renderBrowser(props = {}, routes = browseRoutes()) {
 }
 
 beforeEach(() => {
-  delete window.__TAURI__;
-  delete window.__TAURI_INTERNALS__;
+  delete (window as unknown as Record<string, unknown>).__TAURI__;
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  delete window.__TAURI__;
-  delete window.__TAURI_INTERNALS__;
+  delete (window as unknown as Record<string, unknown>).__TAURI__;
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 });
 
 // ── pure helpers ──────────────────────────────────────────
@@ -201,7 +200,7 @@ describe("FolderBrowser listing", () => {
   it("renders an error, not an empty folder, when the browse fetch fails", async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new Error("network down");
-    });
+    }) as unknown as typeof fetch;
     render(
       <FolderBrowser
         path="C:\\Code"
@@ -218,7 +217,7 @@ describe("FolderBrowser listing", () => {
   });
 
   it("renders an error when the server answers non-ok", async () => {
-    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({}) }));
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({}) })) as unknown as typeof fetch;
     render(
       <FolderBrowser
         path="C:\\Nope"
@@ -237,7 +236,7 @@ describe("FolderBrowser listing", () => {
 describe("FolderBrowser navigation", () => {
   it("breadcrumb click navigates and refetches", async () => {
     const { onPathChange, rerender, onSelectPath } = await renderBrowser();
-    const calls = globalThis.fetch.mock.calls.length;
+    const calls = vi.mocked(globalThis.fetch).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Go to C:" }));
     expect(onPathChange).toHaveBeenCalledWith("C:\\");
     expect(onSelectPath).toHaveBeenCalledWith("C:\\");
@@ -251,8 +250,8 @@ describe("FolderBrowser navigation", () => {
         onCreateHere={vi.fn()}
       />
     );
-    await waitFor(() => expect(globalThis.fetch.mock.calls.length).toBeGreaterThan(calls));
-    expect(globalThis.fetch.mock.calls.at(-1)[0]).toContain(encodeURIComponent("C:\\"));
+    await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.length).toBeGreaterThan(calls));
+    expect(vi.mocked(globalThis.fetch).mock.calls.at(-1)![0]).toContain(encodeURIComponent("C:\\"));
   });
 
   it("rail rows navigate and mark saved bypass folders", async () => {
@@ -369,7 +368,7 @@ describe("Native dialog handoff", () => {
 
 describe("NewSessionDialog", () => {
   const renderDialog = async (props = {}, routes = browseRoutes()) => {
-    globalThis.fetch = mockFetch(routes);
+    globalThis.fetch = mockFetch(routes) as unknown as typeof fetch;
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     const utils = render(
@@ -419,7 +418,7 @@ describe("NewSessionDialog", () => {
     fireEvent.change(pathInput, { target: { value: "C:\\Other\\repo" } });
     fireEvent.keyDown(pathInput, { key: "Enter" });
     await waitFor(() =>
-      expect(globalThis.fetch.mock.calls.some((c) => String(c[0]).includes(encodeURIComponent("C:\\Other\\repo")))).toBe(
+      expect(vi.mocked(globalThis.fetch).mock.calls.some((c) => String(c[0]).includes(encodeURIComponent("C:\\Other\\repo")))).toBe(
         true
       )
     );
@@ -440,10 +439,10 @@ describe("NewSessionDialog", () => {
   });
 
   it("surfaces an unreadable folder inline instead of claiming it exists", async () => {
-    globalThis.fetch = vi.fn(async (url) => {
+    globalThis.fetch = vi.fn(async (url: string) => {
       if (String(url).includes("/api/browse/git")) return { ok: false, status: 500, json: async () => ({}) };
       return { ok: false, status: 404, json: async () => ({}) };
-    });
+    }) as unknown as typeof fetch;
     render(
       <NewSessionDialog
         recentLocations={["C:\\Ghost"]}
@@ -542,7 +541,7 @@ describe("NewSessionDialog", () => {
   });
 
   it("does not crash with no recent or saved locations", async () => {
-    globalThis.fetch = mockFetch(browseRoutes());
+    globalThis.fetch = mockFetch(browseRoutes()) as unknown as typeof fetch;
     await act(async () => {
       render(<NewSessionDialog onConfirm={vi.fn()} onCancel={vi.fn()} />);
     });

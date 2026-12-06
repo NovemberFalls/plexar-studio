@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- DEFAULT_MONO_STACK /
    FONT_PRESETS / CURSOR_STYLES / the scrollback bounds are exported so the tests
    assert against the page's real values rather than a duplicated fixture (a
@@ -46,7 +45,8 @@
  *   isDirty(dottedPath) → bool; true fields highlight in --cc-waiting
  */
 
-import { useState } from "react";
+import { useState, type ChangeEvent, type CSSProperties, type ComponentType, type ReactNode } from "react";
+import type { SettingsPageProps } from "./SettingsNav.tsx";
 import { Clipboard, Info, Terminal, TriangleAlert, Type } from "lucide-react";
 // The live zoom stepper's bounds. Imported rather than retyped so the font-size
 // field cannot disagree with the Ctrl+/Ctrl- control about what is a legal size.
@@ -55,16 +55,16 @@ import { DEFAULT_ZOOM, MIN_ZOOM, MAX_ZOOM } from "../../utils/terminalFit";
 // ── tokens / shared style fragments (mirrors ProvidersSettings) ────────────
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const DIRTY = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -72,7 +72,7 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-const FIELD_GRID = {
+const FIELD_GRID: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
@@ -113,7 +113,10 @@ export const SCROLLBACK_DEFAULT = 10000;
 
 // ── primitives ────────────────────────────────────────────
 
-function SectionTitle({ children, note }) {
+type IconComponent = ComponentType<{ size?: number; style?: CSSProperties; "aria-hidden"?: boolean | "true" | "false" }>;
+type FieldProps = Pick<SettingsPageProps, "get" | "setField" | "isDirty"> & { label: string; path: string; hint?: string };
+
+function SectionTitle({ children, note }: { children?: ReactNode; note?: string }) {
   return (
     <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
       <span style={{ ...LABEL, fontSize: 10, color: "var(--cc-fg)" }}>{children}</span>
@@ -122,7 +125,17 @@ function SectionTitle({ children, note }) {
   );
 }
 
-function CardHeader({ icon: Icon, token, name, children }) {
+function CardHeader({
+  icon: Icon,
+  token,
+  name,
+  children,
+}: {
+  icon: IconComponent;
+  token: string;
+  name: string;
+  children?: ReactNode;
+}) {
   return (
     <div
       style={{
@@ -160,7 +173,15 @@ function CardHeader({ icon: Icon, token, name, children }) {
   );
 }
 
-function Badge({ children, token = "var(--cc-dim)", testId }) {
+function Badge({
+  children,
+  token = "var(--cc-dim)",
+  testId,
+}: {
+  children?: ReactNode;
+  token?: string;
+  testId?: string;
+}) {
   return (
     <span
       data-testid={testId}
@@ -185,7 +206,17 @@ function Badge({ children, token = "var(--cc-dim)", testId }) {
   );
 }
 
-function FieldRow({ label, hint, action, children }) {
+function FieldRow({
+  label,
+  hint,
+  action,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div style={FIELD_GRID}>
       <div style={{ minWidth: 0 }}>
@@ -198,7 +229,17 @@ function FieldRow({ label, hint, action, children }) {
   );
 }
 
-function Callout({ token = DIRTY, icon: Icon = TriangleAlert, children, testId }) {
+function Callout({
+  token = DIRTY,
+  icon: Icon = TriangleAlert,
+  children,
+  testId,
+}: {
+  token?: string;
+  icon?: IconComponent;
+  children?: ReactNode;
+  testId?: string;
+}) {
   return (
     <div
       data-testid={testId}
@@ -223,9 +264,19 @@ function Callout({ token = DIRTY, icon: Icon = TriangleAlert, children, testId }
   );
 }
 
-function SettingSelect({ label, path, get, setField, isDirty, options, fallback = "", hint, action }) {
+function SettingSelect({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  options,
+  fallback = "",
+  hint,
+  action,
+}: FieldProps & { options: { value: string; label: string }[]; fallback?: string; action?: ReactNode }) {
   const dirty = Boolean(isDirty?.(path));
-  const raw = get(path, fallback);
+  const raw = get<string | null | undefined>(path, fallback);
   const value = raw === null || raw === undefined ? fallback : raw;
   return (
     <FieldRow label={label} hint={hint} action={action}>
@@ -261,13 +312,23 @@ function SettingSelect({ label, path, get, setField, isDirty, options, fallback 
 /** `testId` is explicit here because two controls write the same path (the font
  *  dropdown and this free-text override), and two identical test ids would make
  *  either one unaddressable. */
-function SettingText({ label, path, get, setField, isDirty, placeholder, hint, mono, testId }) {
+function SettingText({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  placeholder,
+  hint,
+  mono,
+  testId,
+}: FieldProps & { placeholder?: string; mono?: boolean; testId?: string }) {
   const dirty = Boolean(isDirty?.(path));
   return (
     <FieldRow label={label} hint={hint}>
       <input
         type="text"
-        value={get(path, "") ?? ""}
+        value={get<string | null>(path, "") ?? ""}
         onChange={(e) => setField(path, e.target.value)}
         placeholder={placeholder}
         spellCheck={false}
@@ -293,10 +354,20 @@ function SettingText({ label, path, get, setField, isDirty, placeholder, hint, m
   );
 }
 
-function SettingToggle({ label, path, get, setField, isDirty, hint, title, onLabel = "On", offLabel = "Off" }) {
+function SettingToggle({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  hint,
+  title,
+  onLabel = "On",
+  offLabel = "Off",
+}: FieldProps & { title?: string; onLabel?: string; offLabel?: string }) {
   const dirty = Boolean(isDirty?.(path));
   const on = Boolean(get(path, false));
-  const segment = (active, text, next) => (
+  const segment = (active: boolean, text: string, next: boolean) => (
     <button
       key={text}
       type="button"
@@ -354,11 +425,22 @@ function SettingToggle({ label, path, get, setField, isDirty, hint, title, onLab
  * field snaps back to the stored value, so the page cannot be left displaying a
  * number it did not save.
  */
-function NumberField({ label, path, get, setField, isDirty, min, max, fallback, unit, hint }) {
+function NumberField({
+  label,
+  path,
+  get,
+  setField,
+  isDirty,
+  min,
+  max,
+  fallback,
+  unit,
+  hint,
+}: FieldProps & { min: number; max: number; fallback: number; unit: string }) {
   const dirty = Boolean(isDirty?.(path));
-  const stored = get(path, null);
+  const stored = get<unknown>(path, null);
   const storedValue = typeof stored === "number" && Number.isFinite(stored) ? stored : fallback;
-  const [typed, setTyped] = useState(null); // null = show the stored value
+  const [typed, setTyped] = useState<string | null>(null); // null = show the stored value
 
   const problem = (() => {
     if (typed === null) return null;
@@ -369,7 +451,7 @@ function NumberField({ label, path, get, setField, isDirty, min, max, fallback, 
     return null;
   })();
 
-  const onChange = (e) => {
+  const onChange = (e: ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
     const n = Number(next);
     if (/^\d+$/.test(next.trim()) && Number.isInteger(n) && n >= min && n <= max) {
@@ -438,7 +520,15 @@ function NumberField({ label, path, get, setField, isDirty, min, max, fallback, 
 }
 
 /** One line of read-only behaviour description. */
-function BehaviourRow({ keys, children, testId }) {
+function BehaviourRow({
+  keys,
+  children,
+  testId,
+}: {
+  keys: ReactNode;
+  children?: ReactNode;
+  testId?: string;
+}) {
   return (
     <div
       data-testid={testId}
@@ -467,12 +557,12 @@ function BehaviourRow({ keys, children, testId }) {
 
 // ── page ──────────────────────────────────────────────────
 
-export default function TerminalSettings({ get, setField, isDirty }) {
-  const family = get("terminal.font_family", "") || "";
+export default function TerminalSettings({ get, setField, isDirty }: SettingsPageProps) {
+  const family = get<string | null>("terminal.font_family", "") || "";
   // The dropdown shows "Custom…" whenever the stored stack is not one of ours,
   // so a hand-typed stack is never silently misrepresented as a preset.
   const isPreset = FONT_PRESETS.some((p) => p.value === family);
-  const scrollback = get("terminal.scrollback", SCROLLBACK_DEFAULT);
+  const scrollback = get<unknown>("terminal.scrollback", SCROLLBACK_DEFAULT);
   const scrollbackValue =
     typeof scrollback === "number" && Number.isFinite(scrollback) ? scrollback : SCROLLBACK_DEFAULT;
   // 8 panes is the default MAX_SESSIONS. ~1KB/line is a rough but honest order of

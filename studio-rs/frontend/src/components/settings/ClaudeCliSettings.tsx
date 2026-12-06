@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ClaudeCliSettings — Settings ▸ Claude CLI.
  *
@@ -33,6 +32,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
   CircleCheck,
   RefreshCw,
@@ -43,17 +44,35 @@ import {
 // ── tokens / shared style fragments (idiom borrowed from ProvidersSettings) ──
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
 const WAITING = "var(--cc-waiting)";
-const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+/** GET /api/cli */
+interface CliInfo {
+  source?: string;
+  path?: string | null;
+  version?: string | null;
+  override_env?: string;
+  override_set?: boolean;
+  expected_name?: string;
+  name_matches?: boolean;
+}
+
+/** GET /api/version (supporting facts only) */
+interface VersionInfo {
+  app?: string;
+  python?: string;
+  platform?: string;
+}
+
+const tint = (token: string, pct: number) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 const MONO = "var(--font-mono, monospace)";
 
-const CARD = {
+const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-const LABEL = {
+const LABEL: CSSProperties = {
   fontSize: 10,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -61,7 +80,7 @@ const LABEL = {
   color: "var(--cc-muted)",
 };
 
-const ROW = {
+const ROW: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "200px 1fr",
   gap: 8,
@@ -76,7 +95,7 @@ const NOT_REPORTED = "—";
  * Plain-English rendering of `source`. This is the sentence the page exists for:
  * a bare path tells the user nothing about WHY that binary is the one that runs.
  */
-function sourceExplanation(info) {
+function sourceExplanation(info: CliInfo | null): string {
   const envName = info?.override_env || "CLAUDE_CLI_PATH";
   switch (info?.source) {
     case "env":
@@ -94,7 +113,7 @@ function sourceExplanation(info) {
 
 // ── primitives ────────────────────────────────────────────
 
-function Pill({ token, children, title, testId }) {
+function Pill({ token, children, title, testId }: { token: string; children?: ReactNode; title?: string; testId?: string }) {
   return (
     <span
       data-testid={testId}
@@ -125,7 +144,7 @@ function Pill({ token, children, title, testId }) {
   );
 }
 
-function KindIcon({ icon: Icon, token }) {
+function KindIcon({ icon: Icon, token }: { icon: LucideIcon; token: string }) {
   return (
     <span
       aria-hidden="true"
@@ -147,7 +166,7 @@ function KindIcon({ icon: Icon, token }) {
   );
 }
 
-function CardHeader({ icon, token, name, children }) {
+function CardHeader({ icon, token, name, children }: { icon?: LucideIcon; token: string; name: string; children?: ReactNode }) {
   return (
     <div
       style={{
@@ -167,7 +186,7 @@ function CardHeader({ icon, token, name, children }) {
   );
 }
 
-function ReadRow({ label, hint, children, testId }) {
+function ReadRow({ label, hint, children, testId }: { label: string; hint?: string; children?: ReactNode; testId?: string }) {
   return (
     <div style={ROW} data-testid={testId}>
       <div style={{ minWidth: 0 }}>
@@ -185,7 +204,15 @@ function ReadRow({ label, hint, children, testId }) {
  * Inline callout. `role` is caller-chosen: a genuine failure state gets "alert"
  * so a screen reader interrupts, an explanatory aside gets "note".
  */
-function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", children, testId }) {
+interface CalloutProps {
+  token?: string;
+  icon?: LucideIcon;
+  role?: "note" | "alert";
+  children?: ReactNode;
+  testId?: string;
+}
+
+function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", children, testId }: CalloutProps) {
   return (
     <div
       data-testid={testId}
@@ -210,7 +237,17 @@ function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", c
   );
 }
 
-function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon }) {
+interface ActionButtonProps {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  testId?: string;
+  icon?: LucideIcon;
+}
+
+function ActionButton({ label, onClick, disabled, title, accent, testId, icon: Icon }: ActionButtonProps) {
   return (
     <button
       type="button"
@@ -245,32 +282,32 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
 // ── page ──────────────────────────────────────────────────
 
 export default function ClaudeCliSettings() {
-  const [info, setInfo] = useState(null); // GET /api/cli payload
-  const [version, setVersion] = useState(null); // GET /api/version payload
-  const [error, setError] = useState(null); // /api/cli unreachable
+  const [info, setInfo] = useState<CliInfo | null>(null); // GET /api/cli payload
+  const [version, setVersion] = useState<VersionInfo | null>(null); // GET /api/version payload
+  const [error, setError] = useState<string | null>(null); // /api/cli unreachable
   const [loaded, setLoaded] = useState(false);
   const [checking, setChecking] = useState(false);
 
   // One probe, both routes. /api/cli is authoritative and its failure is an
   // error state; /api/version is supporting detail and its failure is silent.
   const probe = useCallback(async () => {
-    let cliPayload = null;
-    let cliError = null;
+    let cliPayload: CliInfo | null = null;
+    let cliError: string | null = null;
     try {
       const res = await fetch("/api/cli");
       if (!res.ok) {
         cliError = `Plexar Studio's server answered ${res.status} for /api/cli.`;
       } else {
-        cliPayload = await res.json();
+        cliPayload = (await res.json()) as CliInfo;
       }
     } catch (err) {
-      cliError = `Could not reach Plexar Studio's server: ${err.message}`;
+      cliError = `Could not reach Plexar Studio's server: ${err instanceof Error ? err.message : String(err)}`;
     }
 
-    let versionPayload = null;
+    let versionPayload: VersionInfo | null = null;
     try {
       const res = await fetch("/api/version");
-      if (res.ok) versionPayload = await res.json();
+      if (res.ok) versionPayload = (await res.json()) as VersionInfo;
     } catch {
       versionPayload = null; // supporting facts only — no error surface
     }
@@ -294,8 +331,8 @@ export default function ClaudeCliSettings() {
     }
   }, [probe]);
 
-  const notFound = Boolean(info) && (info.source === "not_found" || !info.path);
-  const nameMismatch = Boolean(info) && Boolean(info.path) && info.name_matches === false;
+  const notFound = info !== null && (info.source === "not_found" || !info.path);
+  const nameMismatch = info !== null && Boolean(info.path) && info.name_matches === false;
   const envName = info?.override_env || "CLAUDE_CLI_PATH";
   const expected = info?.expected_name || "claude";
   const resolvedFile = info?.path

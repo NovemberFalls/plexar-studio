@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* eslint-disable react-refresh/only-export-components -- Engine-internal
    furniture: the style tokens live beside the primitives that consume them.
    None of these are routes, so fast-refresh granularity is irrelevant, and
@@ -18,20 +17,70 @@
  * numbers. `Bar` refuses to draw a fill when the fraction is unknown, for the
  * same reason (an empty bar reads as "0%", which is a claim).
  */
+import type { CSSProperties, ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import type { LocalModelRow, LocalModelsResponse } from "../../types/api";
+import type { ProviderLike, ToastFn } from "../../hooks/useLocalModels";
+import type { LocalMetrics } from "../../utils/laneMath";
+
+// ── shared Engine data shapes (responses of /api/local/{id}/...) ──
+
+/** The selected provider as Engine reads it (registry entry plus optional hints). */
+export type EngineProvider = ProviderLike & { managed?: boolean; endpoint_hint?: string | null };
+
+/** A model row as Engine reads it. */
+export interface EngineModelRow extends LocalModelRow {
+  name?: string;
+  container_path?: string;
+}
+
+/** GET /api/local/{id}/metrics. */
+export interface EngineMetrics extends LocalMetrics {
+  served_model?: string | null;
+  runs_total?: number | null;
+  engine?: { running?: number; waiting?: number; kv_cache_pct?: number | null } | null;
+}
+
+/** GET /api/local/{id}/health. */
+export interface EngineHealth {
+  provider?: { reachable?: boolean } | null;
+  [extra: string]: unknown;
+}
+
+/** Polled data: undefined = not asked / not read yet, null = the read failed. */
+export interface EngineData {
+  metrics?: EngineMetrics | null;
+  health?: EngineHealth | null;
+  models?: LocalModelsResponse;
+}
+
+export type EngineNavigate = (section: string, subsection?: string) => void;
+
+/** Props EngineView hands to every tab. */
+export interface EngineSharedProps {
+  provider: EngineProvider | null;
+  status: { ok?: boolean; [extra: string]: unknown } | null;
+  caps: ReadonlySet<string>;
+  data: EngineData;
+  onToast?: ToastFn;
+  onNavigate?: EngineNavigate;
+  localEnabled: boolean;
+  busyModelId: string | null | undefined;
+}
 
 /** The one permitted literal: accent-button foreground. */
 export const ACCENT_FG = "#0f1216";
 
-export const tint = (token, pct) => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
+export const tint = (token: string, pct: number): string => `color-mix(in srgb, ${token} ${pct}%, transparent)`;
 
-export const CARD = {
+export const CARD: CSSProperties = {
   borderRadius: 12,
   background: "var(--cc-surface)",
   border: "1px solid var(--cc-border)",
   padding: 16,
 };
 
-export const LABEL = {
+export const LABEL: CSSProperties = {
   fontSize: 9,
   fontWeight: 800,
   textTransform: "uppercase",
@@ -56,28 +105,28 @@ export const DEFAULT_ENGINE_TAB = "live";
 
 /** Best-effort JSON GET. Returns null on any failure — callers render offline
  *  state. Silent by convention: no console noise for background reads. */
-export async function safeGet(url) {
+export async function safeGet<T = unknown>(url: string): Promise<T | null> {
   try {
     const res = await fetch(url);
     if (!res.ok) return null;
-    return await res.json();
+    return (await res.json()) as T;
   } catch {
     return null;
   }
 }
 
-export function fmtInt(n) {
+export function fmtInt(n: unknown): string {
   if (typeof n !== "number" || !isFinite(n)) return UNKNOWN;
   return String(Math.round(n));
 }
 
-export function fmtNum(n, digits = 1) {
+export function fmtNum(n: unknown, digits = 1): string {
   if (typeof n !== "number" || !isFinite(n)) return UNKNOWN;
   return n.toFixed(digits);
 }
 
 /** Elapsed seconds as a compact readout: 0.9s / 12.4s / 3m 05s. */
-export function fmtElapsed(sec) {
+export function fmtElapsed(sec: unknown): string {
   if (typeof sec !== "number" || !isFinite(sec) || sec < 0) return UNKNOWN;
   if (sec < 60) return `${sec.toFixed(1)}s`;
   const m = Math.floor(sec / 60);
@@ -85,14 +134,21 @@ export function fmtElapsed(sec) {
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
-export function fmtPct(n) {
+export function fmtPct(n: unknown): string {
   if (typeof n !== "number" || !isFinite(n)) return UNKNOWN;
   return `${Math.round(n)}%`;
 }
 
 // ── primitives ────────────────────────────────────────────
 
-export function Card({ title, right, children, style, testId, subtitle }) {
+export function Card({ title, right, children, style, testId, subtitle }: {
+  title?: ReactNode;
+  right?: ReactNode;
+  children?: ReactNode;
+  style?: CSSProperties;
+  testId?: string;
+  subtitle?: ReactNode;
+}) {
   return (
     <div data-testid={testId} style={{ ...CARD, minWidth: 0, display: "flex", flexDirection: "column", ...style }}>
       {(title || right) && (
@@ -122,7 +178,11 @@ export function Card({ title, right, children, style, testId, subtitle }) {
 }
 
 /** Card title text + optional leading icon. */
-export function CardTitle({ icon: Icon, token = "var(--cc-accent)", children }) {
+export function CardTitle({ icon: Icon, token = "var(--cc-accent)", children }: {
+  icon?: LucideIcon;
+  token?: string;
+  children?: ReactNode;
+}) {
   return (
     <>
       {Icon && (
@@ -150,7 +210,12 @@ export function CardTitle({ icon: Icon, token = "var(--cc-accent)", children }) 
 }
 
 /** Status pill: dot + 9px/800 uppercase text, tinted by a state token. */
-export function Pill({ token, children, title, testId }) {
+export function Pill({ token, children, title, testId }: {
+  token: string;
+  children?: ReactNode;
+  title?: string;
+  testId?: string;
+}) {
   return (
     <span
       data-testid={testId}
@@ -178,7 +243,12 @@ export function Pill({ token, children, title, testId }) {
   );
 }
 
-export function Badge({ children, token = "var(--cc-dim)", title, testId }) {
+export function Badge({ children, token = "var(--cc-dim)", title, testId }: {
+  children?: ReactNode;
+  token?: string;
+  title?: string;
+  testId?: string;
+}) {
   return (
     <span
       data-testid={testId}
@@ -219,6 +289,17 @@ export function Btn({
   testId,
   children,
   width,
+}: {
+  label?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  title?: string;
+  accent?: boolean;
+  danger?: boolean;
+  icon?: LucideIcon;
+  testId?: string;
+  children?: ReactNode;
+  width?: number | string;
 }) {
   return (
     <button
@@ -266,7 +347,13 @@ export function Btn({
 }
 
 /** Inline callout. Always role="note" so screen readers get the caveat. */
-export function Note({ children, token = "var(--cc-muted)", icon: Icon, testId, tinted }) {
+export function Note({ children, token = "var(--cc-muted)", icon: Icon, testId, tinted }: {
+  children?: ReactNode;
+  token?: string;
+  icon?: LucideIcon;
+  testId?: string;
+  tinted?: boolean;
+}) {
   return (
     <div
       data-testid={testId}
@@ -296,7 +383,14 @@ export function Note({ children, token = "var(--cc-muted)", icon: Icon, testId, 
 }
 
 /** A 20px/700 number over a 9px/800 uppercase label. */
-export function Stat({ label, value, token = "var(--cc-fg)", unit, title, testId }) {
+export function Stat({ label, value, token = "var(--cc-fg)", unit, title, testId }: {
+  label: ReactNode;
+  value?: ReactNode;
+  token?: string;
+  unit?: ReactNode;
+  title?: string;
+  testId?: string;
+}) {
   const unknown = value === UNKNOWN || value == null;
   return (
     <div data-testid={testId} title={title} style={{ minWidth: 0 }}>
@@ -323,9 +417,16 @@ export function Stat({ label, value, token = "var(--cc-fg)", unit, title, testId
  * 5px meter. `fraction` null = unknown: the track renders with NO fill and the
  * readout says so, because an empty bar would otherwise be read as a measured 0.
  */
-export function Bar({ label, fraction, token = "var(--cc-accent)", readout, unknownNote, testId }) {
+export function Bar({ label, fraction, token = "var(--cc-accent)", readout, unknownNote, testId }: {
+  label: ReactNode;
+  fraction?: number | null;
+  token?: string;
+  readout?: ReactNode;
+  unknownNote?: ReactNode;
+  testId?: string;
+}) {
   const known = typeof fraction === "number" && isFinite(fraction);
-  const pct = known ? Math.min(1, Math.max(0, fraction)) * 100 : 0;
+  const pct = known ? Math.min(1, Math.max(0, fraction as number)) * 100 : 0;
   return (
     <div data-testid={testId} style={{ marginTop: 10 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
@@ -365,9 +466,15 @@ export function Bar({ label, fraction, token = "var(--cc-accent)", readout, unkn
  * a bare track slot rather than a zero-height bar, so "we did not measure this"
  * and "it was zero" stay visually distinct.
  */
-export function Sparkline({ samples, token = "var(--cc-working)", height = 34, caption, testId }) {
-  const list = Array.isArray(samples) ? samples : [];
-  const max = list.reduce((m, v) => (typeof v === "number" && isFinite(v) && v > m ? v : m), 0);
+export function Sparkline({ samples, token = "var(--cc-working)", height = 34, caption, testId }: {
+  samples?: (number | null | undefined)[] | null;
+  token?: string;
+  height?: number;
+  caption?: ReactNode;
+  testId?: string;
+}) {
+  const list: (number | null | undefined)[] = Array.isArray(samples) ? samples : [];
+  const max = list.reduce<number>((m, v) => (typeof v === "number" && isFinite(v) && v > m ? v : m), 0);
   return (
     <div data-testid={testId}>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height, minWidth: 0 }}>
@@ -378,7 +485,7 @@ export function Sparkline({ samples, token = "var(--cc-working)", height = 34, c
         ) : (
           list.map((v, i) => {
             const known = typeof v === "number" && isFinite(v);
-            const h = known && max > 0 ? Math.max(2, (v / max) * height) : 2;
+            const h = known && max > 0 ? Math.max(2, ((v as number) / max) * height) : 2;
             return (
               <div
                 key={i}
@@ -407,7 +514,7 @@ export function Sparkline({ samples, token = "var(--cc-working)", height = 34, c
  * The single offline renderer for the whole Engine section. Inline, never a
  * toast, and it never substitutes zeros for missing data.
  */
-export function OfflinePanel({ title, body, testId }) {
+export function OfflinePanel({ title, body, testId }: { title?: ReactNode; body?: ReactNode; testId?: string }) {
   return (
     <div
       data-testid={testId}

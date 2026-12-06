@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Studio peers in the sidebar and the New session dialog.
  */
@@ -24,7 +23,7 @@ describe("Sidebar: other machines", () => {
       sessions: [{ id: "s1", name: "remote work", working_dir: "D:\\proj", alive: true, activity_state: "idle" }] }];
     // A local record of that peer session must NOT appear in this computer's folder tree.
     const sessions = [{ id: 9, name: "remote work", machine: "p1", remoteId: "s1", workdir: "C:\\repo", status: "running" }];
-    render(<Sidebar {...baseSidebar} sessions={sessions} activeIds={[9]} peers={peers} onSelectPeerSession={onSelectPeerSession} />);
+    render(<Sidebar {...baseSidebar} sessions={sessions as never} activeIds={[9]} peers={peers} onSelectPeerSession={onSelectPeerSession} />);
     const group = screen.getByTestId("peer-group-p1");
     expect(within(group).getByText("Desk PC")).toBeInTheDocument();
     const row = within(group).getByTestId("peer-session-row");
@@ -56,7 +55,7 @@ describe("Sidebar: other machines", () => {
 
 describe("FolderBrowser injected fetcher", () => {
   it("lists through the fetcher and disables the native dialog with its reason", async () => {
-    globalThis.fetch = vi.fn();
+    globalThis.fetch = vi.fn() as unknown as typeof fetch;
     const fetchListing = vi.fn(async () => ({ path: "D:\\", parent: null, entries: [{ path: "D:\\proj", name: "proj", git: false, branch: null, session_count: 0 }] }));
     render(<FolderBrowser path={"D:\\"} onPathChange={vi.fn()} selectedPath="" onSelectPath={vi.fn()} fetchListing={fetchListing} />);
     expect(await screen.findByText("proj")).toBeInTheDocument();
@@ -68,13 +67,13 @@ describe("FolderBrowser injected fetcher", () => {
   });
 });
 
-function res(status, body) {
+function res(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
 describe("NewSessionDialog: Machine select", () => {
   beforeEach(() => {
-    globalThis.fetch = vi.fn(async (url) => {
+    globalThis.fetch = vi.fn(async (url: string) => {
       if (url.startsWith("/api/peers/p1/catalog")) {
         return res(200, {
           harnesses: [{ id: "claude-code", label: "Claude Code", models: [{ id: "peer-model", label: "Peer Model" }], default_model: "peer-model" }],
@@ -86,7 +85,7 @@ describe("NewSessionDialog: Machine select", () => {
       if (url.startsWith("/api/peers/p1/browse")) return res(200, { path: "D:\\", parent: null, entries: [] });
       if (url.startsWith("/api/browse")) return res(200, { dirs: [], entries: [] });
       return res(404, {});
-    });
+    }) as unknown as typeof fetch;
   });
 
   it("is hidden when no machine is paired", () => {
@@ -124,7 +123,7 @@ describe("NewSessionDialog: Machine select", () => {
 
 describe("NewSessionDialog: initialMachine", () => {
   it("opens with that machine selected; an unknown id falls back to this computer", async () => {
-    globalThis.fetch = vi.fn(async () => res(404, {}));
+    globalThis.fetch = vi.fn(async () => res(404, {})) as unknown as typeof fetch;
     const { unmount } = render(<NewSessionDialog onConfirm={vi.fn()} onCancel={vi.fn()} defaultModel="sonnet"
       machines={[{ id: "p1", label: "Desk PC" }]} initialMachine="p1" />);
     expect(screen.getByLabelText("Machine")).toHaveTextContent("Desk PC");

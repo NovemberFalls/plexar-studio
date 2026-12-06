@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for App.jsx's renameSession() mutation — the callback TerminalPane's
  * inline rename invokes via the onRenameSession prop.
@@ -35,13 +34,13 @@ const { useState, useCallback } = React;
  * `sessions` state array it mutates. Renders each session's current name so
  * tests can assert the "sidebar" (here: this list) updates immediately.
  */
-function RenameHarness({ toast }) {
+function RenameHarness({ toast }: { toast: (msg: string, kind?: string) => void }) {
   const [sessions, setSessions] = useState([
     { id: 1, name: "Alpha", terminalId: "term-1" },
   ]);
 
   // Mirrors App.jsx's renameSession exactly.
-  const renameSession = useCallback(async (localId, newName, syncClaude) => {
+  const renameSession = useCallback(async (localId: number, newName: string, syncClaude: boolean) => {
     const session = sessions.find((s) => s.id === localId);
     if (!session?.terminalId) return;
     const prevName = session.name;
@@ -69,7 +68,7 @@ function RenameHarness({ toast }) {
       }
     } catch (err) {
       rollback();
-      toast(`Rename failed: ${err.message}`, "error");
+      toast(`Rename failed: ${(err as Error).message}`, "error");
     }
   }, [sessions, toast]);
 
@@ -97,7 +96,7 @@ describe("App.jsx renameSession contract", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ ok: true, claude_synced: true }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<RenameHarness toast={toast} />);
 
@@ -124,7 +123,7 @@ describe("App.jsx renameSession contract", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ ok: true, claude_synced: false }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<RenameHarness toast={toast} />);
 
@@ -142,7 +141,7 @@ describe("App.jsx renameSession contract", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ ok: true, claude_synced: false }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<RenameHarness toast={toast} />);
 
@@ -157,12 +156,12 @@ describe("App.jsx renameSession contract", () => {
   });
 
   it("shows the new name optimistically while the PATCH is still in flight", async () => {
-    let resolveFetch;
+    let resolveFetch!: (value: unknown) => void;
     globalThis.fetch = vi.fn().mockReturnValue(
       new Promise((resolve) => {
         resolveFetch = resolve;
       })
-    );
+    ) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<RenameHarness toast={toast} />);
 
@@ -188,7 +187,7 @@ describe("App.jsx renameSession contract", () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,
       json: vi.fn().mockResolvedValue({ error: "Terminal not found" }),
-    });
+    }) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<RenameHarness toast={toast} />);
 
@@ -203,7 +202,7 @@ describe("App.jsx renameSession contract", () => {
   });
 
   it("surfaces an error Toast and rolls the name back on a network exception", async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error("network down"));
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("network down")) as unknown as typeof fetch;
     const toast = vi.fn();
     render(<RenameHarness toast={toast} />);
 

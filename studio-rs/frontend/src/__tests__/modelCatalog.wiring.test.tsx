@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * S9 / R26 — THE SEAM. Real handler payload -> buildLocalGroups -> rendered group.
  *
@@ -38,8 +37,8 @@ import generated from "./fixtures/models-auth-states.generated.json";
 const PROVIDER = { id: "plexar-vllm", label: "Plexar-vLLM", capabilities: ["models"] };
 
 /** The real body, straight from the artefact, into the real consumer. */
-function groupsFor(stateName) {
-  return buildLocalGroups([PROVIDER], { "plexar-vllm": generated[stateName].body });
+function groupsFor(stateName: string) {
+  return buildLocalGroups([PROVIDER as never], { "plexar-vllm": (generated as unknown as Record<string, { body: never }>)[stateName].body });
 }
 
 describe("S9 wiring: the handler's real bodies reach the picker with their meaning intact", () => {

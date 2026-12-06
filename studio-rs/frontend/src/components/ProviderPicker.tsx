@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * ProviderPicker — dropdown for selecting the local model provider.
  *
@@ -14,11 +13,26 @@
  */
 
 import { useState, useEffect, useRef } from "react";
+import type { ChangeEvent } from "react";
 
 const STORAGE_KEY = "localProviderId";
 
-export default function ProviderPicker({ enabled, onSelect }) {
-  const [providers, setProviders] = useState([]);
+export interface LocalProviderInfo {
+  id: string;
+  label?: string;
+  kind?: string;
+  scope?: string;
+  capabilities?: string[];
+  [extra: string]: unknown;
+}
+
+interface ProviderPickerProps {
+  enabled?: boolean;
+  onSelect?: (provider: LocalProviderInfo | null) => void;
+}
+
+export default function ProviderPicker({ enabled, onSelect }: ProviderPickerProps) {
+  const [providers, setProviders] = useState<LocalProviderInfo[]>([]);
   const [selectedId, setSelectedId] = useState(() => {
     try { return localStorage.getItem(STORAGE_KEY) || ""; } catch (_) { return ""; }
   });
@@ -40,7 +54,7 @@ export default function ProviderPicker({ enabled, onSelect }) {
       try {
         const res = await fetch("/api/local/providers");
         if (!res.ok) return;
-        const data = await res.json();
+        const data = (await res.json()) as { providers?: LocalProviderInfo[] };
         if (!cancelled) setProviders(Array.isArray(data.providers) ? data.providers : []);
       } catch (_) {
         // silent — best-effort, list stays as-is
@@ -67,7 +81,7 @@ export default function ProviderPicker({ enabled, onSelect }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on matchId; providers lookup is derived from it
   }, [matchId]);
 
-  const handleChange = (e) => {
+  const handleChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const id = e.target.value;
     setSelectedId(id);
     try { localStorage.setItem(STORAGE_KEY, id); } catch (_) { /* ignore */ }

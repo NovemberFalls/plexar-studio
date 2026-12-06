@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * The picker used to conflate two different actions: "use this model for my
  * session" and "load this model into the engine". On LM Studio (model-control)
@@ -15,7 +14,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "../hooks/useTheme.tsx";
-import TopBar from "../components/TopBar.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 import {
   ModelCatalogContext,
   FALLBACK_MODEL_GROUPS,
@@ -45,22 +45,22 @@ const VLLM_MODELS = {
   },
 };
 
-function catalogFor(providers, byProvider) {
+function catalogFor(providers: Parameters<typeof buildLocalGroups>[0], byProvider: Parameters<typeof buildLocalGroups>[1]) {
   const groups = [...FALLBACK_MODEL_GROUPS, ...buildLocalGroups(providers, byProvider)];
   return { groups, models: groups.flatMap((g) => g.models), source: "live" };
 }
 
-function jsonResponse(body, ok = true) {
+function jsonResponse(body: unknown, ok = true) {
   return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
 }
 
-function renderTopBar({ catalog, model = "sonnet", ...props } = {}) {
+function renderTopBar({ catalog, model = "sonnet", ...props }: { catalog?: ReturnType<typeof catalogFor>; model?: string } & Record<string, unknown> = {}) {
   const setModel = vi.fn();
   const onLoadLocalModel = vi.fn();
   render(
     <ThemeProvider>
-      <ModelCatalogContext.Provider value={catalog}>
-        <TopBar
+      <ModelCatalogContext.Provider value={catalog as never}>
+        <PartialTopBar
           model={model}
           setModel={setModel}
           permissionMode="default"
@@ -89,10 +89,10 @@ afterEach(() => {
 });
 
 describe("TopBar — local provider WITHOUT model-control", () => {
-  const catalog = () => catalogFor([VLLM_PROVIDER], VLLM_MODELS);
+  const catalog = () => catalogFor([VLLM_PROVIDER] as never, VLLM_MODELS);
 
   async function openPicker() {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     const handles = renderTopBar({ catalog: catalog() });
     fireEvent.click(screen.getByRole("button", { name: /model:/i }));
     await waitFor(() => {
@@ -145,7 +145,7 @@ describe("TopBar — local provider WITHOUT model-control", () => {
   });
 
   it("renders the warning treatment when the default is not the served model", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     renderTopBar({
       catalog: catalog(),
       model: "local:vllm-local:/models/Qwen3-Coder-30B-A3B-AWQ",
@@ -156,7 +156,7 @@ describe("TopBar — local provider WITHOUT model-control", () => {
   });
 
   it("renders no warning treatment when the default IS the served model", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
     renderTopBar({ catalog: catalog(), model: "local:vllm-local:qwen3-30b-instruct" });
     const pill = screen.getByRole("button", { name: /^Model:/ });
     expect(pill.getAttribute("style")).not.toContain("--cc-waiting");
@@ -165,8 +165,8 @@ describe("TopBar — local provider WITHOUT model-control", () => {
 
 describe("TopBar — local provider WITH model-control is unchanged", () => {
   it("keeps an unloaded model selectable and still offers Load", async () => {
-    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false }));
-    const catalog = catalogFor([LMSTUDIO_PROVIDER], {
+    globalThis.fetch = vi.fn().mockReturnValue(jsonResponse({ configured: false })) as unknown as typeof fetch;
+    const catalog = catalogFor([LMSTUDIO_PROVIDER] as never, {
       "lmstudio-local": {
         reachable: true,
         models: [{ id: "qwen3-coder-30b", state: "not-loaded" }],

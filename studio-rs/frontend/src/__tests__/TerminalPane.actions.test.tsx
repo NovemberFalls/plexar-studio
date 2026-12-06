@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Tests for the per-session CLI action controls added to TerminalPane's header
  * (web/frontend/src/components/TerminalPane.jsx) and the "More actions" popover
@@ -52,18 +51,19 @@ import "@testing-library/jest-dom";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
-    constructor(cb) { this._cb = cb; }
+    _cb: unknown;
+    constructor(cb: unknown) { this._cb = cb; }
     observe() {}
     unobserve() {}
     disconnect() {}
-  };
+  } as unknown as typeof ResizeObserver;
 }
 
 if (typeof globalThis.requestAnimationFrame === "undefined") {
-  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.requestAnimationFrame = ((fn: FrameRequestCallback) => setTimeout(fn, 0)) as unknown as typeof requestAnimationFrame;
 }
 if (typeof globalThis.cancelAnimationFrame === "undefined") {
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
 }
 
 // ---------------------------------------------------------------------------
@@ -120,11 +120,11 @@ const MockWebSocket = vi.fn().mockImplementation(() => ({
   addEventListener: vi.fn(),
   removeEventListener: vi.fn(),
 }));
-MockWebSocket.OPEN = 1;
-MockWebSocket.CONNECTING = 0;
-MockWebSocket.CLOSING = 2;
-MockWebSocket.CLOSED = 3;
-globalThis.WebSocket = MockWebSocket;
+(MockWebSocket as unknown as Record<string, number>).OPEN = 1;
+(MockWebSocket as unknown as Record<string, number>).CONNECTING = 0;
+(MockWebSocket as unknown as Record<string, number>).CLOSING = 2;
+(MockWebSocket as unknown as Record<string, number>).CLOSED = 3;
+globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
 
 // ---------------------------------------------------------------------------
 // Terminal mock factory
@@ -132,7 +132,7 @@ globalThis.WebSocket = MockWebSocket;
 
 async function setupTerminalMock() {
   const { Terminal } = await import("@xterm/xterm");
-  Terminal.mockImplementation(() => ({
+  vi.mocked(Terminal).mockImplementation((() => ({
     loadAddon: vi.fn(),
     open: vi.fn(),
     paste: vi.fn(),
@@ -153,7 +153,7 @@ async function setupTerminalMock() {
     dispose: vi.fn(),
     options: { theme: {}, fontSize: 13 },
     _core: { linkifier: { onShowLinkUnderline: vi.fn(), onHideLinkUnderline: vi.fn() } },
-  }));
+  })) as never);
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +173,7 @@ async function renderPane(extraProps = {}) {
   await setupTerminalMock();
   const { default: TerminalPane } = await import("../components/TerminalPane.tsx");
 
-  let result;
+  let result!: ReturnType<typeof render>;
   await act(async () => {
     result = render(
       React.createElement(TerminalPane, {
@@ -197,7 +197,7 @@ beforeEach(async () => {
     ok: true,
     status: 200,
     json: vi.fn().mockResolvedValue({ ok: true }),
-  });
+  }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -247,7 +247,7 @@ describe("TerminalPane — Stop/Interrupt button", () => {
       ok: false,
       status: 500,
       json: vi.fn().mockResolvedValue({ error: "Failed to send interrupt" }),
-    });
+    }) as unknown as typeof fetch;
     const toastSpy = vi.fn();
     const { unmount } = await renderPane({
       session: { ...BASE_SESSION, activityState: "busy" },
@@ -307,7 +307,7 @@ describe("TerminalPane — More actions kebab menu", () => {
 
     const backdrop = container.querySelector(".fixed.inset-0.z-40");
     expect(backdrop).toBeTruthy();
-    fireEvent.click(backdrop);
+    fireEvent.click(backdrop!);
 
     await waitFor(() => {
       expect(screen.queryByRole("menu", { name: "Session actions" })).not.toBeInTheDocument();
@@ -470,7 +470,7 @@ describe("TerminalPane — More actions kebab menu", () => {
       ok: false,
       status: 409,
       json: vi.fn().mockResolvedValue({ ok: false, error: "Session is busy" }),
-    });
+    }) as unknown as typeof fetch;
     const toastSpy = vi.fn();
     const { unmount } = await openMenu({ toast: toastSpy });
 
@@ -495,7 +495,7 @@ describe("TerminalPane — inline rename", () => {
 
     const input = screen.getByRole("textbox", { name: "Session name" });
     expect(input).toBeInTheDocument();
-    expect(input.value).toBe("Alpha");
+    expect((input as HTMLInputElement).value).toBe("Alpha");
     // sync checkbox defaults to checked
     expect(screen.getByRole("checkbox", { name: "Also rename in Claude session" })).toBeChecked();
 

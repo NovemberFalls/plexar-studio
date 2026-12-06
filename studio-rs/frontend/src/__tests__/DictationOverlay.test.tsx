@@ -1,10 +1,10 @@
-// @ts-nocheck
+import type { MockBag, Resolver } from "./helpers/mockTypes";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import DictationOverlay from "../components/DictationOverlay";
 import { toggleDictation, cancelDictation, __resetDictation } from "../hooks/useDictation";
 
-let processor;
+let processor: MockBag | null|null;
 
 function installAudio() {
   processor = null;
@@ -14,6 +14,8 @@ function installAudio() {
     value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
   });
   window.AudioContext = class {
+    sampleRate: number;
+    destination: object;
     constructor() {
       this.sampleRate = 48000;
       this.destination = {};
@@ -24,10 +26,10 @@ function installAudio() {
       return processor;
     }
     close() {}
-  };
+  } as unknown as typeof AudioContext;
 }
 
-function frame(v) {
+function frame(v: number) {
   return { inputBuffer: { getChannelData: () => new Float32Array(4096).fill(v) } };
 }
 
@@ -67,12 +69,12 @@ describe("DictationOverlay", () => {
   it("the meter follows the microphone: flat for silence, raised for speech", async () => {
     render(<DictationOverlay />);
     await act(async () => { await toggleDictation(deps()); });
-    act(() => { processor.onaudioprocess(frame(0)); vi.advanceTimersByTime(100); });
+    act(() => { processor!.onaudioprocess!(frame(0)); vi.advanceTimersByTime(100); });
     expect(Number(screen.getByTestId("dictation-meter").dataset.level)).toBe(0);
-    act(() => { processor.onaudioprocess(frame(0.25)); vi.advanceTimersByTime(100); });
+    act(() => { processor!.onaudioprocess!(frame(0.25)); vi.advanceTimersByTime(100); });
     expect(Number(screen.getByTestId("dictation-meter").dataset.level)).toBeGreaterThan(0.5);
     // The peak is per interval: silence afterwards drops the meter again.
-    act(() => { processor.onaudioprocess(frame(0)); vi.advanceTimersByTime(100); });
+    act(() => { processor!.onaudioprocess!(frame(0)); vi.advanceTimersByTime(100); });
     expect(Number(screen.getByTestId("dictation-meter").dataset.level)).toBe(0);
   });
 
@@ -84,13 +86,13 @@ describe("DictationOverlay", () => {
   });
 
   it("says Transcribing after stop, then disappears", async () => {
-    let resolve;
+    let resolve!: Resolver;
     vi.stubGlobal("fetch", vi.fn(() => new Promise((r) => { resolve = r; })));
     render(<DictationOverlay />);
     const d = deps();
     await act(async () => { await toggleDictation(d); });
-    let done;
-    act(() => { processor.onaudioprocess(frame(0.2)); done = toggleDictation(d); });
+    let done!: Promise<unknown>;
+    act(() => { processor!.onaudioprocess!(frame(0.2)); done = toggleDictation(d); });
     const overlay = screen.getByTestId("dictation-overlay");
     expect(overlay.dataset.state).toBe("transcribing");
     expect(overlay.textContent).toContain("Transcribing");
@@ -117,7 +119,7 @@ describe("DictationOverlay", () => {
     render(<DictationOverlay />);
     const d = deps();
     await act(async () => { await toggleDictation(d); });
-    act(() => { processor.onaudioprocess(frame(0.2)); toggleDictation(d); });
+    act(() => { processor!.onaudioprocess!(frame(0.2)); toggleDictation(d); });
     await act(async () => { await toggleDictation(deps({ targetName: "Session 4" })); });
     const overlay = screen.getByTestId("dictation-overlay");
     expect(overlay.dataset.state).toBe("recording");

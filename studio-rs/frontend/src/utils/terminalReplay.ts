@@ -1,11 +1,11 @@
-// @ts-nocheck
 export { attachCodexHistoryScroll } from "./codexHistoryScroll";
 
 // A fresh view requests the retained stream; a reconnect requests only data
 // already accepted into neither xterm nor our pending write buffer.
-export function createReplayCursor() { return { seq: null }; }
+export interface ReplayCursor { seq: number | null }
+export function createReplayCursor(): ReplayCursor { return { seq: null }; }
 
-export function replayQuery(cursor) {
+export function replayQuery(cursor: ReplayCursor): string {
   return `?replay=1${cursor.seq === null ? "" : `&after=${cursor.seq}`}`;
 }
 
@@ -15,13 +15,27 @@ export function replayQuery(cursor) {
 // `resize` is optional: the server announces the PTY's size whenever it changes
 // (including an echo of this pane's own resize). The frame is always handled,
 // even malformed, so it can never be written into the terminal as text.
-export function consumeReplayFrame(raw, cursor, { reset, enqueue, warning, begin, end, resize }) {
+export interface ReplayHandlers {
+  reset: () => void;
+  enqueue: (data: string) => void;
+  warning: (message: string | null) => void;
+  begin?: (info: { full: boolean }) => void;
+  end?: () => void;
+  resize?: (cols: number, rows: number) => void;
+}
+
+interface ReplayFrame {
+  type?: unknown; cols?: unknown; rows?: unknown; reset?: unknown; truncated?: unknown; seq?: unknown; data?: unknown;
+}
+
+export function consumeReplayFrame(raw: unknown, cursor: ReplayCursor, { reset, enqueue, warning, begin, end, resize }: ReplayHandlers): boolean {
   if (typeof raw !== "string" || !raw.startsWith("{")) return false;
-  let frame;
-  try { frame = JSON.parse(raw); } catch { return false; }
+  let frame: ReplayFrame | null;
+  try { frame = JSON.parse(raw) as ReplayFrame | null; } catch { return false; }
   if (frame === null || typeof frame !== "object") return false;
   if (frame.type === "resize") {
     const { cols, rows } = frame;
+    if (typeof cols !== "number" || typeof rows !== "number") return true;
     // Bounded: xterm allocates per cell, so an absurd size must never reach it.
     if (Number.isSafeInteger(cols) && Number.isSafeInteger(rows) && cols > 0 && rows > 0 && cols <= 1000 && rows <= 500) {
       resize?.(cols, rows);
@@ -42,11 +56,11 @@ export function consumeReplayFrame(raw, cursor, { reset, enqueue, warning, begin
     return true;
   }
   if (frame.type === "replay_end") {
-    if (Number.isSafeInteger(frame.seq) && frame.seq >= 0) cursor.seq = Math.max(cursor.seq ?? 0, frame.seq);
+    if (typeof frame.seq === "number" && Number.isSafeInteger(frame.seq) && frame.seq >= 0) cursor.seq = Math.max(cursor.seq ?? 0, frame.seq);
     end?.();
     return true;
   }
-  if (frame.type !== "output" || !Number.isSafeInteger(frame.seq) || frame.seq < 0 || typeof frame.data !== "string") return false;
+  if (frame.type !== "output" || typeof frame.seq !== "number" || !Number.isSafeInteger(frame.seq) || frame.seq < 0 || typeof frame.data !== "string") return false;
   if (cursor.seq !== null && frame.seq <= cursor.seq) return true;
   enqueue(frame.data);
   // The write buffer belongs to the pane, not the socket, and survives a
@@ -64,10 +78,21 @@ export function consumeReplayFrame(raw, cursor, { reset, enqueue, warning, begin
 // and output streams as it always did, so a hold can never leave a pane blank.
 export const REPLAY_HOLD_MAX_MS = 4000;
 
+export interface ReplayHoldOptions {
+  hide: () => void;
+  show: () => void;
+  takePending: () => string | null | undefined;
+  write: (data: string, done: () => void) => void;
+  scrollToBottom: () => void;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (id: unknown) => void;
+}
+
 export function createReplayHold({ hide, show, takePending, write, scrollToBottom,
-  setTimer = setTimeout, clearTimer = clearTimeout }) {
+  setTimer = setTimeout as unknown as (fn: () => void, ms: number) => unknown,
+  clearTimer = clearTimeout as unknown as (id: unknown) => void }: ReplayHoldOptions) {
   let held = false;
-  let timer = null;
+  let timer: unknown = null;
   const release = () => {
     if (!held) return;
     held = false;
@@ -97,7 +122,11 @@ export function createReplayHold({ hide, show, takePending, write, scrollToBotto
   };
 }
 
-export function preserveCodexScrollback(terminal, enabled) {
+export interface ScrollbackTerminal {
+  parser?: { registerCsiHandler?: (id: { final: string }, cb: (params: (number | number[])[]) => boolean) => unknown };
+}
+
+export function preserveCodexScrollback(terminal: ScrollbackTerminal, enabled: () => boolean): unknown {
   // Let xterm parse chunked escape sequences. Only ED3 (erase saved lines) is
   // intercepted; ED2 and cursor movement still repaint the CLI normally. An
   // explicit host reset for a different PTY/replay snapshot remains effective.
