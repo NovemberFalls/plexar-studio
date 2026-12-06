@@ -1,0 +1,1 @@
+[["2026-07-19T12:00:00+00:00", "t1", "C:\\Code\\Personal\\alpha", "vllm-local", "qwen3", 1500, 500, 800.0], ["2026-07-20T10:00:00+00:00", "t2", "/home/x/beta", "lmstudio-local", "gemma", null, null, null], ["2026-07-10T10:00:00+00:00", null, null, "vllm-local", "qwen3", 100, 100, 10.0]]

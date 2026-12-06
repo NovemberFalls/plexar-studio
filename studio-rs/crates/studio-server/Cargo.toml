@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "process", "signal", "sync", "fs"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
@@ -26,7 +26,21 @@ dirs = "6"
 netstat2 = "0.11"
 sysinfo = "0.37"
 which = "8"
+portable-pty = "0.9"
+regex = "1"
+rand = "0.9"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+# M3 stores (usage / pricing / spend / anthropic_usage)
+rusqlite = { version = "0.37", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+indexmap = "2"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+tokio-tungstenite = "0.28"
+proptest = "1"

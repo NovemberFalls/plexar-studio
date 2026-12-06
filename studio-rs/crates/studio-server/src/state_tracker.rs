@@ -1,0 +1,284 @@
+//! SessionStateTracker: activity state (idle/busy/waiting/starting), token/cost
+//! scrape, effort, context %, and OSC 0/2 terminal-title capture.
+//! Port of the tracker half of `web/pty_manager.py`.
+
+use regex::Regex;
+use std::collections::VecDeque;
+use std::sync::LazyLock;
+use std::time::Instant;
+
+static ANSI_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b\].*?\x1b\\").unwrap());
+static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d[\d,]*)\s*tokens?").unwrap());
+static COST_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$(\d+\.?\d*)").unwrap());
+static EFFORT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Set effort level to (\w+)").unwrap());
+static CONTEXT_PCT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)context\D{0,30}?(\d{1,3})\s*%").unwrap());
+static OSC_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)").unwrap());
+static TITLE_LEADING_DECORATION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[^A-Za-z0-9_(\\[\"']*\\s*").unwrap());
+
+const IDLE_PATTERNS: [&str; 2] = ["❯", "$ "];
+const WAITING_PATTERNS: [&str; 9] = [
+    "Allow", "Yes/No", "y/n", "Do you want", "(y)es", "(n)o", "trust this folder", "Enter to confirm", "Esc to cancel",
+];
+
+/// Normalize a raw CLI-emitted terminal title, or None if unusable: decode
+/// damage, empty after stripping the leading decoration run, or the bare
+/// binary name ("claude"/"codex").
+pub fn normalize_cli_title(raw: Option<&str>) -> Option<String> {
+    let value = raw?.trim();
+    if value.is_empty() || value.contains('\u{fffd}') {
+        return None;
+    }
+    let value = TITLE_LEADING_DECORATION_RE.replace(value, "");
+    let value = value.trim_end();
+    if value.is_empty() {
+        return None;
+    }
+    let value: String = value.chars().take(120).collect();
+    let folded = value.to_lowercase();
+    if folded == "claude" || folded == "codex" {
+        return None;
+    }
+    Some(value)
+}
+
+/// Python's `str[-n:]` on characters.
+fn last_chars(s: &str, n: usize) -> &str {
+    match s.char_indices().rev().nth(n.saturating_sub(1)) {
+        Some((i, _)) if n > 0 => &s[i..],
+        _ => if n == 0 { "" } else { s },
+    }
+}
+
+#[derive(Debug)]
+pub struct SessionStateTracker {
+    pub state: &'static str,
+    pub last_output_time: Instant,
+    pub buffer: String,
+    pub total_tokens: u64,
+    pub total_cost: f64,
+    last_token_val: u64,
+    last_cost_val: f64,
+    pub output_lines: VecDeque<String>,
+    line_fragment: String,
+    pub reported_context_percent: Option<i64>,
+    pub derived_context_percent: Option<i64>,
+    pub effort: Option<String>,
+    pub osc_title: Option<String>,
+}
+
+impl Default for SessionStateTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SessionStateTracker {
+    pub fn new() -> Self {
+        SessionStateTracker {
+            state: "starting",
+            last_output_time: Instant::now(),
+            buffer: String::new(),
+            total_tokens: 0,
+            total_cost: 0.0,
+            last_token_val: 0,
+            last_cost_val: 0.0,
+            output_lines: VecDeque::new(),
+            line_fragment: String::new(),
+            reported_context_percent: None,
+            derived_context_percent: None,
+            effort: None,
+            osc_title: None,
+        }
+    }
+
+    pub fn context_percent(&self) -> Option<i64> {
+        self.reported_context_percent.or(self.derived_context_percent)
+    }
+
+    pub fn feed(&mut self, raw: &str) {
+        self.feed_at(raw, Instant::now())
+    }
+
+    pub fn feed_at(&mut self, raw: &str, now: Instant) {
+        self.last_output_time = now;
+        self.state = "busy";
+        for m in OSC_TITLE_RE.captures_iter(raw) {
+            let v = m[1].trim();
+            if !v.is_empty() {
+                self.osc_title = Some(v.to_string());
+            }
+        }
+        let clean = ANSI_RE.replace_all(raw, "");
+        self.buffer.push_str(&clean);
+        if self.buffer.chars().count() > 2000 {
+            self.buffer = last_chars(&self.buffer, 2000).to_string();
+        }
+        let combined = format!("{}{}", self.line_fragment, clean);
+        let mut lines: Vec<&str> = combined.split('\n').collect();
+        self.line_fragment = lines.pop().unwrap_or("").to_string();
+        for l in lines {
+            if !l.trim().is_empty() {
+                if self.output_lines.len() == 500 {
+                    self.output_lines.pop_front();
+                }
+                self.output_lines.push_back(l.to_string());
+            }
+        }
+        for m in TOKEN_RE.captures_iter(&clean) {
+            if let Ok(v) = m[1].replace(',', "").parse::<u64>() {
+                if v > self.last_token_val {
+                    self.total_tokens = v;
+                    self.last_token_val = v;
+                }
+            }
+        }
+        for m in COST_RE.captures_iter(&clean) {
+            if let Ok(v) = m[1].parse::<f64>() {
+                if v > self.last_cost_val {
+                    self.total_cost = v;
+                    self.last_cost_val = v;
+                }
+            }
+        }
+        if let Some(m) = CONTEXT_PCT_RE.captures(&clean) {
+            self.reported_context_percent = m[1].parse().ok();
+        }
+        if let Some(m) = EFFORT_RE.captures(&clean) {
+            self.effort = Some(m[1].to_string());
+        }
+    }
+
+    pub fn tick(&mut self) -> &'static str {
+        self.tick_at(Instant::now())
+    }
+
+    pub fn tick_at(&mut self, now: Instant) -> &'static str {
+        let elapsed = now.saturating_duration_since(self.last_output_time).as_secs_f64();
+        if elapsed < 1.0 {
+            return self.state;
+        }
+        let tail = last_chars(&self.buffer, 200);
+        let low = tail.to_lowercase();
+        for p in WAITING_PATTERNS {
+            if low.contains(&p.to_lowercase()) {
+                self.state = "waiting";
+                return self.state;
+            }
+        }
+        let rfind_from = |needle: &str, from: usize| -> Option<usize> { low[from..].rfind(needle).map(|i| i + from) };
+        if let Some(busy_at) = low.rfind("esc to interrupt") {
+            let later = rfind_from("shift+tab to cycle", busy_at).max(rfind_from("for shortcuts", busy_at));
+            if later.map(|l| busy_at > l).unwrap_or(true) {
+                self.state = "busy";
+                return self.state;
+            }
+        }
+        let footer_at = low.rfind("shift+tab to cycle").max(low.rfind("for shortcuts"));
+        if let Some(f) = footer_at {
+            if !low[f..].contains("esc to interrupt") {
+                self.state = "idle";
+                return self.state;
+            }
+        }
+        for p in IDLE_PATTERNS {
+            if tail.contains(p) {
+                self.state = "idle";
+                return self.state;
+            }
+        }
+        if elapsed > 10.0 && self.state == "busy" {
+            self.state = "idle";
+        }
+        self.state
+    }
+}
+
+/// Strip ANSI sequences (used by `/api/terminals/{id}/output`-style consumers).
+pub fn strip_ansi(s: &str) -> String {
+    ANSI_RE.replace_all(s, "").into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn later(t: &SessionStateTracker, s: u64) -> Instant {
+        t.last_output_time + Duration::from_secs(s)
+    }
+
+    #[test]
+    fn starts_starting_then_busy_then_idle_on_prompt() {
+        let mut t = SessionStateTracker::new();
+        assert_eq!(t.state, "starting");
+        t.feed("working...\r\n❯ ");
+        assert_eq!(t.state, "busy");
+        assert_eq!(t.tick_at(t.last_output_time), "busy");
+        let at = later(&t, 2);
+        assert_eq!(t.tick_at(at), "idle");
+    }
+
+    #[test]
+    fn waiting_beats_idle() {
+        let mut t = SessionStateTracker::new();
+        t.feed("Do you want to proceed? ❯ ");
+        let at = later(&t, 2);
+        assert_eq!(t.tick_at(at), "waiting");
+    }
+
+    #[test]
+    fn busy_footer_beats_glyph_and_later_footer_means_idle() {
+        let mut t = SessionStateTracker::new();
+        t.feed("❯ \n esc to interrupt");
+        let at = later(&t, 2);
+        assert_eq!(t.tick_at(at), "busy");
+        t.feed(" ? for shortcuts");
+        let at = later(&t, 2);
+        assert_eq!(t.tick_at(at), "idle");
+    }
+
+    #[test]
+    fn silent_busy_goes_idle_after_ten_seconds() {
+        let mut t = SessionStateTracker::new();
+        t.feed("thinking");
+        assert_eq!(t.tick_at(later(&t, 5)), "busy");
+        assert_eq!(t.tick_at(later(&t, 11)), "idle");
+    }
+
+    #[test]
+    fn scrapes_tokens_cost_effort_context_and_lines() {
+        let mut t = SessionStateTracker::new();
+        t.feed("\x1b[1m1,234 tokens\x1b[0m $0.42\nSet effort level to high\nContext window is 73% full\npartial");
+        assert_eq!(t.total_tokens, 1234);
+        assert_eq!(t.total_cost, 0.42);
+        assert_eq!(t.effort.as_deref(), Some("high"));
+        assert_eq!(t.context_percent(), Some(73));
+        assert_eq!(t.output_lines.len(), 3);
+        t.feed("10 tokens");
+        assert_eq!(t.total_tokens, 1234, "only a larger value replaces");
+    }
+
+    #[test]
+    fn osc_title_capture() {
+        let mut t = SessionStateTracker::new();
+        t.feed("\x1b]0;✳ My Task\x07hello\x1b]8;;http://x\x07");
+        assert_eq!(t.osc_title.as_deref(), Some("✳ My Task"));
+        t.feed("\x1b]2;Second\x1b\\");
+        assert_eq!(t.osc_title.as_deref(), Some("Second"));
+        assert!(!t.buffer.contains('\x1b'));
+    }
+
+    #[test]
+    fn normalize_title_rules() {
+        assert_eq!(normalize_cli_title(Some("✳ My Task")), Some("My Task".into()));
+        assert_eq!(normalize_cli_title(Some("⠂ (draft) plan  ")), Some("(draft) plan".into()));
+        assert_eq!(normalize_cli_title(Some("✳ Claude")), None);
+        assert_eq!(normalize_cli_title(Some("codex")), None);
+        assert_eq!(normalize_cli_title(Some("bad \u{fffd} title")), None);
+        assert_eq!(normalize_cli_title(Some("✳ ✶ ")), None);
+        assert_eq!(normalize_cli_title(None), None);
+        assert_eq!(normalize_cli_title(Some(&"x".repeat(200))).unwrap().len(), 120);
+        assert_eq!(normalize_cli_title(Some("a ✳ b")), Some("a ✳ b".into()));
+    }
+}

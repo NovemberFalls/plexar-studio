@@ -8,7 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::Arc;
-use studio_server::{app_paths, instance_guard, logging, origin_guard, routes, settings};
+use studio_server::{app_paths, instance_guard, logging, origin_guard, pty_manager::PtyManager, routes, settings, Services};
 
 fn main() {
     let data_dir = app_paths::data_dir().to_path_buf();
@@ -54,12 +54,28 @@ fn main() {
 }
 
 async fn serve(host: String, port: u16, data_dir: std::path::PathBuf) -> i32 {
-    let state = Arc::new(routes::AppState::new(settings::SettingsStore::new(&data_dir)));
-    let app = routes::router(state);
+    let core = Arc::new(routes::AppState::new(settings::SettingsStore::new(&data_dir)));
+    let terminals = Arc::new(PtyManager::new(&data_dir, port));
+
+    // Startup, before bind: reap children a crashed run of THIS port left behind,
+    // then record our PID (port-scoped; informational, never used to kill).
+    {
+        let t = terminals.clone();
+        if let Err(e) = tokio::task::spawn_blocking(move || t.cleanup_orphans()).await {
+            tracing::warn!("orphan cleanup failed: {e}");
+        }
+    }
+    let pid_file = data_dir.join(format!(".plexar-studio-rust-{port}.pid"));
+    record_pid_file(&pid_file);
+    let ticker = terminals.start_state_ticker();
+
+    let app = studio_server::app(&Services { core, terminals: terminals.clone() });
     let listener = match tokio::net::TcpListener::bind((host.as_str(), port)).await {
         Ok(l) => l,
         Err(e) => {
             tracing::error!("could not bind {host}:{port}: {e}");
+            ticker.abort();
+            let _ = std::fs::remove_file(&pid_file);
             return 1;
         }
     };
@@ -68,11 +84,35 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf) -> i32 {
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("Ctrl+C received; shutting down");
     };
-    match axum::serve(listener, app).with_graceful_shutdown(shutdown).await {
+    let code = match axum::serve(listener, app).with_graceful_shutdown(shutdown).await {
         Ok(()) => 0,
         Err(e) => {
             tracing::error!("server error: {e}");
             1
         }
+    };
+    // Graceful shutdown: terminate sessions, then delete the PID file.
+    ticker.abort();
+    let t = terminals.clone();
+    let _ = tokio::task::spawn_blocking(move || t.shutdown()).await;
+    let _ = std::fs::remove_file(&pid_file);
+    code
+}
+
+fn record_pid_file(pid_file: &std::path::Path) {
+    if let Ok(old) = std::fs::read_to_string(pid_file) {
+        if let Ok(old_pid) = old.trim().parse::<u32>() {
+            let mut sys = sysinfo::System::new();
+            let pid = sysinfo::Pid::from_u32(old_pid);
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+            if sys.process(pid).is_some() {
+                tracing::warn!("Another Plexar Studio Rust instance may be running (PID {old_pid})");
+            } else {
+                tracing::info!("Previous instance (PID {old_pid}) crashed — cleaned up");
+            }
+        }
+    }
+    if let Err(e) = std::fs::write(pid_file, std::process::id().to_string()) {
+        tracing::warn!("could not write PID file {}: {e}", pid_file.display());
     }
 }
