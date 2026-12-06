@@ -2,6 +2,7 @@
 
 use super::*;
 use std::sync::Mutex;
+#[cfg_attr(not(windows), allow(unused_imports))] // used only by the Windows real-process test
 use std::time::Duration;
 
 #[test]

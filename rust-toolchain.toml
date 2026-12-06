@@ -1,0 +1,4 @@
+[toolchain]
+# Pinned so CI lints with the same clippy as development (a newer stable added lints that failed CI).
+channel = "1.93.1"
+components = ["clippy", "rustfmt"]

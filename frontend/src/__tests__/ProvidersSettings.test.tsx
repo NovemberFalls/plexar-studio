@@ -211,6 +211,8 @@ describe("ProvidersSettings", () => {
     const lmCard = screen.getByTestId("card-lmstudio");
     const vllmCard = screen.getByTestId("card-vllm");
 
+    // The capability set arrives after the card renders: wait for it (CI race).
+    await waitFor(() => expect(lmCard.querySelector('[data-testid="cap-models"]')).toHaveAttribute("data-present", "true"));
     const lmModels = lmCard.querySelector('[data-testid="cap-models"]');
     const lmMetrics = lmCard.querySelector('[data-testid="cap-metrics"]');
     const vllmModels = vllmCard.querySelector('[data-testid="cap-models"]');

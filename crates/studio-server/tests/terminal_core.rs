@@ -227,7 +227,7 @@ async fn ws_origin_rule_runs_before_accept() {
 
 async fn next_json(ws: &mut (impl StreamExt<Item = Result<Message, tungstenite::Error>> + Unpin)) -> serde_json::Value {
     loop {
-        match tokio::time::timeout(Duration::from_secs(20), ws.next()).await.expect("ws timeout") {
+        match tokio::time::timeout(Duration::from_secs(60), ws.next()).await.expect("ws timeout") /* CI runners start the shell slowly */ {
             Some(Ok(Message::Text(t))) => {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
                     return v;

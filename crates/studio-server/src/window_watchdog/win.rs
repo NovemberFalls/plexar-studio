@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[cfg_attr(not(windows), allow(unused_imports))] // used only by the Windows backend below
 use super::{prune_dumps, WindowOps, WINDOW_EXE};
 #[cfg(windows)]
 use super::same_exe;
