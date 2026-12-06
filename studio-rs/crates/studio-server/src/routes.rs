@@ -107,18 +107,12 @@ fn platform() -> &'static str {
     }
 }
 
-/// `claude --version`, resolved once per process off the async workers.
+/// `claude --version` for the CLI the spawn path would run (same resolver and
+/// version regex as `/api/cli`), resolved once per process.
 async fn detect_cli_version() -> Option<String> {
-    let path = tokio::task::spawn_blocking(|| which::which("claude").ok()).await.ok().flatten()?;
-    let mut cmd = crate::process::hidden_tokio_command(&path);
-    cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await.ok()?.ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let first = text.split_whitespace().next().unwrap_or("").to_string();
-    if first.is_empty() { None } else { Some(first) }
+    let home = dirs::home_dir().unwrap_or_default();
+    let path = tokio::task::spawn_blocking(move || crate::system_routes::resolve_claude(&home)).await.ok().flatten()?;
+    crate::system_routes::probe_cli_version(&path).await
 }
 
 async fn version(State(st): State<Arc<AppState>>) -> Json<Value> {

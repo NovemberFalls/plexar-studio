@@ -179,7 +179,7 @@ async fn every_pty_read_lands_in_history_in_order() {
 
 async fn serve(mgr: Arc<PtyManager>, data: &Path) -> std::net::SocketAddr {
     let core = Arc::new(routes::AppState::new(SettingsStore::new(data)));
-    let app = studio_server::app(&Services { core, terminals: mgr });
+    let app = studio_server::app(&Services::basic(core, mgr));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -308,7 +308,7 @@ async fn shell_session_round_trip_over_rest_and_ws() {
     let data = tempfile::tempdir().unwrap();
     let mgr = Arc::new(PtyManager::new(data.path(), 8593));
     let core = Arc::new(routes::AppState::new(SettingsStore::new(data.path())));
-    let app = studio_server::app(&Services { core, terminals: mgr.clone() });
+    let app = studio_server::app(&Services::basic(core, mgr.clone()));
     let body = serde_json::json!({"name": "sh", "harness": "shell", "workdir": data.path().to_string_lossy()});
     let req = axum::http::Request::post("/api/terminals")
         .header("host", "127.0.0.1:8520")

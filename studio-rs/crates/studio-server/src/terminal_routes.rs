@@ -38,8 +38,12 @@ const ALLOWED_COMMAND_PREFIXES: [&str; 5] = ["/compact", "/clear", "/rename", "/
 
 type Mgr = Arc<PtyManager>;
 
+/// The spend guard consulted on session create (`enforce_on.new_sessions`).
+/// None = no usage store (tests, or the store failed to open): allow.
+pub type SpendGate = Option<Arc<crate::spend::SpendGuard>>;
+
 /// HTTP routes carry the origin-guard layer; the WS route checks its own rule.
-pub fn router(mgr: Mgr) -> Router {
+pub fn router(mgr: Mgr, spend: SpendGate) -> Router {
     let http = Router::new()
         .route("/api/terminals", get(list_terminals).post(create_terminal))
         .route("/api/terminals/{id}", axum::routing::delete(delete_terminal).patch(rename_terminal))
@@ -49,6 +53,7 @@ pub fn router(mgr: Mgr) -> Router {
         .route("/api/terminals/{id}/interrupt", post(interrupt))
         .route("/api/terminals/{id}/latest-assistant", get(latest_assistant))
         .route("/api/browse", get(browse))
+        .layer(axum::Extension(spend))
         .layer(middleware::from_fn(crate::api_guard::origin_guard_mw))
         .with_state(mgr.clone());
     let ws = Router::new().route("/ws/terminal/{id}", get(ws_terminal)).with_state(mgr);
@@ -90,7 +95,7 @@ fn str_field(m: &Map<String, Value>, k: &str, default: &str) -> String {
 
 // ------------------------------------------------------------------ create/list/delete
 
-async fn create_terminal(State(mgr): State<Mgr>, body: Bytes) -> Response {
+async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::Extension<SpendGate>, body: Bytes) -> Response {
     let b = match parse_object(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -111,7 +116,17 @@ async fn create_terminal(State(mgr): State<Mgr>, body: Bytes) -> Response {
     };
     let dim = |k: &str, d: u16| b.get(k).and_then(Value::as_u64).map(|n| n.clamp(1, u16::MAX as u64) as u16).unwrap_or(d);
     let (cols, rows) = (dim("cols", 120), dim("rows", 30));
-    // TODO(M3): spend guard `check_start("new_sessions")` -> 409 goes here, before the spawn.
+    // Spend guard FIRST, before the spawn (contract s3). Best-effort: a failed
+    // evaluation allows (check_start never fails closed).
+    if let Some(guard) = spend {
+        if let Ok(Some(payload)) = tokio::task::spawn_blocking(move || guard.check_start("new_sessions")).await {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"error": crate::spend::spend_error_text(&payload), "spend": payload})),
+            )
+                .into_response();
+        }
+    }
     let m2 = mgr.clone();
     let res = tokio::task::spawn_blocking(move || m2.create_terminal(&req, cols, rows, None)).await;
     let session = match res {

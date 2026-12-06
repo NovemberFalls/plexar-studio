@@ -1,0 +1,18 @@
+[package]
+name = "studio-cli"
+description = "plexar-studio-cli: the agent-facing front of /api/agent/* (port of web/studio_cli.py)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "plexar-studio-cli"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls"] }
