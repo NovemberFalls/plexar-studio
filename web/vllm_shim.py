@@ -669,7 +669,7 @@ async def _proxy_stream(
             async with client.stream("POST", upstream_url, json=openai_body) as resp:
                 resp.raise_for_status()
                 async for event in _translate_openai_stream(
-                    resp.aiter_lines(), model=model, usage_holder=usage_holder
+                    resp.aiter_bytes(), model=model, usage_holder=usage_holder
                 ):
                     yield event
         except httpx.HTTPStatusError as exc:

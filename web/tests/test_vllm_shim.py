@@ -475,9 +475,15 @@ async def test_route_streaming_end_to_end(client, monkeypatch):
         def raise_for_status(self):
             pass
 
+        # Real httpx: aiter_lines() STRIPS line endings (this fake used to keep
+        # them, which hid the fused-stream bug); the shim reads raw bytes.
         async def aiter_lines(self):
             for line in sse_lines:
-                yield line + "\n"
+                yield line
+
+        async def aiter_bytes(self):
+            for line in sse_lines:
+                yield (line + "\n").encode("utf-8")
 
     class _FakeStreamCtx:
         def __init__(self, url):
@@ -544,3 +550,31 @@ async def test_count_tokens_returns_estimate(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["input_tokens"] >= 1
+
+
+def test_stream_translation_from_a_real_httpx_response():
+    """httpx's aiter_lines() strips line endings; _iter_sse_lines splits on '\n',
+    so fed lines it fused the whole stream into one unparseable string and a
+    streamed reply carried no content. The shim must feed raw bytes."""
+    import asyncio
+    import json as _json
+    import httpx
+    import vllm_shim
+
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hel"}}]},
+        {"choices": [{"index": 0, "delta": {"content": "lo"}, "finish_reason": "stop"}]},
+    ]
+    body = "".join("data: %s\n\n" % _json.dumps(c) for c in chunks) + "data: [DONE]\n\n"
+
+    async def run():
+        resp = httpx.Response(200, content=body.encode("utf-8"))
+        out = []
+        async for ev in vllm_shim._translate_openai_stream(resp.aiter_bytes(), model="m", usage_holder={}):
+            out.append(ev)
+        return "".join(out)
+
+    text = asyncio.run(run())
+    assert '"text_delta"' in text and "Hel" in text and "lo" in text, text
+    src = open(vllm_shim.__file__, encoding="utf-8").read()
+    assert "resp.aiter_lines()" not in src
