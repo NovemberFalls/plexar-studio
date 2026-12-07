@@ -19,6 +19,7 @@ Push-Location $root
 # PATH plus LIBCLANG_PATH are used. Without them the sidecar ships with dictation
 # reporting "not available in this build".
 $features = @()
+$gpuDll = $null
 if ($env:STUDIO_WHISPER_TOOLS) {
     $env:PATH = "$env:STUDIO_WHISPER_TOOLS\Scripts;$env:PATH"
     $env:LIBCLANG_PATH = "$env:STUDIO_WHISPER_TOOLS\Lib\site-packages\clang\native"
@@ -39,6 +40,10 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
         $env:PATH = "$cuda\bin;$env:PATH"
         if (-not $env:CUDAARCHS) { $env:CUDAARCHS = "50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real" }
         $features = @("--features", "studio-server/cuda")
+        # The sidecar imports cudart at process start, so it ships beside the exe
+        # (crates/studio-server/build.rs). Without it the GPU build cannot start at all.
+        $gpuDll = "$cuda\bin\cudart64_12.dll"
+        if (-not (Test-Path $gpuDll)) { throw "CUDA build needs $gpuDll to bundle beside the sidecar" }
         Write-Host "Dictation: building with whisper.cpp + CUDA ($env:CUDAARCHS)"
     } else {
         $features = @("--features", "studio-server/whisper")
@@ -51,6 +56,8 @@ cargo build --release -p studio-server -p studio-cli @features; if ($LASTEXITCOD
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null
 Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binaries/plexar-studio-rust-server-$triple.exe" -Force
 Copy-Item "$root/target/release/plexar-studio-cli.exe" "$root/app/binaries/plexar-studio-cli-$triple.exe" -Force
+Remove-Item "$root/app/binaries/cudart64_12.dll" -ErrorAction SilentlyContinue
+if ($gpuDll) { Copy-Item $gpuDll "$root/app/binaries/cudart64_12.dll" -Force }
 Pop-Location
 Push-Location "$root/app"
 # No TAURI_SIGNING_PRIVATE_KEY: the bundle is unsigned. tauri.conf.json carries the
@@ -60,7 +67,9 @@ Push-Location "$root/app"
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
 # Passed as a FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
 $noUpdater = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-local-build.json"
-'{"bundle":{"createUpdaterArtifacts":false}}' | Out-File -FilePath $noUpdater -Encoding utf8 -NoNewline
+$bundle = @{ createUpdaterArtifacts = $false }
+if ($gpuDll) { $bundle.resources = @{ "binaries/cudart64_12.dll" = "cudart64_12.dll" } }
+[System.IO.File]::WriteAllText($noUpdater, (@{ bundle = $bundle } | ConvertTo-Json -Depth 5 -Compress))
 & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis --config $noUpdater
 if ($LASTEXITCODE) { Remove-Item $noUpdater -ErrorAction SilentlyContinue; throw "tauri build failed" }
 Remove-Item $noUpdater -ErrorAction SilentlyContinue

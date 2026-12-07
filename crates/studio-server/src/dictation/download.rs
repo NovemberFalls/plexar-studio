@@ -122,9 +122,12 @@ pub fn default_models() -> Vec<ModelSpec> {
 ///
 /// 2026-12-06: these were the Python app's pins, cuBLAS 12.4 and cuDNN 9.5, which
 /// belonged to its ctranslate2 engine. whisper.cpp needs neither of those: it needs
-/// cuBLAS matching its own toolkit, plus the CUDA runtime (`cudart64_12.dll`), which
-/// the old pair never carried. Downloading 565 MB of cuDNN that nothing loads, and
-/// omitting the one library that is required, is why the GPU path could not work.
+/// cuBLAS matching its own toolkit. Downloading 565 MB of cuDNN that nothing loads
+/// is why the GPU path could not work.
+///
+/// The CUDA runtime (`cudart64_12.dll`) is NOT here: the sidecar imports it at
+/// process start, so it ships beside the exe (see `build.rs`). A second copy loaded
+/// from this folder would be a second, unused instance of the same library.
 pub fn default_gpu_runtime() -> Vec<WheelSpec> {
     vec![
         WheelSpec {
@@ -132,12 +135,6 @@ pub fn default_gpu_runtime() -> Vec<WheelSpec> {
             url: "https://files.pythonhosted.org/packages/74/65/d9db5b0754559f6ed279c4a6cf1192dbf581f7d01e5d3d2882f577936049/nvidia_cublas_cu12-12.8.5.5-py3-none-win_amd64.whl".into(),
             size: 567_543_364,
             sha256: "1e272895b82946b4db6f592d9080291fb60f78c9fe253a5c71ba5ebb74864c3e".into(),
-        },
-        WheelSpec {
-            name: "cudart".into(),
-            url: "https://files.pythonhosted.org/packages/30/a5/a515b7600ad361ea14bfa13fb4d6687abf500adc270f19e89849c0590492/nvidia_cuda_runtime_cu12-12.8.90-py3-none-win_amd64.whl".into(),
-            size: 944_318,
-            sha256: "c0c6027f01505bfed6c3b21ec546f69c687689aad5f1a377554bc6ca4aa993a8".into(),
         },
     ]
 }

@@ -82,6 +82,7 @@ if ($rc) { throw "frontend build failed" }
 # 2. Sidecar + CLI (STUDIO_WHISPER_TOOLS honoured exactly like build-installer.ps1)
 Push-Location $root
 $features = @()
+$gpuDll = $null
 if ($env:STUDIO_WHISPER_TOOLS) {
     $env:PATH = "$env:STUDIO_WHISPER_TOOLS\Scripts;$env:PATH"
     $env:LIBCLANG_PATH = "$env:STUDIO_WHISPER_TOOLS\Lib\site-packages\clang\native"
@@ -102,6 +103,10 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
         $env:PATH = "$cuda\bin;$env:PATH"
         if (-not $env:CUDAARCHS) { $env:CUDAARCHS = "50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real" }
         $features = @("--features", "studio-server/cuda")
+        # The sidecar imports cudart at process start, so it ships beside the exe
+        # (crates/studio-server/build.rs). Without it the GPU build cannot start at all.
+        $gpuDll = "$cuda\bin\cudart64_12.dll"
+        if (-not (Test-Path $gpuDll)) { throw "CUDA build needs $gpuDll to bundle beside the sidecar" }
         Write-Host "Dictation: building with whisper.cpp + CUDA ($env:CUDAARCHS)"
     } else {
         $features = @("--features", "studio-server/whisper")
@@ -117,6 +122,8 @@ if ($rc) { Pop-Location; throw "sidecar build failed" }
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null
 Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binaries/plexar-studio-rust-server-$triple.exe" -Force
 Copy-Item "$root/target/release/plexar-studio-cli.exe" "$root/app/binaries/plexar-studio-cli-$triple.exe" -Force
+Remove-Item "$root/app/binaries/cudart64_12.dll" -ErrorAction SilentlyContinue
+if ($gpuDll) { Copy-Item $gpuDll "$root/app/binaries/cudart64_12.dll" -Force }
 Pop-Location
 
 $bundleDir = "$root/target/release/bundle/nsis"
@@ -137,7 +144,14 @@ try {
     $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
     Push-Location "$root/app"
     try {
-        & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis; $rc = $LASTEXITCODE
+        $extra = @()
+        if ($gpuDll) {
+            # A FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
+            $gpuConf = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-release-gpu.json"
+            [System.IO.File]::WriteAllText($gpuConf, '{"bundle":{"resources":{"binaries/cudart64_12.dll":"cudart64_12.dll"}}}')
+            $extra = @("--config", $gpuConf)
+        }
+        & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis @extra; $rc = $LASTEXITCODE
     } finally {
         Pop-Location
     }

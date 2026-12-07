@@ -433,10 +433,11 @@ fn pinned_catalogue() {
         assert_eq!(m.files[0].sha256.len(), 64);
     }
     let gpu = default_gpu_runtime();
-    // cuBLAS matching the toolkit whisper.cpp is compiled against, plus the CUDA
-    // runtime. NOT cuDNN: that belonged to the Python engine and nothing loads it here.
-    assert_eq!(gpu.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["cublas", "cudart"]);
-    assert_eq!(gpu.iter().map(|w| w.size).sum::<u64>(), 567_543_364 + 944_318);
+    // cuBLAS matching the toolkit whisper.cpp is compiled against. NOT cuDNN (the
+    // Python engine's) and NOT cudart: the sidecar imports that at process start, so
+    // it is bundled beside the exe; a download cannot arrive before `main`.
+    assert_eq!(gpu.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["cublas"]);
+    assert_eq!(gpu.iter().map(|w| w.size).sum::<u64>(), 567_543_364);
     assert!(gpu.iter().all(|w| w.url.contains("cu12-12.8")), "pinned to the 12.8 toolkit");
     assert!(gpu.iter().all(|w| w.url.starts_with("https://") && w.sha256.len() == 64));
     let real = Downloads::new(Path::new("."));
@@ -826,7 +827,7 @@ async fn switching_cards_loads_the_other_card() {
 }
 
 /// A GPU runtime folder written by an older build (different wheels) must read as
-/// ABSENT, not ready: it holds libraries this engine never loads and lacks cudart.
+/// ABSENT, not ready: it holds libraries this engine never loads.
 #[test]
 fn a_runtime_folder_from_another_wheel_set_is_not_ready() {
     use super::download::{default_gpu_runtime, gpu_marker, Downloads, COMPLETE};
