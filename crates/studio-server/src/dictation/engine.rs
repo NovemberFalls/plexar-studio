@@ -42,6 +42,12 @@ pub trait Backend: Send + Sync {
     fn build_model(&self, weights: &Path, device: &str, compute: &str) -> Result<Box<dyn Model>, String>;
     /// NVIDIA devices the driver reports (0 when there is no driver).
     fn cuda_count(&self) -> usize;
+    /// Whether this build can run on the GPU at all. When false, every device
+    /// setting runs on the CPU: a "gpu" setting saved by a GPU build (or the 2.x
+    /// app) must not make every dictation fail.
+    fn gpu_compiled(&self) -> bool {
+        true
+    }
     /// Compute types tried in order on the GPU.
     fn gpu_compute_types(&self) -> Vec<&'static str> {
         vec!["float16", "int8_float32", "float32"]
@@ -249,6 +255,10 @@ pub mod whisper {
 
         fn cuda_count(&self) -> usize {
             super::nvidia_device_count()
+        }
+
+        fn gpu_compiled(&self) -> bool {
+            cfg!(feature = "cuda")
         }
 
         fn gpu_compute_types(&self) -> Vec<&'static str> {

@@ -508,6 +508,7 @@ struct FakeState {
     iter_fail_gpu: AtomicBool,
     iter_fail_all: AtomicBool,
     unavailable: AtomicBool,
+    no_gpu_build: AtomicBool,
     preflight: Mutex<Option<String>>,
     preflighted: Mutex<Vec<String>>,
     /// (sample count, language, vocabulary) per transcribe call.
@@ -545,6 +546,9 @@ impl Backend for FakeBackend {
     }
     fn cuda_count(&self) -> usize {
         self.0.cuda_count.load(Ordering::SeqCst)
+    }
+    fn gpu_compiled(&self) -> bool {
+        !self.0.no_gpu_build.load(Ordering::SeqCst)
     }
     fn preflight_cuda(&self, folder: &Path) -> Option<String> {
         self.0.preflighted.lock().unwrap().push(folder.to_string_lossy().into_owned());
@@ -789,6 +793,18 @@ async fn gpu_device_does_not_fall_back() {
     assert_eq!((s, j["reason"].as_str()), (500, Some("gpu_failed")));
     assert!(j["error"].as_str().unwrap().contains("cublas"));
     assert!(r.built_devices().iter().all(|d| d == "cuda"));
+}
+
+#[tokio::test]
+async fn gpu_setting_on_a_build_without_gpu_runs_on_cpu() {
+    let r = rig();
+    r.set("device", json!("gpu"));
+    r.cuda(Some("/fake/cuda"));
+    r.st.no_gpu_build.store(true, Ordering::SeqCst);
+    let (s, j) = r.post(pcm1()).await;
+    assert_eq!(s, 200, "{j}");
+    assert_eq!(j["device"], "cpu");
+    assert!(r.built_devices().iter().all(|d| d == "cpu"));
 }
 
 #[tokio::test]

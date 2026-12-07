@@ -165,6 +165,9 @@ impl Worker {
 
     /// Return the device in use for the wanted settings, loading if needed.
     fn ensure_model(&mut self, model_id: &str, device_setting: &str) -> Result<String, RunErr> {
+        // A build without GPU support runs every setting on the CPU (2026-12-06:
+        // a saved "gpu" setting made every dictation fail on the CPU-only 3.0.0 build).
+        let device_setting = if self.backend.gpu_compiled() { device_setting } else { "cpu" };
         let key = (model_id.to_string(), device_setting.to_string(), gpu_sig(self.dl.as_ref(), device_setting));
         if self.model.is_some() && self.loaded_key.as_ref() == Some(&key) {
             let dev = self.shared.lock().unwrap().loaded.as_ref().map(|l| l.device.clone()).unwrap_or_default();
