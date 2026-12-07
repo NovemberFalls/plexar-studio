@@ -34,7 +34,7 @@ fn main() {
     match verdict.state {
         instance_guard::PortState::Free => {}
         instance_guard::PortState::Healthy => std::process::exit(instance_guard::ATTACH_EXIT_CODE),
-        instance_guard::PortState::Foreign | instance_guard::PortState::Hung => {
+        instance_guard::PortState::Foreign | instance_guard::PortState::Hung | instance_guard::PortState::Stale => {
             tracing::error!("cannot bind port {port}: {}", verdict.detail);
             std::process::exit(1);
         }

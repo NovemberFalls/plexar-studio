@@ -8,6 +8,8 @@ struct Fake {
     listeners: RefCell<Vec<Listener>>,
     names: Vec<(u32, &'static str)>,
     probe_ok: bool,
+    /// The app version the holder reports. None = "the same as ours".
+    version: RefCell<Option<&'static str>>,
     clock: Cell<Instant>,
     killed: RefCell<Vec<u32>>,
     table_error: bool,
@@ -20,6 +22,7 @@ impl Fake {
             listeners: RefCell::new(listeners),
             names: holder.into_iter().collect(),
             probe_ok,
+            version: RefCell::new(None),
             clock: Cell::new(Instant::now()),
             killed: RefCell::new(vec![]),
             table_error: false,
@@ -35,6 +38,13 @@ impl PortEnv for Fake {
         self.names.iter().find(|(p, _)| *p == pid).map(|(_, n)| n.to_string())
     }
     fn probe(&self, _port: u16) -> bool { self.probe_ok }
+    fn probe_app_version(&self, port: u16) -> Option<String> {
+        match (*self.version.borrow(), self.probe(port)) {
+            (Some(v), _) => Some(v.to_string()),
+            (None, true) => Some(studio_server::routes::APP_VERSION.to_string()),
+            (None, false) => None,
+        }
+    }
     fn now(&self) -> Instant { self.clock.get() }
     fn sleep(&self, d: Duration) { self.clock.set(self.clock.get() + d) }
     fn terminate(&self, pid: u32) -> TerminateOutcome {
@@ -144,4 +154,38 @@ fn sidecar_names_never_include_the_python_sidecar() {
         assert!(!l.starts_with("plexar-studio-server"), "{n}");
     }
     assert!(!studio_server::instance_guard::SIDECAR_NAMES.contains(&"plexar-studio-server.exe"));
+}
+
+/// A sidecar of OURS answering with another version is a leftover install, not
+/// something to attach to: it is terminated and the port comes back free.
+#[test]
+fn a_different_version_on_the_port_is_stale_and_is_replaced() {
+    let f = Fake::new(Some((4242, "plexar-studio-rust-server.exe")), true);
+    *f.version.borrow_mut() = Some("0.1.0");
+    let v = inspect_port(&f, "127.0.0.1", 8520);
+    assert_eq!(v.state, PortState::Stale, "{}", v.detail);
+    assert!(v.detail.contains("0.1.0"), "{}", v.detail);
+
+    let v = resolve_port(&f, "127.0.0.1", 8520);
+    assert_eq!(v.state, PortState::Free, "the SECOND inspection is returned");
+    assert_eq!(*f.killed.borrow(), vec![4242]);
+}
+
+/// Our OWN version attaches, exactly as before.
+#[test]
+fn our_own_version_still_attaches() {
+    let f = Fake::new(Some((99, "plexar-studio-rust-server.exe")), true);
+    *f.version.borrow_mut() = Some(studio_server::routes::APP_VERSION);
+    assert_eq!(resolve_port(&f, "127.0.0.1", 8520).state, PortState::Healthy);
+    assert!(f.killed.borrow().is_empty(), "a sidecar on our version is never killed");
+}
+
+/// THE INVARIANT: a foreign process is never terminated, whatever version it claims.
+#[test]
+fn a_foreign_holder_claiming_another_version_is_never_killed() {
+    let f = Fake::new(Some((77, "python.exe")), true);
+    *f.version.borrow_mut() = Some("0.1.0");
+    let v = resolve_port(&f, "127.0.0.1", 8520);
+    assert_eq!(v.state, PortState::Foreign);
+    assert!(f.killed.borrow().is_empty(), "foreign holders are never terminated");
 }

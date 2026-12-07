@@ -4,6 +4,12 @@
 //! * `Free`    - nobody listens; bind.
 //! * `Healthy` - one of OUR sidecars serves the port and answers
 //!   `GET /api/version`; exit `ATTACH_EXIT_CODE` (3) so the window attaches.
+//! * `Stale`   - one of OUR sidecars serves the port but answers with a
+//!   DIFFERENT app version: it is a leftover from another install or from the
+//!   version we just replaced. Terminate it, then re-inspect, so the window is
+//!   never left talking to code the user did not install (2026-12-06: a 0.1.0
+//!   sidecar kept serving 8520 and a 3.0.1 window attached to it, so a fix the
+//!   user had installed was not the code that ran).
 //! * `Hung`    - one of OUR sidecars holds the port and has been silent for
 //!   `HUNG_AFTER`; terminate it, then re-inspect.
 //! * `Foreign` - anyone else, or an unidentifiable holder. Never touched.
@@ -35,6 +41,7 @@ pub const SIDECAR_NAMES: [&str; 4] = [
 pub enum PortState {
     Free,
     Healthy,
+    Stale,
     Hung,
     Foreign,
 }
@@ -65,6 +72,12 @@ pub trait PortEnv {
     fn listeners(&self) -> Result<Vec<Listener>, String>;
     fn process_name(&self, pid: u32) -> Option<String>;
     fn probe(&self, port: u16) -> bool;
+    /// The `app` version the holder reports, or None when it does not answer.
+    /// The default answers with OUR version whenever `probe` is true, so an
+    /// environment that does not model versions never looks stale.
+    fn probe_app_version(&self, port: u16) -> Option<String> {
+        self.probe(port).then(|| crate::routes::APP_VERSION.to_string())
+    }
     fn now(&self) -> Instant;
     fn sleep(&self, d: Duration);
     fn terminate(&self, pid: u32) -> TerminateOutcome;
@@ -141,11 +154,22 @@ pub fn inspect_port(env: &dyn PortEnv, host: &str, port: u16) -> PortVerdict {
     let mut attempts = 0u32;
     loop {
         attempts += 1;
-        if env.probe(port) {
+        if let Some(version) = env.probe_app_version(port) {
+            if version == crate::routes::APP_VERSION {
+                return PortVerdict {
+                    state: PortState::Healthy,
+                    pid: Some(pid),
+                    detail: format!("{name} (PID {pid}) is serving port {port} and answered GET /api/version."),
+                    name: Some(name),
+                };
+            }
             return PortVerdict {
-                state: PortState::Healthy,
+                state: PortState::Stale,
                 pid: Some(pid),
-                detail: format!("{name} (PID {pid}) is serving port {port} and answered GET /api/version."),
+                detail: format!(
+                    "{name} (PID {pid}) is serving port {port} but reports version {version}, not {}.",
+                    crate::routes::APP_VERSION
+                ),
                 name: Some(name),
             };
         }
@@ -178,10 +202,10 @@ pub fn resolve_port(env: &dyn PortEnv, host: &str, port: u16) -> PortVerdict {
             tracing::error!("Port {port} is held by {:?} (PID {:?}), which is not a Plexar Studio Rust sidecar; refusing to touch it", verdict.name, verdict.pid);
             return verdict;
         }
-        PortState::Hung => {}
+        PortState::Stale | PortState::Hung => {}
     }
 
-    tracing::error!("Port {port} is held by a hung Plexar Studio Rust sidecar: {}", verdict.detail);
+    tracing::error!("Port {port} is held by a sidecar we must replace: {}", verdict.detail);
 
     // THE KILL GATE, as a real branch (not a debug_assert, which release strips).
     let name_ok = verdict.name.as_deref().is_some_and(is_sidecar_name);
@@ -191,9 +215,9 @@ pub fn resolve_port(env: &dyn PortEnv, host: &str, port: u16) -> PortVerdict {
     };
 
     match env.terminate(pid) {
-        TerminateOutcome::Terminated => tracing::info!("Terminated hung sidecar {:?} (PID {pid})", verdict.name),
-        TerminateOutcome::AlreadyGone => tracing::info!("Hung sidecar (PID {pid}) had already exited"),
-        TerminateOutcome::Failed(e) => tracing::error!("Could not terminate hung sidecar PID {pid}: {e}"),
+        TerminateOutcome::Terminated => tracing::info!("Terminated {:?} sidecar {:?} (PID {pid})", verdict.state, verdict.name),
+        TerminateOutcome::AlreadyGone => tracing::info!("Sidecar (PID {pid}) had already exited"),
+        TerminateOutcome::Failed(e) => tracing::error!("Could not terminate sidecar PID {pid}: {e}"),
     }
 
     let fin = inspect_port(env, host, port);
@@ -234,6 +258,10 @@ impl PortEnv for SystemPortEnv {
     }
 
     fn probe(&self, port: u16) -> bool {
+        probe_version(port).is_some()
+    }
+
+    fn probe_app_version(&self, port: u16) -> Option<String> {
         probe_version(port)
     }
 
@@ -266,24 +294,32 @@ impl PortEnv for SystemPortEnv {
     }
 }
 
-/// True when `GET http://127.0.0.1:{port}/api/version` answers 200 with a JSON
-/// object carrying an "app" key. No Origin is sent (same-origin shape).
-pub fn probe_version(port: u16) -> bool {
+/// The `app` version from `GET http://127.0.0.1:{port}/api/version` when it
+/// answers 200 with a JSON object carrying an "app" key, else None. No Origin
+/// is sent (same-origin shape).
+pub fn probe_version(port: u16) -> Option<String> {
     use std::io::{Read, Write};
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) else { return false };
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) else { return None };
     let _ = s.set_read_timeout(Some(PROBE_TIMEOUT));
     let _ = s.set_write_timeout(Some(PROBE_TIMEOUT));
     let req = format!("GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if s.write_all(req.as_bytes()).is_err() {
-        return false;
+        return None;
     }
     let mut buf = Vec::new();
     let _ = s.take(65536).read_to_end(&mut buf);
     let text = String::from_utf8_lossy(&buf);
     if !text.starts_with("HTTP/1.1 200") {
-        return false;
+        return None;
     }
-    let Some(body) = text.split_once("\r\n\r\n").map(|(_, b)| b) else { return false };
-    matches!(serde_json::from_str::<serde_json::Value>(body.trim()), Ok(serde_json::Value::Object(m)) if m.contains_key("app"))
+    let body = text.split_once("\r\n\r\n").map(|(_, b)| b)?;
+    match serde_json::from_str::<serde_json::Value>(body.trim()) {
+        // A sidecar that answers without a readable "app" string is still one of
+        // ours and still alive; treat it as our own version, never as stale.
+        Ok(serde_json::Value::Object(m)) if m.contains_key("app") => {
+            Some(m.get("app").and_then(serde_json::Value::as_str).unwrap_or(crate::routes::APP_VERSION).to_string())
+        }
+        _ => None,
+    }
 }
