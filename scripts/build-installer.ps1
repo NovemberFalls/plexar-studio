@@ -35,9 +35,17 @@ Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binari
 Copy-Item "$root/target/release/plexar-studio-cli.exe" "$root/app/binaries/plexar-studio-cli-$triple.exe" -Force
 Pop-Location
 Push-Location "$root/app"
-# No TAURI_SIGNING_PRIVATE_KEY: the bundle is unsigned (no updater artifacts).
+# No TAURI_SIGNING_PRIVATE_KEY: the bundle is unsigned. tauri.conf.json carries the
+# updater PUBLIC key, and a public key with no private key is a hard error at the END
+# of the bundle step (the installer is already written, then the run fails). So turn
+# the updater artifacts OFF for a local build; only scripts/release.ps1 signs.
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
-& "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis; if ($LASTEXITCODE) { throw "tauri build failed" }
+# Passed as a FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
+$noUpdater = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-local-build.json"
+'{"bundle":{"createUpdaterArtifacts":false}}' | Out-File -FilePath $noUpdater -Encoding utf8 -NoNewline
+& "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis --config $noUpdater
+if ($LASTEXITCODE) { Remove-Item $noUpdater -ErrorAction SilentlyContinue; throw "tauri build failed" }
+Remove-Item $noUpdater -ErrorAction SilentlyContinue
 Pop-Location
 $setup = Get-ChildItem "$root/target/release/bundle/nsis/*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Copy-Item $setup.FullName "$env:USERPROFILE/Downloads/" -Force
