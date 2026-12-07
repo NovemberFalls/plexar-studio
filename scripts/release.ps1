@@ -115,8 +115,33 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
 } else {
     Write-Host "Dictation: cmake/libclang not found; the sidecar will report dictation unavailable"
 }
+# whisper-rs-sys compiles the CUDA kernels, and its build script does NOT declare
+# CUDAARCHS as an input: cargo therefore REUSES a cached build compiled for whatever
+# cards the last build targeted. 2026-12-07: a release built this way carried sm_61
+# and sm_86 only (the two cards in the build machine) while the log happily printed
+# the full list. Force the rebuild, then PROVE what landed in the binary.
+if ($features -contains "studio-server/cuda") {
+    cargo clean -p whisper-rs-sys 2>$null
+}
 cargo build --release -p studio-server -p studio-cli @features; $rc = $LASTEXITCODE
 if ($rc) { Pop-Location; throw "sidecar build failed" }
+if ($features -contains "studio-server/cuda") {
+    $cuobjdump = "$cuda\bin\cuobjdump.exe"
+    if (-not (Test-Path $cuobjdump)) { Pop-Location; throw "cannot verify GPU architectures: $cuobjdump is missing" }
+    $exe = "$root/target/release/plexar-studio-rust-server.exe"
+    $real = @(& $cuobjdump --list-elf $exe 2>$null | ForEach-Object { if ($_ -match 'sm_(\d+)') { $matches[1] } } | Sort-Object -Unique)
+    $ptx  = @(& $cuobjdump --list-ptx $exe 2>$null | ForEach-Object { if ($_ -match 'compute_(\d+)') { $matches[1] } } | Sort-Object -Unique)
+    $missing = @()
+    foreach ($a in ($env:CUDAARCHS -split ';')) {
+        if (-not $a) { continue }
+        $n = ($a -split '-')[0]
+        $kind = if ($a -match '-virtual$') { 'virtual' } else { 'real' }
+        $have = if ($kind -eq 'virtual') { $ptx -contains $n } else { $real -contains $n }
+        if (-not $have) { $missing += "$a (no $kind entry for $n)" }
+    }
+    Write-Host "GPU architectures in the sidecar: real=$($real -join ',') virtual=$($ptx -join ',')"
+    if ($missing.Count) { Pop-Location; throw "the sidecar is missing GPU architectures it was asked for: $($missing -join '; ')" }
+}
 
 # 3. externalBin sidecars
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null
