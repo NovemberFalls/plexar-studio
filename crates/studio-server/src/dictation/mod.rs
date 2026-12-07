@@ -464,7 +464,9 @@ impl DictationApi {
                 "language": cfg.get("language").and_then(Value::as_str).unwrap_or("en"),
             },
             "models": models,
-            "gpu": {"detected": s.gpu_detected, "error": s.gpu_error, "runtime": runtime},
+            // "supported" is about the BUILD, not the machine: a build without CUDA runs
+            // every device setting on the processor, so the page must not offer the GPU.
+            "gpu": {"detected": s.gpu_detected, "error": s.gpu_error, "runtime": runtime, "supported": self.backend.gpu_compiled()},
             "loaded": loaded,
             "last": s.last.clone(),
             "ready": enabled && available && selected_ready,

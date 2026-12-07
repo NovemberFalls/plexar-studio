@@ -157,6 +157,25 @@ describe("DictationSettings settings paths", () => {
 });
 
 describe("DictationSettings GPU card", () => {
+  it("a build without GPU support says so and makes the GPU choice unselectable", async () => {
+    body = statusBody({
+      gpu: {
+        detected: true,
+        error: null,
+        supported: false,
+        runtime: { state: "ready", done_bytes: 1073741824, total_bytes: 1073741824, error: null, size_bytes: 1073741824 },
+      },
+    });
+    renderPage();
+    expect(await screen.findByTestId("dictation-gpu-line")).toHaveTextContent(
+      "This build runs dictation on the processor; it has no GPU support.",
+    );
+    const gpu = screen.getByRole("option", { name: "GPU (not in this build)" }) as HTMLOptionElement;
+    expect(gpu.disabled).toBe(true);
+    // The runtime download is for an engine this build cannot use: never offered.
+    expect(screen.queryByTestId("dictation-gpu-runtime")).toBeNull();
+  });
+
   it("shows not checked yet, the runtime row and a verbatim gpu.error and last line", async () => {
     body = statusBody({
       gpu: {

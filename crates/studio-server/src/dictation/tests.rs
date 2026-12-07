@@ -796,6 +796,16 @@ async fn gpu_device_does_not_fall_back() {
 }
 
 #[tokio::test]
+async fn status_reports_whether_the_build_has_gpu_support() {
+    let r = rig();
+    let j = r.status().await;
+    assert_eq!(j["gpu"]["supported"], true);
+    r.st.no_gpu_build.store(true, Ordering::SeqCst);
+    let j = r.status().await;
+    assert_eq!(j["gpu"]["supported"], false);
+}
+
+#[tokio::test]
 async fn gpu_setting_on_a_build_without_gpu_runs_on_cpu() {
     let r = rig();
     r.set("device", json!("gpu"));

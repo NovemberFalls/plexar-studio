@@ -47,7 +47,7 @@ interface ModelTarget extends TargetEntry {
 interface DictationStatus {
   engine?: { available?: boolean; error?: string | null };
   models?: ModelTarget[];
-  gpu?: { detected?: boolean | null; error?: string | null; runtime?: TargetEntry };
+  gpu?: { detected?: boolean | null; error?: string | null; runtime?: TargetEntry; supported?: boolean };
   last?: { audio_seconds?: number; seconds?: number; device?: string | null } | null;
   [extra: string]: unknown;
 }
@@ -408,8 +408,13 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
   const engineMissing = status?.engine && status.engine.available === false;
 
   const detected = status?.gpu?.detected;
-  const gpuLine =
-    detected === true
+  // A control that cannot be honoured is a lie: a build without GPU support runs
+  // every setting on the processor, so the GPU choice is shown unselectable with
+  // the reason rather than silently ignored.
+  const gpuSupported = status?.gpu?.supported !== false;
+  const gpuLine = !gpuSupported
+    ? "This build runs dictation on the processor; it has no GPU support."
+    : detected === true
       ? "An NVIDIA GPU was detected."
       : detected === false
         ? "No NVIDIA GPU was detected."
@@ -553,8 +558,8 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
                   style={fieldStyle(PATHS.device)}
                 >
                   {DEVICES.map((d) => (
-                    <option key={d.key} value={d.key}>
-                      {d.label}
+                    <option key={d.key} value={d.key} disabled={d.key === "gpu" && !gpuSupported}>
+                      {d.key === "gpu" && !gpuSupported ? "GPU (not in this build)" : d.label}
                     </option>
                   ))}
                 </select>
@@ -563,7 +568,7 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
                 </span>
               </div>
 
-              {runtime && (
+              {runtime && gpuSupported && (
                 <div
                   data-testid="dictation-gpu-runtime"
                   style={{
