@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.4] - 2026-12-07
+
+Dictation runs on the GPU. In 3.0.0 it never could: the GPU backend was not compiled in, so
+every device setting fell back to the processor. Measured on one machine, 103 seconds of
+speech with the same model: 843.6 s on the processor, 12.2 s on a GTX 1070, 4.4 s on an
+RTX 3090.
+
+### Added
+- **GPU dictation.** The sidecar now ships with the CUDA backend compiled in, for NVIDIA cards
+  from the GTX 10 series (Pascal) through the RTX 40 series (Ada); newer cards are compiled on
+  first use by the driver. CUDA 12.8 is used deliberately, because CUDA 13 drops Pascal.
+- **Choose which card** in Settings > Dictation. Each NVIDIA card is listed by its own name;
+  Auto still picks for you.
+- A device that this build cannot use is shown as not selectable, with the reason, instead of
+  being offered and then failing.
+
+### Fixed
+- **The installer and uninstaller now stop this installation's sidecar first.** The sidecar
+  outlives the window on purpose, so an upgrade could not replace its executable and an
+  uninstall left it running and still holding port 8520. Only processes inside the
+  installation folder are stopped; another copy of Studio elsewhere is never touched.
+- **The GPU runtime download fetched the wrong libraries.** It carried 565 MB of cuDNN that
+  nothing loads and omitted the CUDA runtime that is required. It is now cuBLAS 12.8 only
+  (541 MB), and the CUDA runtime ships inside the installer. An existing runtime folder from
+  an older version correctly reads as absent, so it is fetched again.
+- **A sidecar left over from a different version of Studio is replaced, not attached to.**
+  Starting a new version while an old sidecar held the port meant the new window talked to the
+  old server, so fixes appeared to have no effect.
+
 ## [3.0.0] - 2026-12-06
 
 Plexar Studio is rewritten in Rust and TypeScript. It has the same features and the same wire
