@@ -96,8 +96,14 @@ if ($env:STUDIO_WHISPER_TOOLS) {
 # The GPU backend is COMPILED, not downloaded: without the CUDA toolkit on this
 # machine the build is processor-only, and dictation is ~190x slower (measured
 # 2026-12-06: 103 s of speech took 843 s on a Ryzen 5950X and 4.4 s on an RTX 3090).
-# CUDAARCHS pins the card generations: 61 is Pascal (GTX 10xx), the oldest CUDA 12
-# can target, through 89 (RTX 40xx); -virtual entries let newer cards run by JIT.
+# CUDAARCHS pins the card generations. Each entry is a FULL copy of the kernels, so
+# the list is a size/speed trade: four entries is ~60 MB of installer, ggml's own
+# default of seven is ~107 MB (measured 2026-12-07).
+#   61-virtual  Pascal (GTX 10xx) and, by JIT, Turing/Volta
+#   80-virtual  Ampere and, by JIT, anything newer including Blackwell (RTX 50xx)
+#   86-real     RTX 30xx, compiled in
+#   89-real     RTX 40xx, compiled in
+# Cards older than Pascal still run, from the 61 PTX, a little slower.
 $cuda = $env:CUDA_PATH_V12_8
 if (-not $cuda -and (Test-Path "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8")) {
     $cuda = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
@@ -107,7 +113,7 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
         $env:CUDA_PATH = $cuda
         $env:CUDA_PATH_V12_8 = $cuda
         $env:PATH = "$cuda\bin;$env:PATH"
-        if (-not $env:CUDAARCHS) { $env:CUDAARCHS = "50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real" }
+        if (-not $env:CUDAARCHS) { $env:CUDAARCHS = "61-virtual;80-virtual;86-real;89-real" }
         $features = @("--features", "studio-server/cuda")
         # The sidecar imports cudart at process start, so it ships beside the exe
         # (crates/studio-server/build.rs). Without it the GPU build cannot start at all.
