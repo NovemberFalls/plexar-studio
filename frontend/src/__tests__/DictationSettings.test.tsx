@@ -157,6 +157,32 @@ describe("DictationSettings settings paths", () => {
 });
 
 describe("DictationSettings GPU card", () => {
+  it("lists each card by name when the machine has more than one", async () => {
+    body = statusBody({
+      gpu: {
+        detected: true,
+        error: null,
+        supported: true,
+        devices: [
+          { index: 0, name: "NVIDIA GeForce RTX 3090" },
+          { index: 1, name: "NVIDIA GeForce GTX 1070" },
+        ],
+        runtime: { state: "ready", done_bytes: 1, total_bytes: 1, error: null, size_bytes: 1 },
+      },
+    });
+    const { setField } = renderPage();
+    const select = (await screen.findByTestId("dictation-device")) as HTMLSelectElement;
+    const options = Array.from(select.options).map((o) => [o.value, o.text]);
+    expect(options).toEqual([
+      ["auto", "Auto"],
+      ["gpu:0", "NVIDIA GeForce RTX 3090"],
+      ["gpu:1", "NVIDIA GeForce GTX 1070"],
+      ["cpu", "CPU"],
+    ]);
+    fireEvent.change(select, { target: { value: "gpu:1" } });
+    expect(setField).toHaveBeenCalledWith("dictation.device", "gpu:1");
+  });
+
   it("a build without GPU support says so and makes the GPU choice unselectable", async () => {
     body = statusBody({
       gpu: {

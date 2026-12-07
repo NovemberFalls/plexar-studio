@@ -161,3 +161,12 @@ fn config_json_holds_secrets_separately() {
     assert_eq!(st.read_config()["openrouter_api_key"], "sk-secret");
     assert!(!st.read().to_string().contains("sk-secret"));
 }
+
+/// A machine with two cards saves "gpu:1"; a word that is not a card is still refused.
+#[test]
+fn dictation_device_takes_a_named_card() {
+    assert!(studio_server::settings::validate(&serde_json::json!({"dictation": {"device": "gpu:1"}})).is_ok());
+    assert!(studio_server::settings::validate(&serde_json::json!({"dictation": {"device": "gpu:"}})).is_err());
+    assert!(studio_server::settings::validate(&serde_json::json!({"dictation": {"device": "gpu:x"}})).is_err());
+    assert!(studio_server::settings::validate(&serde_json::json!({"dictation": {"device": "banana"}})).is_err());
+}

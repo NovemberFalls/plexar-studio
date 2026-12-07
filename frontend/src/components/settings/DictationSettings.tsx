@@ -47,7 +47,7 @@ interface ModelTarget extends TargetEntry {
 interface DictationStatus {
   engine?: { available?: boolean; error?: string | null };
   models?: ModelTarget[];
-  gpu?: { detected?: boolean | null; error?: string | null; runtime?: TargetEntry; supported?: boolean };
+  gpu?: { detected?: boolean | null; error?: string | null; runtime?: TargetEntry; supported?: boolean; devices?: { index: number; name: string }[] };
   last?: { audio_seconds?: number; seconds?: number; device?: string | null } | null;
   [extra: string]: unknown;
 }
@@ -66,12 +66,6 @@ const PATHS = {
 
 const VOCAB_MAX = 500;
 const POLL_MS = 1000;
-
-const DEVICES = [
-  { key: "auto", label: "Auto" },
-  { key: "gpu", label: "GPU" },
-  { key: "cpu", label: "CPU" },
-];
 
 const LANGUAGES = [
   { key: "en", label: "English" },
@@ -412,6 +406,18 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
   // every setting on the processor, so the GPU choice is shown unselectable with
   // the reason rather than silently ignored.
   const gpuSupported = status?.gpu?.supported !== false;
+  // One row per card the driver reports, so a two-card machine is not left guessing
+  // which one "GPU" meant. "Auto" still picks for you.
+  const cards = status?.gpu?.devices ?? [];
+  const deviceOptions = [
+    { key: "auto", label: "Auto" },
+    ...(cards.length > 1
+      ? cards.map((c) => ({ key: `gpu:${c.index}`, label: c.name }))
+      : [{ key: "gpu", label: cards[0]?.name ?? "GPU" }]),
+    { key: "cpu", label: "CPU" },
+  ];
+  // A device saved while another card was present must stay visible, not vanish.
+  const known = deviceOptions.some((d) => d.key === device);
   const gpuLine = !gpuSupported
     ? "This build runs dictation on the processor; it has no GPU support."
     : detected === true
@@ -557,11 +563,15 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
                   data-testid="dictation-device"
                   style={fieldStyle(PATHS.device)}
                 >
-                  {DEVICES.map((d) => (
-                    <option key={d.key} value={d.key} disabled={d.key === "gpu" && !gpuSupported}>
-                      {d.key === "gpu" && !gpuSupported ? "GPU (not in this build)" : d.label}
-                    </option>
-                  ))}
+                  {deviceOptions.map((d) => {
+                    const isGpu = d.key === "gpu" || d.key.startsWith("gpu:");
+                    return (
+                      <option key={d.key} value={d.key} disabled={isGpu && !gpuSupported}>
+                        {isGpu && !gpuSupported ? `${d.label} (not in this build)` : d.label}
+                      </option>
+                    );
+                  })}
+                  {!known && device ? <option value={device}>{device} (not available now)</option> : null}
                 </select>
                 <span data-testid="dictation-gpu-line" style={{ fontSize: 11, color: "var(--cc-muted)" }}>
                   {gpuLine}

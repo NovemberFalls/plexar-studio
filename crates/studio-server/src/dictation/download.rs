@@ -117,20 +117,27 @@ pub fn default_models() -> Vec<ModelSpec> {
     ]
 }
 
-/// Windows x64 only. Unchanged from the Python pins (the same two PyPI wheels).
+/// Windows x64 only: the NVIDIA libraries whisper.cpp's CUDA backend loads at run
+/// time, pinned to the toolkit this app is COMPILED against (12.8).
+///
+/// 2026-12-06: these were the Python app's pins, cuBLAS 12.4 and cuDNN 9.5, which
+/// belonged to its ctranslate2 engine. whisper.cpp needs neither of those: it needs
+/// cuBLAS matching its own toolkit, plus the CUDA runtime (`cudart64_12.dll`), which
+/// the old pair never carried. Downloading 565 MB of cuDNN that nothing loads, and
+/// omitting the one library that is required, is why the GPU path could not work.
 pub fn default_gpu_runtime() -> Vec<WheelSpec> {
     vec![
         WheelSpec {
             name: "cublas".into(),
-            url: "https://files.pythonhosted.org/packages/e2/2a/4f27ca96232e8b5269074a72e03b4e0d43aa68c9b965058b1684d07c6ff8/nvidia_cublas_cu12-12.4.5.8-py3-none-win_amd64.whl".into(),
-            size: 396_895_858,
-            sha256: "5a796786da89203a0657eda402bcdcec6180254a8ac22d72213abc42069522dc".into(),
+            url: "https://files.pythonhosted.org/packages/74/65/d9db5b0754559f6ed279c4a6cf1192dbf581f7d01e5d3d2882f577936049/nvidia_cublas_cu12-12.8.5.5-py3-none-win_amd64.whl".into(),
+            size: 567_543_364,
+            sha256: "1e272895b82946b4db6f592d9080291fb60f78c9fe253a5c71ba5ebb74864c3e".into(),
         },
         WheelSpec {
-            name: "cudnn".into(),
-            url: "https://files.pythonhosted.org/packages/b6/b2/3f60d15f037fa5419d9d7f788b100ef33ea913ae5315c87ca6d6fa606c35/nvidia_cudnn_cu12-9.5.1.17-py3-none-win_amd64.whl".into(),
-            size: 565_440_743,
-            sha256: "d7af0f8a4f3b4b9dbb3122f2ef553b45694ed9c384d5a75bab197b8eefb79ab8".into(),
+            name: "cudart".into(),
+            url: "https://files.pythonhosted.org/packages/30/a5/a515b7600ad361ea14bfa13fb4d6687abf500adc270f19e89849c0590492/nvidia_cuda_runtime_cu12-12.8.90-py3-none-win_amd64.whl".into(),
+            size: 944_318,
+            sha256: "c0c6027f01505bfed6c3b21ec546f69c687689aad5f1a377554bc6ca4aa993a8".into(),
         },
     ]
 }
@@ -539,7 +546,11 @@ impl Downloader for Downloads {
 
     fn cuda_dir(&self) -> Option<PathBuf> {
         let d = self.cuda_folder();
-        d.join(COMPLETE).is_file().then_some(d)
+        // The marker names the wheel set that wrote it. A folder left by an older
+        // build carries `.complete` for libraries this engine never loads and lacks
+        // ones it needs, so "ready" would be a lie: ask for the right set instead.
+        let marker = std::fs::read_to_string(d.join(COMPLETE)).ok()?;
+        (marker.trim() == gpu_marker(&self.gpu)).then_some(d)
     }
 
     fn gpu_runtime_bytes(&self) -> u64 {
@@ -784,6 +795,14 @@ fn run_gpu(ctx: &RunCtx, client: &mut dyn Http, job: &Job, tmp: &Path) -> Result
         job.done.store(base, Ordering::SeqCst);
         job.set_state("downloading");
     }
-    std::fs::write(final_dir.join(COMPLETE), "ok\n")?;
+    std::fs::write(final_dir.join(COMPLETE), format!("{}\n", gpu_marker(&ctx.gpu)))?;
     Ok(())
+}
+
+/// Which wheel set a downloaded GPU runtime folder holds. Changing a pin changes
+/// this, which is what makes an older folder count as absent rather than ready.
+pub fn gpu_marker(specs: &[WheelSpec]) -> String {
+    let mut parts: Vec<String> = specs.iter().map(|w| format!("{}:{}", w.name, &w.sha256[..16.min(w.sha256.len())])).collect();
+    parts.sort();
+    format!("gpu-runtime {}", parts.join(" "))
 }

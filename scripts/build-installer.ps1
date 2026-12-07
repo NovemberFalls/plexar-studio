@@ -23,9 +23,27 @@ if ($env:STUDIO_WHISPER_TOOLS) {
     $env:PATH = "$env:STUDIO_WHISPER_TOOLS\Scripts;$env:PATH"
     $env:LIBCLANG_PATH = "$env:STUDIO_WHISPER_TOOLS\Lib\site-packages\clang\native"
 }
+# The GPU backend is COMPILED, not downloaded: without the CUDA toolkit on this
+# machine the build is processor-only, and dictation is ~190x slower (measured
+# 2026-12-06: 103 s of speech took 843 s on a Ryzen 5950X and 4.4 s on an RTX 3090).
+# CUDAARCHS pins the card generations: 61 is Pascal (GTX 10xx), the oldest CUDA 12
+# can target, through 89 (RTX 40xx); -virtual entries let newer cards run by JIT.
+$cuda = $env:CUDA_PATH_V12_8
+if (-not $cuda -and (Test-Path "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8")) {
+    $cuda = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
+}
 if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -and (Test-Path "$env:LIBCLANG_PATH\libclang.dll")) {
-    $features = @("--features", "studio-server/whisper")
-    Write-Host "Dictation: building with whisper.cpp (CPU)"
+    if ($cuda -and (Test-Path "$cuda\bin\nvcc.exe")) {
+        $env:CUDA_PATH = $cuda
+        $env:CUDA_PATH_V12_8 = $cuda
+        $env:PATH = "$cuda\bin;$env:PATH"
+        if (-not $env:CUDAARCHS) { $env:CUDAARCHS = "50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real" }
+        $features = @("--features", "studio-server/cuda")
+        Write-Host "Dictation: building with whisper.cpp + CUDA ($env:CUDAARCHS)"
+    } else {
+        $features = @("--features", "studio-server/whisper")
+        Write-Host "Dictation: building with whisper.cpp (CPU only: no CUDA 12.8 toolkit found)"
+    }
 } else {
     Write-Host "Dictation: cmake/libclang not found; the sidecar will report dictation unavailable"
 }

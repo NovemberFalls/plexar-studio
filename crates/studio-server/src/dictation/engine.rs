@@ -38,10 +38,16 @@ pub trait Backend: Send + Sync {
     fn unavailable_error(&self) -> String {
         "The speech engine (whisper.cpp) is not available in this build.".to_string()
     }
-    /// `device` is `"cpu"` or `"cuda"`; `compute` is one of the types below.
+    /// `device` is `"cpu"`, `"cuda"` (the driver's first device) or `"cuda:<n>"`
+    /// for one named card; `compute` is one of the types below.
     fn build_model(&self, weights: &Path, device: &str, compute: &str) -> Result<Box<dyn Model>, String>;
     /// NVIDIA devices the driver reports (0 when there is no driver).
     fn cuda_count(&self) -> usize;
+    /// Each NVIDIA device's name, in driver order. Empty when there is no driver.
+    /// The index into this list is the index `build_model` takes as "cuda:<n>".
+    fn cuda_device_names(&self) -> Vec<String> {
+        (0..self.cuda_count()).map(|i| format!("GPU {i}")).collect()
+    }
     /// Whether this build can run on the GPU at all. When false, every device
     /// setting runs on the CPU: a "gpu" setting saved by a GPU build (or the 2.x
     /// app) must not make every dictation fail.
@@ -142,6 +148,47 @@ mod sys {
 
     /// Devices the NVIDIA driver reports, via the driver API (`nvcuda.dll`), so no
     /// CUDA toolkit is needed to ask. 0 when the driver is absent.
+    /// Each device's name, in driver order, via the same driver API.
+    pub fn nvidia_device_names() -> Vec<String> {
+        let name: Vec<u16> = "nvcuda.dll".encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: LoadLibrary/GetProcAddress of documented driver entry points; the
+        // name buffer is sized by us and NUL-terminated by the driver.
+        unsafe {
+            let h = LoadLibraryW(name.as_ptr());
+            if h == 0 {
+                return Vec::new();
+            }
+            let (init, get, get_name) = (
+                GetProcAddress(h, c"cuInit".as_ptr()),
+                GetProcAddress(h, c"cuDeviceGet".as_ptr()),
+                GetProcAddress(h, c"cuDeviceGetName".as_ptr()),
+            );
+            if init.is_null() || get.is_null() || get_name.is_null() {
+                return Vec::new();
+            }
+            let init: extern "system" fn(u32) -> i32 = std::mem::transmute(init);
+            let get: extern "system" fn(*mut i32, i32) -> i32 = std::mem::transmute(get);
+            let get_name: extern "system" fn(*mut u8, i32, i32) -> i32 = std::mem::transmute(get_name);
+            if init(0) != 0 {
+                return Vec::new();
+            }
+            let mut out = Vec::new();
+            for i in 0..nvidia_devices() as i32 {
+                let mut dev = 0i32;
+                if get(&mut dev, i) != 0 {
+                    break;
+                }
+                let mut buf = [0u8; 128];
+                if get_name(buf.as_mut_ptr(), buf.len() as i32 - 1, dev) != 0 {
+                    break;
+                }
+                let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+                out.push(String::from_utf8_lossy(&buf[..end]).into_owned());
+            }
+            out
+        }
+    }
+
     pub fn nvidia_devices() -> usize {
         let name: Vec<u16> = "nvcuda.dll".encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: standard LoadLibrary/GetProcAddress of two documented driver entry points.
@@ -176,6 +223,9 @@ mod sys {
         Ok(())
     }
     pub fn add_dir(_f: &Path) {}
+    pub fn nvidia_device_names() -> Vec<String> {
+        Vec::new()
+    }
     pub fn nvidia_devices() -> usize {
         0
     }
@@ -209,6 +259,10 @@ pub fn nvidia_device_count() -> usize {
     sys::nvidia_devices()
 }
 
+pub fn nvidia_device_names() -> Vec<String> {
+    sys::nvidia_device_names()
+}
+
 // ------------------------------------------------------------------ whisper.cpp
 
 #[cfg(feature = "whisper")]
@@ -237,12 +291,17 @@ pub mod whisper {
         }
 
         fn build_model(&self, weights: &Path, device: &str, _compute: &str) -> Result<Box<dyn Model>, String> {
-            let want_gpu = device == "cuda";
+            let want_gpu = device == "cuda" || device.starts_with("cuda:");
             if want_gpu && !cfg!(feature = "cuda") {
                 return Err("This build of Plexar Studio Rust has no GPU support compiled in.".to_string());
             }
             let mut params = WhisperContextParameters::default();
             params.use_gpu(want_gpu);
+            // "cuda:1" means the SECOND card the driver reports. A machine with two
+            // cards must not silently get whichever one happens to be index 0.
+            if let Some(index) = device.strip_prefix("cuda:").and_then(|n| n.parse::<i32>().ok()) {
+                params.gpu_device(index);
+            }
             let path = weights.to_str().ok_or_else(|| "model path is not valid UTF-8".to_string())?;
             let ctx = WhisperContext::new_with_params(path, params).map_err(|e| e.to_string())?;
             let threads = std::env::var("PLEXAR_WHISPER_THREADS")
@@ -255,6 +314,10 @@ pub mod whisper {
 
         fn cuda_count(&self) -> usize {
             super::nvidia_device_count()
+        }
+
+        fn cuda_device_names(&self) -> Vec<String> {
+            super::nvidia_device_names()
         }
 
         fn gpu_compiled(&self) -> bool {

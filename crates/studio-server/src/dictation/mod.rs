@@ -143,11 +143,15 @@ impl Worker {
         s.gpu_failed_sig = Some(sig);
     }
 
-    fn load_gpu(&mut self, path: &std::path::Path) -> Result<(Box<dyn Model>, &'static str, String), RunErr> {
+    fn load_gpu(&mut self, path: &std::path::Path, card: Option<usize>) -> Result<(Box<dyn Model>, &'static str, String), RunErr> {
         self.add_cuda_dlls();
+        let device = match card {
+            Some(n) => format!("cuda:{n}"),
+            None => "cuda".to_string(),
+        };
         let mut last_err = String::new();
         for compute in self.backend.gpu_compute_types() {
-            match self.backend.build_model(path, "cuda", compute) {
+            match self.backend.build_model(path, &device, compute) {
                 Ok(m) => return Ok((m, "gpu", compute.to_string())),
                 Err(e) => {
                     tracing::info!(target: "studio.dictation", "GPU load with {compute} failed: {e}");
@@ -168,7 +172,13 @@ impl Worker {
         // A build without GPU support runs every setting on the CPU (2026-12-06:
         // a saved "gpu" setting made every dictation fail on the CPU-only 3.0.0 build).
         let device_setting = if self.backend.gpu_compiled() { device_setting } else { "cpu" };
+        // "gpu:1" names the SECOND card the driver reports; plain "gpu" means the first.
+        let card = device_setting.strip_prefix("gpu:").and_then(|n| n.parse::<usize>().ok());
+        // The CARD is part of the cache key: "gpu:0" and "gpu:1" are different loads.
+        // Keying on the bare word "gpu" served the already-loaded card for both, so
+        // picking the other card silently did nothing.
         let key = (model_id.to_string(), device_setting.to_string(), gpu_sig(self.dl.as_ref(), device_setting));
+        let device_setting = if card.is_some() { "gpu" } else { device_setting };
         if self.model.is_some() && self.loaded_key.as_ref() == Some(&key) {
             let dev = self.shared.lock().unwrap().loaded.as_ref().map(|l| l.device.clone()).unwrap_or_default();
             return Ok(dev);
@@ -191,7 +201,7 @@ impl Worker {
                 if let Some(err) = self.preflight_once(&folder) {
                     return Err(RunErr::GpuFailed(err));
                 }
-                loaded = self.load_gpu(&path)?;
+                loaded = self.load_gpu(&path, card)?;
             } else {
                 // auto: no libraries means nothing went wrong, just no GPU use
                 let sig = gpu_sig(self.dl.as_ref(), "auto");
@@ -200,7 +210,7 @@ impl Worker {
                 if let (Some(folder), true, false) = (folder, count > 0, failed_before) {
                     let attempt = match self.preflight_once(&folder) {
                         Some(err) => Err(RunErr::GpuFailed(err)),
-                        None => self.load_gpu(&path),
+                        None => self.load_gpu(&path, card),
                     };
                     match attempt {
                         Ok(m) => {
@@ -466,7 +476,9 @@ impl DictationApi {
             "models": models,
             // "supported" is about the BUILD, not the machine: a build without CUDA runs
             // every device setting on the processor, so the page must not offer the GPU.
-            "gpu": {"detected": s.gpu_detected, "error": s.gpu_error, "runtime": runtime, "supported": self.backend.gpu_compiled()},
+            "gpu": {"detected": s.gpu_detected, "error": s.gpu_error, "runtime": runtime, "supported": self.backend.gpu_compiled(),
+                    "devices": self.backend.cuda_device_names().into_iter().enumerate()
+                        .map(|(i, name)| json!({"index": i, "name": name})).collect::<Vec<_>>()},
             "loaded": loaded,
             "last": s.last.clone(),
             "ready": enabled && available && selected_ready,

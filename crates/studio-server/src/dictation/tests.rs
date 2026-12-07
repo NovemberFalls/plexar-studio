@@ -433,8 +433,11 @@ fn pinned_catalogue() {
         assert_eq!(m.files[0].sha256.len(), 64);
     }
     let gpu = default_gpu_runtime();
-    assert_eq!(gpu.iter().map(|w| w.size).sum::<u64>(), 396_895_858 + 565_440_743);
-    assert_eq!(396_895_858u64 + 565_440_743, 962_336_601);
+    // cuBLAS matching the toolkit whisper.cpp is compiled against, plus the CUDA
+    // runtime. NOT cuDNN: that belonged to the Python engine and nothing loads it here.
+    assert_eq!(gpu.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["cublas", "cudart"]);
+    assert_eq!(gpu.iter().map(|w| w.size).sum::<u64>(), 567_543_364 + 944_318);
+    assert!(gpu.iter().all(|w| w.url.contains("cu12-12.8")), "pinned to the 12.8 toolkit");
     assert!(gpu.iter().all(|w| w.url.starts_with("https://") && w.sha256.len() == 64));
     let real = Downloads::new(Path::new("."));
     let cat = real.catalogue();
@@ -793,6 +796,61 @@ async fn gpu_device_does_not_fall_back() {
     assert_eq!((s, j["reason"].as_str()), (500, Some("gpu_failed")));
     assert!(j["error"].as_str().unwrap().contains("cublas"));
     assert!(r.built_devices().iter().all(|d| d == "cuda"));
+}
+
+#[tokio::test]
+async fn a_named_card_is_the_card_the_model_is_built_on() {
+    let r = rig();
+    r.set("device", json!("gpu:1"));
+    r.cuda(Some("/fake/cuda"));
+    r.st.cuda_count.store(2, Ordering::SeqCst);
+    let (s, j) = r.post(pcm1()).await;
+    assert_eq!(s, 200, "{j}");
+    assert_eq!(r.built_devices(), vec!["cuda:1".to_string()], "the second card, not whichever is index 0");
+}
+
+/// Switching cards must RELOAD: a cache keyed on the bare word "gpu" kept serving
+/// the card already loaded, so the choice looked applied and was not.
+#[tokio::test]
+async fn switching_cards_loads_the_other_card() {
+    let r = rig();
+    r.cuda(Some("/fake/cuda"));
+    r.st.cuda_count.store(2, Ordering::SeqCst);
+    r.set("device", json!("gpu:0"));
+    let (s, _j) = r.post(pcm1()).await;
+    assert_eq!(s, 200);
+    r.set("device", json!("gpu:1"));
+    let (s, _j) = r.post(pcm1()).await;
+    assert_eq!(s, 200);
+    assert_eq!(r.built_devices(), vec!["cuda:0".to_string(), "cuda:1".to_string()]);
+}
+
+/// A GPU runtime folder written by an older build (different wheels) must read as
+/// ABSENT, not ready: it holds libraries this engine never loads and lacks cudart.
+#[test]
+fn a_runtime_folder_from_another_wheel_set_is_not_ready() {
+    use super::download::{default_gpu_runtime, gpu_marker, Downloads, COMPLETE};
+    let t = tempfile::tempdir().unwrap();
+    // Downloads::new joins "dictation" itself, so the folder is <root>/dictation/cuda.
+    let cuda = t.path().join("dictation").join("cuda");
+    std::fs::create_dir_all(&cuda).unwrap();
+    let dl = Downloads::new(t.path());
+    std::fs::write(cuda.join(COMPLETE), "ok
+").unwrap();
+    assert!(dl.cuda_dir().is_none(), "the old marker must not count as ready");
+    std::fs::write(cuda.join(COMPLETE), format!("{}
+", gpu_marker(&default_gpu_runtime()))).unwrap();
+    assert!(dl.cuda_dir().is_some(), "this build's own marker is ready");
+}
+
+#[tokio::test]
+async fn status_lists_each_card_by_name() {
+    let r = rig();
+    r.st.cuda_count.store(2, Ordering::SeqCst);
+    let j = r.status().await;
+    assert_eq!(j["gpu"]["devices"][0]["index"], 0);
+    assert_eq!(j["gpu"]["devices"][1]["index"], 1);
+    assert_eq!(j["gpu"]["devices"].as_array().map(Vec::len), Some(2));
 }
 
 #[tokio::test]

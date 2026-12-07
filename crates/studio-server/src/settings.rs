@@ -157,7 +157,12 @@ fn validate_patch(patch: &Map<String, Value>, defaults: Option<&Map<String, Valu
                     continue;
                 }
                 if let Some((_, allowed)) = ENUM_VALUES.iter().find(|(k, _)| *k == dotted) {
-                    if !value.as_str().is_some_and(|s| allowed.contains(&s)) {
+                    // dictation.device also takes "gpu:<n>", one named card on a machine
+                    // with more than one. The index is checked when the model loads, not
+                    // here: cards come and go, and a saved choice must survive a reboot.
+                    let named_card = dotted == "dictation.device"
+                        && value.as_str().and_then(|s| s.strip_prefix("gpu:")).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+                    if !named_card && !value.as_str().is_some_and(|s| allowed.contains(&s)) {
                         return Err(format!("'{dotted}' must be one of {}", allowed.join(", ")));
                     }
                 }
