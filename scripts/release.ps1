@@ -163,24 +163,6 @@ if ($features -contains "studio-server/cuda") {
     Write-Host "GPU architectures in the sidecar: real=$($archs.real -join ',') virtual=$($archs.virtual -join ',')"
     if ($missing.Count) { Pop-Location; throw "the sidecar is missing GPU architectures it was asked for: $($missing -join '; ')" }
 }
-if ($features -contains "studio-server/cuda") {
-    $cuobjdump = "$cuda\bin\cuobjdump.exe"
-    if (-not (Test-Path $cuobjdump)) { Pop-Location; throw "cannot verify GPU architectures: $cuobjdump is missing" }
-    $exe = "$root/target/release/plexar-studio-rust-server.exe"
-    $real = @(& $cuobjdump --list-elf $exe 2>$null | ForEach-Object { if ($_ -match 'sm_(\d+)') { $matches[1] } } | Sort-Object -Unique)
-    $ptx  = @(& $cuobjdump --list-ptx $exe 2>$null | ForEach-Object { if ($_ -match 'compute_(\d+)') { $matches[1] } } | Sort-Object -Unique)
-    $missing = @()
-    foreach ($a in ($env:CUDAARCHS -split ';')) {
-        if (-not $a) { continue }
-        $n = ($a -split '-')[0]
-        $kind = if ($a -match '-virtual$') { 'virtual' } else { 'real' }
-        $have = if ($kind -eq 'virtual') { $ptx -contains $n } else { $real -contains $n }
-        if (-not $have) { $missing += "$a (no $kind entry for $n)" }
-    }
-    Write-Host "GPU architectures in the sidecar: real=$($real -join ',') virtual=$($ptx -join ',')"
-    if ($missing.Count) { Pop-Location; throw "the sidecar is missing GPU architectures it was asked for: $($missing -join '; ')" }
-}
-
 # 3. externalBin sidecars
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null
 Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binaries/plexar-studio-rust-server-$triple.exe" -Force
