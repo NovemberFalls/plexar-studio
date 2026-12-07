@@ -121,7 +121,13 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
 # and sm_86 only (the two cards in the build machine) while the log happily printed
 # the full list. Force the rebuild, then PROVE what landed in the binary.
 if ($features -contains "studio-server/cuda") {
-    cargo clean -p whisper-rs-sys 2>$null
+    # --release matters: a bare `cargo clean -p` cleans the DEBUG profile and leaves
+    # the release kernels exactly where they were.
+    cargo clean --release -p whisper-rs-sys
+    if (Test-Path "$root/target/release/build") {
+        $left = @(Get-ChildItem "$root/target/release/build" -Filter "whisper-rs-sys-*" -Directory -ErrorAction SilentlyContinue)
+        if ($left.Count) { Pop-Location; throw "whisper-rs-sys release build output survived the clean; the CUDA kernels would be reused" }
+    }
 }
 cargo build --release -p studio-server -p studio-cli @features; $rc = $LASTEXITCODE
 if ($rc) { Pop-Location; throw "sidecar build failed" }
