@@ -83,6 +83,12 @@ if ($rc) { throw "frontend build failed" }
 Push-Location $root
 $features = @()
 $gpuDll = $null
+# Remember the real Python BEFORE touching PATH: STUDIO_WHISPER_TOOLS is a venv whose
+# Scripts folder carries its own python.exe, which has none of the packages the manifest
+# step needs. 2026-12-07: that venv shadowed Python and the manifest step failed with
+# ModuleNotFoundError: cryptography, twice, on a machine where it was installed.
+$python = (Get-Command python -ErrorAction SilentlyContinue).Source
+if (-not $python) { throw "python is not on PATH; the updater manifest step needs it" }
 if ($env:STUDIO_WHISPER_TOOLS) {
     $env:PATH = "$env:STUDIO_WHISPER_TOOLS\Scripts;$env:PATH"
     $env:LIBCLANG_PATH = "$env:STUDIO_WHISPER_TOOLS\Lib\site-packages\clang\native"
@@ -222,11 +228,11 @@ if (-not $NotesFile) {
     $NotesFile = Join-Path ([IO.Path]::GetTempPath()) "plexar-studio-notes-$version.txt"
     [IO.File]::WriteAllText($NotesFile, "Plexar Studio $version")
 }
-python "$root/scripts/create_updater_manifest.py" --release-dir $releaseDir --artifact "$releaseDir/$zipName" --notes-file $NotesFile
+& $python "$root/scripts/create_updater_manifest.py" --release-dir $releaseDir --artifact "$releaseDir/$zipName" --notes-file $NotesFile
 if ($LASTEXITCODE) { throw "latest.json generation failed" }
 
 # 7. Independent verification
-python "$root/scripts/verify_updater_signature.py" "$releaseDir/$zipName" --config "$root/app/tauri.conf.json"
+& $python "$root/scripts/verify_updater_signature.py" "$releaseDir/$zipName" --config "$root/app/tauri.conf.json"
 if ($LASTEXITCODE) { throw "updater signature verification failed" }
 
 Write-Host "Artifacts (not published):"
