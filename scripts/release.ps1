@@ -116,21 +116,53 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
     Write-Host "Dictation: cmake/libclang not found; the sidecar will report dictation unavailable"
 }
 # whisper-rs-sys compiles the CUDA kernels, and its build script does NOT declare
-# CUDAARCHS as an input: cargo therefore REUSES a cached build compiled for whatever
-# cards the last build targeted. 2026-12-07: a release built this way carried sm_61
-# and sm_86 only (the two cards in the build machine) while the log happily printed
-# the full list. Force the rebuild, then PROVE what landed in the binary.
-if ($features -contains "studio-server/cuda") {
-    # --release matters: a bare `cargo clean -p` cleans the DEBUG profile and leaves
-    # the release kernels exactly where they were.
-    cargo clean --release -p whisper-rs-sys
-    if (Test-Path "$root/target/release/build") {
-        $left = @(Get-ChildItem "$root/target/release/build" -Filter "whisper-rs-sys-*" -Directory -ErrorAction SilentlyContinue)
-        if ($left.Count) { Pop-Location; throw "whisper-rs-sys release build output survived the clean; the CUDA kernels would be reused" }
-    }
+# CUDAARCHS as an input: cargo REUSES a cached build compiled for whatever cards the
+# last build targeted. 2026-12-07: a release built this way carried sm_61 and sm_86
+# only (the two cards in the build machine) while the log printed the full list.
+# So: build, PROVE what landed in the binary, and only if it is wrong clean the
+# kernels and build once more. cuobjdump names a real arch "<name>.sm_86.cubin" and
+# a virtual one "<name>.sm_50.ptx" -- both say "sm_", which is easy to get wrong.
+function Get-SidecarArchs([string]$cuda, [string]$exe) {
+    $cuobjdump = Join-Path $cuda "bin\cuobjdump.exe"
+    if (-not (Test-Path $cuobjdump)) { throw "cannot verify GPU architectures: $cuobjdump is missing" }
+    $real    = @(& $cuobjdump --list-elf $exe 2>$null | ForEach-Object { if ($_ -match 'sm_(\d+a?)\.cubin') { $matches[1] } } | Sort-Object -Unique)
+    $virtual = @(& $cuobjdump --list-ptx $exe 2>$null | ForEach-Object { if ($_ -match 'sm_(\d+a?)\.ptx')   { $matches[1] } } | Sort-Object -Unique)
+    return @{ real = $real; virtual = $virtual }
 }
+function Get-MissingArchs($archs, [string]$wanted) {
+    $missing = @()
+    foreach ($a in ($wanted -split ';')) {
+        if (-not $a) { continue }
+        $n = ($a -split '-')[0]
+        if ($a -match '-virtual$') {
+            if ($archs.virtual -notcontains $n) { $missing += "$a (no PTX for sm_$n)" }
+        } else {
+            if ($archs.real -notcontains $n) { $missing += "$a (no cubin for sm_$n)" }
+        }
+    }
+    return $missing
+}
+
 cargo build --release -p studio-server -p studio-cli @features; $rc = $LASTEXITCODE
 if ($rc) { Pop-Location; throw "sidecar build failed" }
+if ($features -contains "studio-server/cuda") {
+    $exe = "$root/target/release/plexar-studio-rust-server.exe"
+    $archs = Get-SidecarArchs $cuda $exe
+    $missing = Get-MissingArchs $archs $env:CUDAARCHS
+    if ($missing.Count) {
+        Write-Host "The sidecar carries real=$($archs.real -join ',') virtual=$($archs.virtual -join ',') -- not what was asked for."
+        Write-Host "Rebuilding the CUDA kernels from scratch (--release matters: a bare 'cargo clean -p' cleans the DEBUG profile)."
+        cargo clean --release -p whisper-rs-sys
+        $left = @(Get-ChildItem "$root/target/release/build" -Filter "whisper-rs-sys-*" -Directory -ErrorAction SilentlyContinue)
+        if ($left.Count) { Pop-Location; throw "whisper-rs-sys release build output survived the clean; the CUDA kernels would be reused" }
+        cargo build --release -p studio-server -p studio-cli @features; $rc = $LASTEXITCODE
+        if ($rc) { Pop-Location; throw "sidecar build failed" }
+        $archs = Get-SidecarArchs $cuda $exe
+        $missing = Get-MissingArchs $archs $env:CUDAARCHS
+    }
+    Write-Host "GPU architectures in the sidecar: real=$($archs.real -join ',') virtual=$($archs.virtual -join ',')"
+    if ($missing.Count) { Pop-Location; throw "the sidecar is missing GPU architectures it was asked for: $($missing -join '; ')" }
+}
 if ($features -contains "studio-server/cuda") {
     $cuobjdump = "$cuda\bin\cuobjdump.exe"
     if (-not (Test-Path $cuobjdump)) { Pop-Location; throw "cannot verify GPU architectures: $cuobjdump is missing" }
