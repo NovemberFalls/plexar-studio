@@ -141,28 +141,33 @@ function Get-SidecarArchs([string]$cuda, [string]$exe) {
     $virtual = @(& $cuobjdump --list-ptx $exe 2>$null | ForEach-Object { if ($_ -match 'sm_(\d+a?)\.ptx')   { $matches[1] } } | Sort-Object -Unique)
     return @{ real = $real; virtual = $virtual }
 }
-function Get-MissingArchs($archs, [string]$wanted) {
-    $missing = @()
+function Get-ArchMismatch($archs, [string]$wanted) {
+    # EXACT, not "contains": cargo reuses cached kernels, and a superset is just as
+    # wrong as a missing one -- it is the 107 MB installer nobody asked for.
+    $wantReal    = @(); $wantVirtual = @()
     foreach ($a in ($wanted -split ';')) {
         if (-not $a) { continue }
         $n = ($a -split '-')[0]
-        if ($a -match '-virtual$') {
-            if ($archs.virtual -notcontains $n) { $missing += "$a (no PTX for sm_$n)" }
-        } else {
-            if ($archs.real -notcontains $n) { $missing += "$a (no cubin for sm_$n)" }
-        }
+        if ($a -match '-virtual$') { $wantVirtual += $n } elseif ($a -match '-real$') { $wantReal += $n } else { $wantReal += $n; $wantVirtual += $n }
     }
-    return $missing
+    $wantReal = @($wantReal | Sort-Object -Unique); $wantVirtual = @($wantVirtual | Sort-Object -Unique)
+    $problems = @()
+    foreach ($n in $wantReal)          { if ($archs.real    -notcontains $n) { $problems += "missing cubin for sm_$n" } }
+    foreach ($n in $archs.real)        { if ($wantReal      -notcontains $n) { $problems += "unwanted cubin for sm_$n" } }
+    foreach ($n in $wantVirtual)       { if ($archs.virtual -notcontains $n) { $problems += "missing PTX for sm_$n" } }
+    foreach ($n in $archs.virtual)     { if ($wantVirtual   -notcontains $n) { $problems += "unwanted PTX for sm_$n" } }
+    return $problems
 }
+
 
 cargo build --release -p studio-server -p studio-cli @features; $rc = $LASTEXITCODE
 if ($rc) { Pop-Location; throw "sidecar build failed" }
 if ($features -contains "studio-server/cuda") {
     $exe = "$root/target/release/plexar-studio-rust-server.exe"
     $archs = Get-SidecarArchs $cuda $exe
-    $missing = Get-MissingArchs $archs $env:CUDAARCHS
+    $missing = Get-ArchMismatch $archs $env:CUDAARCHS
     if ($missing.Count) {
-        Write-Host "The sidecar carries real=$($archs.real -join ',') virtual=$($archs.virtual -join ',') -- not what was asked for."
+        Write-Host "The sidecar carries real=$($archs.real -join ',') virtual=$($archs.virtual -join ',') -- not what was asked for ($($missing -join '; '))."
         Write-Host "Rebuilding the CUDA kernels from scratch (--release matters: a bare 'cargo clean -p' cleans the DEBUG profile)."
         cargo clean --release -p whisper-rs-sys
         $left = @(Get-ChildItem "$root/target/release/build" -Filter "whisper-rs-sys-*" -Directory -ErrorAction SilentlyContinue)
@@ -170,10 +175,10 @@ if ($features -contains "studio-server/cuda") {
         cargo build --release -p studio-server -p studio-cli @features; $rc = $LASTEXITCODE
         if ($rc) { Pop-Location; throw "sidecar build failed" }
         $archs = Get-SidecarArchs $cuda $exe
-        $missing = Get-MissingArchs $archs $env:CUDAARCHS
+        $missing = Get-ArchMismatch $archs $env:CUDAARCHS
     }
     Write-Host "GPU architectures in the sidecar: real=$($archs.real -join ',') virtual=$($archs.virtual -join ',')"
-    if ($missing.Count) { Pop-Location; throw "the sidecar is missing GPU architectures it was asked for: $($missing -join '; ')" }
+    if ($missing.Count) { Pop-Location; throw "the sidecar does not carry exactly the GPU architectures asked for: $($missing -join '; ')" }
 }
 # 3. externalBin sidecars
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null
