@@ -1,0 +1,209 @@
+{
+  "main": {
+    "id": "9b0b33944f5aff02",
+    "type": "split",
+    "children": [
+      {
+        "id": "51717cdd87f8665a",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "4dd05502df50243c",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "QA_PLAN.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "QA_PLAN"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "23193579ddd6bb4c",
+    "type": "split",
+    "children": [
+      {
+        "id": "221bf6451fa39f47",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "b70f3ba5ebb9f8b8",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "73e61a02bd24c67b",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "d829cc3afc6c5546",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "54a986c919266e53",
+    "type": "split",
+    "children": [
+      {
+        "id": "5f955f2bc34882df",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "39d06c3f364828da",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "QA_PLAN.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "b2dce2654c8640a7",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "QA_PLAN.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "ad7ba67df0328bc5",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "97c7e1ed8ad68506",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "cb148775bf957b86",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "QA_PLAN.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "4dd05502df50243c",
+  "lastOpenFiles": [
+    "web/tests/__pycache__/test_usage_daily_range.cpython-312-pytest-9.0.2.pyc",
+    "web/tests/test_usage_daily_range.py",
+    "releases/Plexar-Studio_2.1.64_x64-setup.nsis.zip",
+    "releases/Plexar-Studio_2.1.64_x64-setup.exe",
+    "web/frontend/src-tauri/target/release/bundle/nsis/Plexar-Studio_2.1.64_x64-setup.nsis.zip.sig",
+    "web/frontend/src-tauri/target/release/bundle/nsis/Plexar-Studio_2.1.64_x64-setup.exe.sig",
+    "web/frontend/src-tauri/target/release/bundle/nsis/Plexar-Studio_2.1.64_x64-setup.nsis.zip",
+    "web/frontend/src-tauri/target/release/bundle/nsis/Plexar-Studio_2.1.64_x64-setup.exe",
+    "web/frontend/src-tauri/target/release/nsis/x64/nsis-output.exe",
+    "web/frontend/src-tauri/target/release/deps/plexar_studio.pdb",
+    "web/frontend/src-tauri/target/release/deps/plexar_studio.exe",
+    "Pasted image 20261122151336.png",
+    "Pasted image 20261122151157.png",
+    "Pasted image 20261122144031.png",
+    "Pasted image 20261122144000.png"
+  ]
+}
