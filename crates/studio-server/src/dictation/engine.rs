@@ -120,15 +120,20 @@ mod sys {
         p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    pub fn load(path: &Path) -> Result<(), String> {
+    pub fn load(path: &Path) -> Result<isize, String> {
         let w = wide(path);
         // SAFETY: NUL-terminated wide string; the module stays loaded on purpose.
         let h = unsafe { LoadLibraryW(w.as_ptr()) };
         if h == 0 {
             Err(std::io::Error::last_os_error().to_string())
         } else {
-            Ok(())
+            Ok(h)
         }
+    }
+
+    pub fn symbol(module: isize, name: &std::ffi::CStr) -> *const std::ffi::c_void {
+        // SAFETY: a module handle from `load` and a NUL-terminated name.
+        unsafe { GetProcAddress(module, name.as_ptr()) }
     }
 
     pub fn add_dir(folder: &Path) {
@@ -219,8 +224,11 @@ mod sys {
 #[cfg(not(windows))]
 mod sys {
     use std::path::Path;
-    pub fn load(_p: &Path) -> Result<(), String> {
-        Ok(())
+    pub fn load(_p: &Path) -> Result<isize, String> {
+        Ok(0)
+    }
+    pub fn symbol(_m: isize, _n: &std::ffi::CStr) -> *const std::ffi::c_void {
+        std::ptr::null()
     }
     pub fn add_dir(_f: &Path) {}
     pub fn nvidia_device_names() -> Vec<String> {
@@ -253,6 +261,16 @@ pub fn preflight_dlls(folder: &Path) -> Option<String> {
 
 pub fn add_dll_dir(folder: &Path) {
     sys::add_dir(folder)
+}
+
+/// Load a DLL and keep it loaded for the life of the process; its module handle.
+pub fn load_library(path: &Path) -> Result<isize, String> {
+    sys::load(path)
+}
+
+/// An exported symbol of a module from [`load_library`], or null.
+pub fn symbol(module: isize, name: &std::ffi::CStr) -> *const std::ffi::c_void {
+    sys::symbol(module, name)
 }
 
 pub fn nvidia_device_count() -> usize {

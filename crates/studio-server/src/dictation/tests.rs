@@ -41,6 +41,7 @@ fn fake_model(weights_sha: Option<String>, weights_size: Option<u64>) -> ModelSp
             FileSpec { name: "config.json".into(), size: CONFIG.len() as u64, sha256: sha(CONFIG) },
             FileSpec { name: "model.bin".into(), size: weights_size.unwrap_or(w.len() as u64), sha256: weights_sha.unwrap_or_else(|| sha(&w)) },
         ],
+        engine: ENGINE_WHISPER,
     }
 }
 
@@ -414,7 +415,7 @@ fn a_complete_marker_without_the_pinned_file_is_not_ready() {
 fn pinned_catalogue() {
     let models = default_models();
     let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["large-v3-turbo", "large-v3", "small", "base"]);
+    assert_eq!(ids, ["large-v3-turbo", "large-v3", "small", "base", "cohere-transcribe-2", "cohere-transcribe-2-nano"]);
     let pins = [
         ("large-v3-turbo", "ggml-large-v3-turbo.bin", 1_624_555_275u64, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"),
         ("large-v3", "ggml-large-v3.bin", 3_095_033_483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
@@ -428,9 +429,20 @@ fn pinned_catalogue() {
         assert_eq!(m.revision.len(), 40);
         assert!(m.revision.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(m.repo, "ggerganov/whisper.cpp");
+        assert_eq!(m.engine, ENGINE_WHISPER);
         assert_eq!(m.files.len(), 1);
         assert_eq!((m.files[0].name.as_str(), m.files[0].size, m.files[0].sha256.as_str()), (file, size, sha));
         assert_eq!(m.files[0].sha256.len(), 64);
+    }
+    let cohere = [
+        ("cohere-transcribe-2", "Cohere Transcribe 2", "handy-computer/cohere-transcribe-2.0-gguf", "c5ee570b152bafdede71a08da15a10526d889209", "cohere-transcribe-2.0-Q8_0.gguf", 2_352_361_856u64, "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"),
+        ("cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano", "handy-computer/cohere-transcribe-2.0-nano-gguf", "e964315c3683c5c767418452ccce0819f455ac11", "cohere-transcribe-2.0-nano-Q8_0.gguf", 527_797_280, "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"),
+    ];
+    for (m, (id, label, repo, rev, file, size, sha)) in models[4..].iter().zip(cohere) {
+        assert_eq!((m.id.as_str(), m.label.as_str(), m.repo.as_str(), m.revision.as_str()), (id, label, repo, rev));
+        assert_eq!(m.engine, ENGINE_TRANSCRIBE);
+        assert_eq!(m.files.len(), 1);
+        assert_eq!((m.files[0].name.as_str(), m.files[0].size, m.files[0].sha256.as_str()), (file, size, sha));
     }
     let gpu = default_gpu_runtime();
     // cuBLAS matching the toolkit whisper.cpp is compiled against. NOT cuDNN (the
@@ -443,7 +455,8 @@ fn pinned_catalogue() {
     let real = Downloads::new(Path::new("."));
     let cat = real.catalogue();
     assert_eq!(cat[0]["label"], "Large v3 Turbo");
-    assert_eq!(cat.len(), 4);
+    assert_eq!(cat.len(), 6);
+    assert_eq!(cat.iter().map(|m| m["engine"].as_str().unwrap()).collect::<Vec<_>>(), ["whisper", "whisper", "whisper", "whisper", "transcribe", "transcribe"]);
 }
 
 // ====================================================================== engine + routes
@@ -463,10 +476,17 @@ impl FakeDl {
 
 impl Downloader for FakeDl {
     fn catalogue(&self) -> Vec<Value> {
-        [("large-v3-turbo", "Large v3 Turbo", 10, "n1"), ("large-v3", "Large v3", 20, "n2"), ("small", "Small", 5, "n3"), ("base", "Base", 3, "n4")]
-            .iter()
-            .map(|(i, l, s, n)| json!({"id": i, "label": l, "size_bytes": s, "note": n}))
-            .collect()
+        [
+            ("large-v3-turbo", "Large v3 Turbo", 10, "n1", "whisper"),
+            ("large-v3", "Large v3", 20, "n2", "whisper"),
+            ("small", "Small", 5, "n3", "whisper"),
+            ("base", "Base", 3, "n4", "whisper"),
+            ("cohere-transcribe-2", "Cohere Transcribe 2", 30, "n5", "transcribe"),
+            ("cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano", 6, "n6", "transcribe"),
+        ]
+        .iter()
+        .map(|(i, l, s, n, e)| json!({"id": i, "label": l, "size_bytes": s, "note": n, "engine": e}))
+        .collect()
     }
     fn status(&self, target: &str) -> Value {
         let state = if target == TARGET_GPU {
@@ -517,6 +537,7 @@ struct FakeState {
     preflighted: Mutex<Vec<String>>,
     /// (sample count, language, vocabulary) per transcribe call.
     seen: Mutex<Vec<Seen>>,
+    dropped: AtomicUsize,
 }
 
 struct FakeBackend(Arc<FakeState>);
@@ -524,6 +545,12 @@ struct FakeBackend(Arc<FakeState>);
 struct FakeModel {
     device: String,
     st: Arc<FakeState>,
+}
+
+impl Drop for FakeModel {
+    fn drop(&mut self) {
+        self.st.dropped.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl Model for FakeModel {
@@ -566,6 +593,8 @@ struct Rig {
     api: Arc<DictationApi>,
     dl: Arc<FakeDl>,
     st: Arc<FakeState>,
+    /// The transcribe.cpp engine's fake.
+    tst: Arc<FakeState>,
     cfg: Arc<Mutex<Value>>,
 }
 
@@ -580,8 +609,9 @@ fn rig_with_idle(idle: Duration) -> Rig {
     let cfg = Arc::new(Mutex::new(json!({"enabled": true, "model": "large-v3-turbo", "device": "cpu", "language": "en", "vocabulary": ""})));
     let c2 = cfg.clone();
     let settings: SettingsFn = Arc::new(move || json!({"dictation": c2.lock().unwrap().clone()}));
-    let api = Arc::new(DictationApi::new(dl.clone(), Arc::new(FakeBackend(st.clone())), settings, idle));
-    Rig { app: router(api.clone()), api, dl, st, cfg }
+    let tst = Arc::new(FakeState::default());
+    let api = Arc::new(DictationApi::with_engines(dl.clone(), Arc::new(FakeBackend(st.clone())), Arc::new(FakeBackend(tst.clone())), settings, idle));
+    Rig { app: router(api.clone()), api, dl, st, tst, cfg }
 }
 
 impl Rig {
@@ -629,8 +659,11 @@ async fn status_shape_and_always_200() {
         assert!(j.get(k).is_some(), "{k}");
     }
     let ids: Vec<&str> = j["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["large-v3-turbo", "large-v3", "small", "base"]);
+    assert_eq!(ids, ["large-v3-turbo", "large-v3", "small", "base", "cohere-transcribe-2", "cohere-transcribe-2-nano"]);
     assert_eq!(j["models"][0]["selected"], true);
+    assert_eq!(j["models"][0]["engine"], "whisper");
+    assert_eq!(j["models"][4]["engine"], "transcribe");
+    assert!(j["models"].as_array().unwrap().iter().all(|m| m["available"] == true));
     assert_eq!(j["models"][0]["state"], "ready");
     assert_eq!(j["gpu"]["runtime"]["size_bytes"], 962_336_601);
     assert!(j["loaded"].is_null() && j["last"].is_null());
@@ -980,6 +1013,78 @@ async fn changing_model_reloads() {
     assert!(paths[0].contains("large-v3-turbo") && paths[1].contains("small"));
 }
 
+// ---------------------------------------------------------------- transcribe.cpp
+
+fn use_cohere(r: &Rig) {
+    r.dl.ready.lock().unwrap().insert("cohere-transcribe-2-nano".into());
+    r.set("model", json!("cohere-transcribe-2-nano"));
+}
+
+#[tokio::test]
+async fn a_transcribe_model_runs_on_transcribe_and_never_touches_cuda() {
+    let r = rig();
+    use_cohere(&r);
+    r.cuda(Some("/fake/cuda"));
+    for (setting, device) in [("auto", "auto"), ("gpu", "auto"), ("gpu:1", "auto"), ("cpu", "cpu")] {
+        r.set("device", json!(setting));
+        let (s, j) = r.post(pcm1()).await;
+        assert_eq!((s, j["device"].as_str(), j["text"].as_str()), (200, Some(device), Some("hello world now")), "{setting}: {j}");
+        assert_eq!(j["gpu_runtime_missing"], false);
+    }
+    let built: Vec<String> = r.tst.built.lock().unwrap().iter().map(|b| b.1.clone()).collect();
+    assert_eq!(built, ["auto", "cpu"], "auto/gpu/gpu:1 share one load");
+    assert!(r.tst.built.lock().unwrap()[0].0.contains("cohere-transcribe-2-nano"));
+    assert!(r.st.built.lock().unwrap().is_empty(), "whisper is never built");
+    assert!(r.st.preflighted.lock().unwrap().is_empty() && r.tst.preflighted.lock().unwrap().is_empty());
+    assert_eq!(r.status().await["loaded"]["model"], "cohere-transcribe-2-nano");
+}
+
+#[tokio::test]
+async fn a_whisper_model_still_runs_on_whisper() {
+    let r = rig();
+    let (s, _) = r.post(pcm1()).await;
+    assert_eq!(s, 200);
+    assert_eq!(r.built_devices(), ["cpu"]);
+    assert!(r.tst.built.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_transcribe_engine_marks_only_its_rows() {
+    let r = rig();
+    r.tst.unavailable.store(true, Ordering::SeqCst);
+    let j = r.status().await;
+    let rows = j["models"].as_array().unwrap();
+    for m in rows {
+        let cohere = m["engine"] == "transcribe";
+        assert_eq!(m["available"], !cohere, "{m}");
+        assert_eq!(m["error"].is_string(), cohere, "{m}");
+    }
+    assert_eq!(rows.iter().filter(|m| m["available"] == false).count(), 2);
+    assert_eq!(j["engine"]["available"], true, "the top-level engine is whisper");
+    assert_eq!(j["ready"], true);
+    use_cohere(&r);
+    assert_eq!(r.status().await["ready"], false);
+    let (s, j) = r.post(pcm1()).await;
+    assert_eq!((s, j["reason"].as_str(), j["ok"].clone()), (503, Some("engine_unavailable"), json!(false)));
+    assert!(j["error"].is_string());
+    assert!(r.tst.built.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn switching_engines_unloads_the_other_model() {
+    let r = rig();
+    r.post(pcm1()).await;
+    assert_eq!(r.st.dropped.load(Ordering::SeqCst), 0);
+    use_cohere(&r);
+    r.post(pcm1()).await;
+    assert_eq!(r.st.dropped.load(Ordering::SeqCst), 1, "the whisper model is freed");
+    assert_eq!(r.status().await["loaded"]["model"], "cohere-transcribe-2-nano");
+    r.set("model", json!("large-v3-turbo"));
+    r.post(pcm1()).await;
+    assert_eq!(r.tst.dropped.load(Ordering::SeqCst), 1, "the transcribe model is freed");
+    assert_eq!(r.status().await["loaded"]["model"], "large-v3-turbo");
+}
+
 #[tokio::test]
 async fn unknown_model_id_is_404() {
     let r = rig();
@@ -1085,7 +1190,7 @@ fn source(name: &str) -> String {
 /// transcript or any segment text.
 #[test]
 fn no_transcript_text_in_log_calls() {
-    for name in ["mod.rs", "engine.rs", "download.rs"] {
+    for name in ["mod.rs", "engine.rs", "download.rs", "transcribe.rs"] {
         let src = source(name);
         let mut in_call = String::new();
         let mut depth = 0i32;
@@ -1115,7 +1220,7 @@ fn no_transcript_text_in_log_calls() {
 /// touches the filesystem.
 #[test]
 fn audio_is_never_written_to_disk() {
-    for name in ["mod.rs", "engine.rs"] {
+    for name in ["mod.rs", "engine.rs", "transcribe.rs"] {
         let src: String = source(name).lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         // `source()` of this very test file is not scanned; only the two non-test modules.
         for banned in ["File::create", "fs::write", "OpenOptions", "tempfile", "NamedTempFile"] {

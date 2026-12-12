@@ -22,7 +22,8 @@
 //!
 //! The Python catalogue pinned CTranslate2 (faster-whisper) model folders. This
 //! engine is whisper.cpp, which reads single-file GGML models, so the Rust
-//! catalogue pins `ggerganov/whisper.cpp` GGML files instead (same four ids).
+//! catalogue pins `ggerganov/whisper.cpp` GGML files instead (same four ids),
+//! plus two Cohere GGUF models that only the transcribe.cpp engine runs.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -54,7 +55,12 @@ pub struct ModelSpec {
     pub repo: String,
     pub revision: String,
     pub files: Vec<FileSpec>,
+    /// Which engine runs it: [`ENGINE_WHISPER`] or [`ENGINE_TRANSCRIBE`].
+    pub engine: &'static str,
 }
+
+pub const ENGINE_WHISPER: &str = "whisper";
+pub const ENGINE_TRANSCRIBE: &str = "transcribe";
 
 #[derive(Debug, Clone)]
 pub struct WheelSpec {
@@ -75,6 +81,20 @@ fn ggml(id: &str, label: &str, note: &str, file: &str, size: u64, sha256: &str) 
         repo: "ggerganov/whisper.cpp".into(),
         revision: WHISPER_CPP_REVISION.into(),
         files: vec![FileSpec { name: file.into(), size, sha256: sha256.into() }],
+        engine: ENGINE_WHISPER,
+    }
+}
+
+/// A transcribe.cpp GGUF model, pinned to its own repo commit.
+fn gguf(id: &str, label: &str, note: &str, repo: &str, revision: &str, (file, size, sha256): (&str, u64, &str)) -> ModelSpec {
+    ModelSpec {
+        id: id.into(),
+        label: label.into(),
+        note: note.into(),
+        repo: repo.into(),
+        revision: revision.into(),
+        files: vec![FileSpec { name: file.into(), size, sha256: sha256.into() }],
+        engine: ENGINE_TRANSCRIBE,
     }
 }
 
@@ -113,6 +133,22 @@ pub fn default_models() -> Vec<ModelSpec> {
             "ggml-base.bin",
             147_951_465,
             "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        ),
+        gguf(
+            "cohere-transcribe-2",
+            "Cohere Transcribe 2",
+            "Cohere's large model. Very accurate; uses any GPU through Vulkan, no NVIDIA download needed.",
+            "handy-computer/cohere-transcribe-2.0-gguf",
+            "c5ee570b152bafdede71a08da15a10526d889209",
+            ("cohere-transcribe-2.0-Q8_0.gguf", 2_352_361_856, "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"),
+        ),
+        gguf(
+            "cohere-transcribe-2-nano",
+            "Cohere Transcribe 2 Nano",
+            "Small and fast with good accuracy. Runs well without a GPU.",
+            "handy-computer/cohere-transcribe-2.0-nano-gguf",
+            "e964315c3683c5c767418452ccce0819f455ac11",
+            ("cohere-transcribe-2.0-nano-Q8_0.gguf", 527_797_280, "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"),
         ),
     ]
 }
@@ -390,7 +426,7 @@ impl Downloader for Downloads {
     fn catalogue(&self) -> Vec<Value> {
         self.models
             .iter()
-            .map(|m| json!({"id": m.id, "label": m.label, "size_bytes": m.files.iter().map(|f| f.size).sum::<u64>(), "note": m.note}))
+            .map(|m| json!({"id": m.id, "label": m.label, "size_bytes": m.files.iter().map(|f| f.size).sum::<u64>(), "note": m.note, "engine": m.engine}))
             .collect()
     }
 

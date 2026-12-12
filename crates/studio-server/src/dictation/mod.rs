@@ -8,12 +8,17 @@
 //! thread, so a model load or a transcription never overlaps another and
 //! requests queue behind each other. The model unloads after 600 s idle.
 //!
+//! The Cohere models run on a second engine, transcribe.cpp (see `transcribe`),
+//! chosen per model by the catalogue's `engine` marker. Only one model is held
+//! at a time, so switching engines unloads the other one.
+//!
 //! WIRING: `dictation::router(Arc::new(DictationApi::standard(data_dir, settings_fn)))`
 //! where `settings_fn` returns the settings JSON (`SettingsStore::read`). The
 //! router is already wrapped in `api_guard::origin_guard_mw`.
 
 pub mod download;
 pub mod engine;
+pub mod transcribe;
 
 use axum::{
     body::Body,
@@ -33,7 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::api_guard;
-use download::{Downloader, Downloads, TARGET_GPU};
+use download::{Downloader, Downloads, ENGINE_TRANSCRIBE, TARGET_GPU};
 use engine::{Backend, Model};
 
 /// Twenty minutes of 16 kHz 16-bit mono is 38.4 MB; the page stops recording there.
@@ -47,6 +52,9 @@ const SILENCE_PEAK: f32 = 0.01;
 pub const IDLE_UNLOAD_S: f64 = 600.0;
 const STATUS_DETECT_WAIT: Duration = Duration::from_millis(250);
 const NO_GPU_LIBS: &str = "The GPU libraries are not downloaded. Download them in Settings > Dictation.";
+const ENGINE_MISSING: &str = "The speech engine is not installed in this build.";
+/// ggml's Vulkan init overflows small thread stacks on Windows.
+const ENGINE_STACK: usize = 8 * 1024 * 1024;
 
 pub type SettingsFn = Arc<dyn Fn() -> Value + Send + Sync>;
 
@@ -97,6 +105,8 @@ enum Task {
 struct Worker {
     dl: Arc<dyn Downloader>,
     backend: Arc<dyn Backend>,
+    /// The transcribe.cpp engine, for models marked `engine: "transcribe"`.
+    tbackend: Arc<dyn Backend>,
     shared: Arc<Mutex<Shared>>,
     model: Option<Box<dyn Model>>,
     loaded_key: Option<(String, String, GpuSig)>,
@@ -107,6 +117,11 @@ struct Worker {
 
 fn gpu_sig(dl: &dyn Downloader, device: &str) -> GpuSig {
     (device.to_string(), dl.cuda_dir().map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// Whether the catalogue marks this model for transcribe.cpp (else whisper.cpp).
+fn uses_transcribe(dl: &dyn Downloader, model_id: &str) -> bool {
+    dl.catalogue().iter().any(|m| m["id"] == model_id && m["engine"] == ENGINE_TRANSCRIBE)
 }
 
 impl Worker {
@@ -167,8 +182,28 @@ impl Worker {
         self.backend.build_model(path, "cpu", compute).map(|m| (m, "cpu", compute.to_string())).map_err(RunErr::Failed)
     }
 
+    /// transcribe.cpp picks Vulkan or the CPU itself: no CUDA runtime, preflight or
+    /// card count is involved. The device reported is "cpu" or "auto".
+    fn ensure_transcribe(&mut self, model_id: &str, device_setting: &str) -> Result<String, RunErr> {
+        let device = if device_setting == "cpu" { "cpu" } else { "auto" };
+        let key = (model_id.to_string(), device.to_string(), (device.to_string(), None));
+        if self.model.is_some() && self.loaded_key.as_ref() == Some(&key) {
+            return Ok(device.to_string());
+        }
+        self.unload_locked();
+        let path = self.dl.model_file(model_id).ok_or_else(|| RunErr::Failed("the selected model is not downloaded".into()))?;
+        let model = self.tbackend.build_model(&path, device, "auto").map_err(RunErr::Failed)?;
+        self.model = Some(model);
+        self.loaded_key = Some(key);
+        self.shared.lock().unwrap().loaded = Some(LoadedInfo { model: model_id.to_string(), device: device.to_string(), compute_type: "auto".into() });
+        Ok(device.to_string())
+    }
+
     /// Return the device in use for the wanted settings, loading if needed.
     fn ensure_model(&mut self, model_id: &str, device_setting: &str) -> Result<String, RunErr> {
+        if uses_transcribe(self.dl.as_ref(), model_id) {
+            return self.ensure_transcribe(model_id, device_setting);
+        }
         // A build without GPU support runs every setting on the CPU (2026-12-06:
         // a saved "gpu" setting made every dictation fail on the CPU-only 3.0.0 build).
         let device_setting = if self.backend.gpu_compiled() { device_setting } else { "cpu" };
@@ -362,6 +397,7 @@ fn worker_loop(mut w: Worker, rx: mpsc::Receiver<Task>, idle_after: Duration) {
 pub struct DictationApi {
     dl: Arc<dyn Downloader>,
     backend: Arc<dyn Backend>,
+    tbackend: Arc<dyn Backend>,
     settings: SettingsFn,
     shared: Arc<Mutex<Shared>>,
     tx: Mutex<mpsc::Sender<Task>>,
@@ -372,21 +408,34 @@ pub struct DictationApi {
 impl DictationApi {
     /// The real downloader and this build's engine.
     pub fn standard(data_dir: PathBuf, settings: SettingsFn) -> DictationApi {
-        DictationApi::new(Downloads::new(&data_dir), engine::default_backend(), settings, Duration::from_secs_f64(IDLE_UNLOAD_S))
+        DictationApi::with_engines(
+            Downloads::new(&data_dir),
+            engine::default_backend(),
+            transcribe::default_backend(),
+            settings,
+            Duration::from_secs_f64(IDLE_UNLOAD_S),
+        )
     }
 
+    /// Whisper only; the transcribe.cpp engine reads as not installed.
     pub fn new(dl: Arc<dyn Downloader>, backend: Arc<dyn Backend>, settings: SettingsFn, idle_after: Duration) -> DictationApi {
+        DictationApi::with_engines(dl, backend, Arc::new(transcribe::TranscribeBackend::new(None)), settings, idle_after)
+    }
+
+    pub fn with_engines(dl: Arc<dyn Downloader>, backend: Arc<dyn Backend>, tbackend: Arc<dyn Backend>, settings: SettingsFn, idle_after: Duration) -> DictationApi {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel();
-        let (d2, b2, s2) = (dl.clone(), backend.clone(), shared.clone());
+        let (d2, b2, t2, s2) = (dl.clone(), backend.clone(), tbackend.clone(), shared.clone());
         // The Worker is built ON the engine thread: it owns a `Box<dyn Model>`,
         // which is deliberately not `Send`.
         std::thread::Builder::new()
             .name("dictation".into())
+            .stack_size(ENGINE_STACK)
             .spawn(move || {
                 let worker = Worker {
                     dl: d2,
                     backend: b2,
+                    tbackend: t2,
                     shared: s2,
                     model: None,
                     loaded_key: None,
@@ -397,7 +446,7 @@ impl DictationApi {
                 worker_loop(worker, rx, idle_after)
             })
             .expect("spawn dictation worker");
-        DictationApi { dl, backend, settings, shared, tx: Mutex::new(tx), detect: Mutex::new(None), detect_submitted: AtomicBool::new(false) }
+        DictationApi { dl, backend, tbackend, settings, shared, tx: Mutex::new(tx), detect: Mutex::new(None), detect_submitted: AtomicBool::new(false) }
     }
 
     fn send(&self, t: Task) {
@@ -456,13 +505,20 @@ impl DictationApi {
             for (k, v) in st.as_object().cloned().unwrap_or_default() {
                 m.insert(k, v);
             }
+            // Per row, so the page can say why a model cannot run.
+            let be = if entry["engine"] == ENGINE_TRANSCRIBE { &self.tbackend } else { &self.backend };
+            let ok = be.available();
+            m.insert("available".into(), json!(ok));
+            if !ok {
+                m.insert("error".into(), json!(be.unavailable_error()));
+            }
             models.push(Value::Object(m));
         }
         let mut runtime = self.dl.status(TARGET_GPU).as_object().cloned().unwrap_or_default();
         runtime.insert("size_bytes".into(), json!(self.dl.gpu_runtime_bytes()));
         let enabled = cfg.get("enabled").map(|v| v.as_bool().unwrap_or(true)).unwrap_or(true);
         let available = self.backend.available();
-        let selected_ready = models.iter().any(|m| m["selected"] == true && m["state"] == "ready");
+        let selected_ready = models.iter().any(|m| m["selected"] == true && m["state"] == "ready" && m["available"] == true);
         let s = self.shared.lock().unwrap();
         let loaded = s.loaded.as_ref().map(|l| json!({"model": l.model, "device": l.device, "compute_type": l.compute_type}));
         json!({
@@ -481,7 +537,7 @@ impl DictationApi {
                         .map(|(i, name)| json!({"index": i, "name": name})).collect::<Vec<_>>()},
             "loaded": loaded,
             "last": s.last.clone(),
-            "ready": enabled && available && selected_ready,
+            "ready": enabled && selected_ready,
         })
     }
 }
@@ -619,12 +675,18 @@ async fn transcribe(State(api): State<St>, Query(q): Query<HashMap<String, Strin
     let model_id = cfg.get("model").and_then(Value::as_str).unwrap_or("large-v3-turbo").to_string();
     let a = api.clone();
     let mid = model_id.clone();
-    let ready = blocking(move || a.known_model(&mid) && a.dl.status(&format!("model:{mid}"))["state"] == "ready").await.unwrap_or(false);
+    let (ready, on_transcribe, engine_error) = blocking(move || {
+        let t = uses_transcribe(a.dl.as_ref(), &mid);
+        let missing = if t { (!a.tbackend.available()).then(|| a.tbackend.unavailable_error()) } else { (!a.backend.available()).then(|| ENGINE_MISSING.to_string()) };
+        (a.known_model(&mid) && a.dl.status(&format!("model:{mid}"))["state"] == "ready", t, missing)
+    })
+    .await
+    .unwrap_or((false, false, None));
     if !ready {
         return refusal(StatusCode::CONFLICT, "model_missing", "The selected dictation model is not downloaded.");
     }
-    if !api.backend.available() {
-        return refusal(StatusCode::SERVICE_UNAVAILABLE, "engine_unavailable", "The speech engine is not installed in this build.");
+    if let Some(e) = engine_error {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "engine_unavailable", &e);
     }
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -663,7 +725,8 @@ async fn transcribe(State(api): State<St>, Query(q): Query<HashMap<String, Strin
             body.entry("model").or_insert(json!(model_id));
             // A graphics card is present but its runtime was never downloaded, so
             // this ran on the processor. The page says so once, with the fix.
-            let is_cpu = body["device"] == "cpu";
+            // transcribe.cpp never uses that runtime, so it is never flagged.
+            let is_cpu = body["device"] == "cpu" && !on_transcribe;
             let non_empty = !body.contains_key("empty");
             let missing = if is_cpu && non_empty {
                 let a = api.clone();
