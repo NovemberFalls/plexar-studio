@@ -111,7 +111,7 @@ const BTN: CSSProperties = {
   color: "var(--cc-fg)",
   fontFamily: "inherit",
   fontSize: 10,
-  fontWeight: 700,
+  fontWeight: 500,
   cursor: "pointer",
   flexShrink: 0,
 };
@@ -133,7 +133,7 @@ function SectionHeader({ label, note }: { label: string; note?: string }) {
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{label}</span>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{label}</span>
         <span style={{ flex: 1, height: 1, background: "var(--cc-line)" }} aria-hidden="true" />
       </div>
       {note && (
@@ -451,9 +451,9 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
         {/* ── on / off ─────────────────────────────────── */}
         <div style={CARD} data-testid="card-dictation-enable">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>Dictation</span>
+            <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>Dictation</span>
             {isDirty?.(PATHS.enabled) && (
-              <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: ".08em", color: DIRTY }}>UNSAVED</span>
+              <span style={{ fontSize: 10, fontWeight: 500, color: DIRTY }}>Unsaved</span>
             )}
             <span style={{ marginLeft: "auto" }} />
             <Switch
@@ -480,8 +480,7 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
 
         {status === null && (
           <Notice testId="dictation-status-unavailable">
-            Dictation status is unavailable: the server did not answer. The settings above still
-            save; downloads cannot be shown until it does.
+            Status unavailable. Changes still save; downloads can't be shown.
           </Notice>
         )}
 
@@ -526,7 +525,7 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
                       />
                       <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                         <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{m.label}</span>
+                          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{m.label}</span>
                           <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>{formatBytes(m.size_bytes)}</span>
                         </div>
                         <div style={{ fontSize: 11, color: "var(--cc-muted)", lineHeight: 1.5 }}>{m.note}</div>
@@ -604,7 +603,7 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
                 >
                   <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                     <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>GPU runtime</span>
+                      <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>GPU runtime</span>
                       <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>{formatBytes(runtime.size_bytes)}</span>
                     </div>
                     <div style={{ fontSize: 11, color: "var(--cc-muted)", lineHeight: 1.5 }}>
