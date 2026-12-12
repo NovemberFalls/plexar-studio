@@ -3,7 +3,8 @@
 # copy both into app/binaries with the target triple -> tauri build (NSIS) -> copy to Downloads.
 # Native tools write progress to stderr; failures are caught by $LASTEXITCODE.
 # -SkipFrontend: embed the existing frontend/dist (when the frontend lane does not build).
-param([switch]$SkipFrontend)
+# -NoDictation: build without the speech engine on purpose. Without it, missing tools stop the build.
+param([switch]$SkipFrontend, [switch]$NoDictation)
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $triple = "x86_64-pc-windows-msvc"
@@ -16,8 +17,8 @@ if ($SkipFrontend) {
 Push-Location $root
 # Dictation: whisper.cpp needs cmake and libclang at build time. STUDIO_WHISPER_TOOLS may
 # name a Python venv holding the `cmake` and `libclang` pip packages; otherwise cmake on
-# PATH plus LIBCLANG_PATH are used. Without them the sidecar ships with dictation
-# reporting "not available in this build".
+# PATH plus LIBCLANG_PATH are used. Without them the build STOPS: 2026-12-12 an installer
+# built in a shell without them shipped with dictation dead, and nobody read the log line.
 $features = @()
 $gpuDll = $null
 if ($env:STUDIO_WHISPER_TOOLS) {
@@ -55,8 +56,10 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
         $features = @("--features", "studio-server/whisper")
         Write-Host "Dictation: building with whisper.cpp (CPU only: no CUDA 12.8 toolkit found)"
     }
+} elseif ($NoDictation) {
+    Write-Warning "Dictation: -NoDictation, this installer has NO speech engine"
 } else {
-    Write-Host "Dictation: cmake/libclang not found; the sidecar will report dictation unavailable"
+    throw "Dictation: cmake/libclang not found (set STUDIO_WHISPER_TOOLS to a venv with 'pip install cmake libclang', or cmake on PATH plus LIBCLANG_PATH). Pass -NoDictation to build without the speech engine."
 }
 cargo build --release -p studio-server -p studio-cli @features; if ($LASTEXITCODE) { throw "sidecar build failed" }
 New-Item -ItemType Directory -Force "$root/app/binaries" | Out-Null

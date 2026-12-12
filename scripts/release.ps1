@@ -16,7 +16,10 @@
 # -DryRun: does everything except the Tauri build (and what depends on its output), and
 #          prints the plan. The refusal checks run in both modes.
 # -NotesFile: release notes for latest.json (default: a one-line note with the version).
-param([switch]$DryRun, [string]$NotesFile)
+# -NoDictation / -CpuDictation: release without the speech engine / without the GPU backend
+#          on purpose. Without them, missing cmake/libclang or a missing CUDA 12.8 toolkit
+#          stops the release (2026-12-12: a build without the tools shipped dictation dead).
+param([switch]$DryRun, [string]$NotesFile, [switch]$NoDictation, [switch]$CpuDictation)
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $triple = "x86_64-pc-windows-msvc"
@@ -32,7 +35,7 @@ $url = "https://github.com/NovemberFalls/plexar-studio/releases/download/v$versi
 Write-Host "Plexar Studio release $version$(if ($DryRun) { ' (DRY RUN)' })"
 Write-Host "Plan:"
 Write-Host "  1. frontend: npm run build"
-Write-Host "  2. cargo build --release -p studio-server -p studio-cli (whisper if tools found)"
+Write-Host "  2. cargo build --release -p studio-server -p studio-cli (whisper + CUDA, or it stops)"
 Write-Host "  3. copy plexar-studio-rust-server / plexar-studio-cli -> app/binaries/*-$triple.exe"
 Write-Host "  4. tauri build --bundles nsis, signed with key file $keyFile$(if ($DryRun) { '  [SKIPPED: dry run]' })"
 Write-Host "  5. copy $setupName, $zipName + .sig -> $releaseDir"
@@ -120,12 +123,16 @@ if ((Get-Command cmake -ErrorAction SilentlyContinue) -and $env:LIBCLANG_PATH -a
         $gpuDll = "$cuda\bin\cudart64_12.dll"
         if (-not (Test-Path $gpuDll)) { throw "CUDA build needs $gpuDll to bundle beside the sidecar" }
         Write-Host "Dictation: building with whisper.cpp + CUDA ($env:CUDAARCHS)"
-    } else {
+    } elseif ($CpuDictation) {
         $features = @("--features", "studio-server/whisper")
-        Write-Host "Dictation: building with whisper.cpp (CPU only: no CUDA 12.8 toolkit found)"
+        Write-Warning "Dictation: -CpuDictation, building with whisper.cpp on the processor only (~190x slower)"
+    } else {
+        Pop-Location; throw "Dictation: no CUDA 12.8 toolkit found (winget install Nvidia.CUDA --version 12.8). Pass -CpuDictation to release a processor-only build."
     }
+} elseif ($NoDictation) {
+    Write-Warning "Dictation: -NoDictation, this release has NO speech engine"
 } else {
-    Write-Host "Dictation: cmake/libclang not found; the sidecar will report dictation unavailable"
+    Pop-Location; throw "Dictation: cmake/libclang not found (set STUDIO_WHISPER_TOOLS to a venv with 'pip install cmake libclang'). Pass -NoDictation to release without the speech engine."
 }
 # whisper-rs-sys compiles the CUDA kernels, and its build script does NOT declare
 # CUDAARCHS as an input: cargo REUSES a cached build compiled for whatever cards the
