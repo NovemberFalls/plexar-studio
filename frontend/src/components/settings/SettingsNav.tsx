@@ -152,13 +152,12 @@ function NavItem({ item, active, onSelect }: NavItemProps) {
         borderRadius: 7,
         fontFamily: "inherit",
         fontSize: 11,
-        fontWeight: active ? 700 : 400,
+        fontWeight: active ? 500 : 400,
         color: active ? "var(--cc-fg)" : "var(--cc-muted)",
         background: active
           ? "color-mix(in srgb, var(--cc-accent) 12%, transparent)"
           : "transparent",
         border: "none",
-        borderLeft: active ? "2px solid var(--cc-accent)" : "2px solid transparent",
         cursor: "pointer",
       }}
     >

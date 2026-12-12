@@ -255,6 +255,15 @@ describe("DictationSettings engine unavailable", () => {
     expect(screen.queryByTestId("card-dictation-speed")).not.toBeInTheDocument();
     expect(screen.queryByTestId("card-dictation-language")).not.toBeInTheDocument();
   });
+
+  it("disables the switch and puts the error inside the enable card", async () => {
+    body = statusBody({ engine: { available: false, error: "faster-whisper is not installed." } });
+    renderPage();
+    const err = await screen.findByTestId("dictation-engine-unavailable");
+    expect(screen.getByTestId("card-dictation-enable")).toContainElement(err);
+    expect(screen.getByTestId("dictation-enabled")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByText(/Speech is transcribed/)).not.toBeInTheDocument();
+  });
 });
 
 describe("DictationSettings polling", () => {

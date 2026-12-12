@@ -145,16 +145,19 @@ function SectionHeader({ label, note }: { label: string; note?: string }) {
   );
 }
 
-function Switch({ on, onChange, label, testId }: { on: boolean; onChange: (next: boolean) => void; label: string; testId?: string }) {
+function Switch({ on, onChange, label, testId, disabled }: { on: boolean; onChange: (next: boolean) => void; label: string; testId?: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={Boolean(on)}
+      aria-disabled={disabled || undefined}
       aria-label={label}
       data-testid={testId}
       title={label}
-      onClick={() => onChange(!on)}
+      onClick={() => {
+        if (!disabled) onChange(!on);
+      }}
       style={{
         width: 30,
         height: 16,
@@ -163,7 +166,8 @@ function Switch({ on, onChange, label, testId }: { on: boolean; onChange: (next:
         position: "relative",
         border: "1px solid var(--cc-border)",
         background: on ? "var(--cc-accent)" : "var(--cc-elev)",
-        cursor: "pointer",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.45 : 1,
       }}
     >
       <span
@@ -457,12 +461,21 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
               onChange={(next) => setField(PATHS.enabled, next)}
               label="Dictation enabled"
               testId="dictation-enabled"
+              disabled={Boolean(engineMissing)}
             />
           </div>
-          <div style={{ fontSize: 11, color: "var(--cc-dim)", marginTop: 8, lineHeight: 1.5 }}>
-            Speech is transcribed on this computer. Audio is not saved or sent anywhere. Press
-            Ctrl+Shift+Space to start and stop dictating.
-          </div>
+          {engineMissing ? (
+            <div style={{ marginTop: 8 }}>
+              <Notice token="var(--cc-error)" testId="dictation-engine-unavailable">
+                {status?.engine?.error || "The speech engine is not available in this build."}
+              </Notice>
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: "var(--cc-dim)", marginTop: 8, lineHeight: 1.5 }}>
+              Speech is transcribed on this computer. Audio is not saved or sent anywhere. Press
+              Ctrl+Shift+Space to start and stop dictating.
+            </div>
+          )}
         </div>
 
         {status === null && (
@@ -472,11 +485,7 @@ export default function DictationSettings({ get, setField, isDirty }: DictationS
           </Notice>
         )}
 
-        {engineMissing ? (
-          <Notice token="var(--cc-error)" testId="dictation-engine-unavailable">
-            {status?.engine?.error || "The speech engine is not available in this build."}
-          </Notice>
-        ) : (
+        {engineMissing ? null : (
           <>
             {/* ── model ───────────────────────────────── */}
             <div style={CARD} data-testid="card-dictation-model">
