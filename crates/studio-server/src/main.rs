@@ -51,6 +51,8 @@ fn main() {
     // settings (never its secrets). Deciding is cheap; the copy itself runs in
     // the BACKGROUND after bind, and the stores open once it is done.
     let src = importer::resolve_python_data_dir(&|k| std::env::var(k).ok(), dirs::home_dir().as_deref());
+    // Before any store opens: the remote stores read these files at startup.
+    importer::import_remote(&data_dir, src.as_deref());
     let pending_import = importer::pending(&data_dir, src);
     let m3 = if pending_import.is_none() { open_m3(&data_dir) } else { None };
     let code = rt.block_on(serve(host, port, data_dir, m3, pending_import));

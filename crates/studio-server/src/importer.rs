@@ -11,9 +11,13 @@
 //! * `settings.json` (non-secret by contract) and `remote_locations.json`
 //!   (the saved-locations list Python keeps server-side), byte copies.
 //!
-//! NEVER copied: `config.json` (provider keys, tunnel token, harness key),
-//! `remote_devices.json` (device token hashes). Secrets are re-entered by the
-//! user, never imported automatically.
+//! NEVER copied: provider keys and the harness key in `config.json`. Those are
+//! re-entered by the user, never imported automatically.
+//!
+//! Remote setup IS carried over, once, by `import_remote` (not tied to the first
+//! start, so an install that already upgraded catches up): paired devices,
+//! peers, and from `config.json` ONLY the tunnel token and peer credentials.
+//! 3.0.x dropped these and every upgrade lost its paired phones.
 //!
 //! The Python data dir is resolved as `web/app_paths.py` does, read-only and
 //! without its migrations: `PLEXAR_DATA_DIR` / `COCKPIT_DATA_DIR`, then
@@ -30,6 +34,9 @@ pub const IMPORT_FROM_ENV: &str = "PLEXAR_STUDIO_RUST_IMPORT_FROM";
 const STUDIO_MARKERS: [&str; 4] = ["usage.sqlite3", "chat.sqlite3", "pricing.sqlite3", "chat-workspace"];
 const SQLITE_FILES: [&str; 2] = ["usage.sqlite3", "pricing.sqlite3"];
 const PLAIN_FILES: [&str; 2] = ["settings.json", "remote_locations.json"];
+const REMOTE_FILES: [&str; 2] = ["remote_devices.json", "remote_peers.json"];
+const REMOTE_SECRETS: [&str; 3] = [crate::remote::tunnel::TOKEN_FIELD, crate::remote::peers::TOKEN_FIELD, crate::remote::peers::ACCESS_FIELD];
+const REMOTE_MARKER: &str = ".remote-imported";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ImportReport {
@@ -179,7 +186,7 @@ pub fn run_with_progress(dst: &Path, src: Option<PathBuf>, progress: &dyn Fn(usi
         step();
     }
     tracing::info!(
-        "Importer: first start; imported {:?} READ-ONLY from {} into {} (skipped: {:?}). config.json secrets were NOT imported.",
+        "Importer: first start; imported {:?} READ-ONLY from {} into {} (skipped: {:?}). Provider keys were NOT imported.",
         rep.imported,
         src.display(),
         dst.display(),
@@ -188,9 +195,112 @@ pub fn run_with_progress(dst: &Path, src: Option<PathBuf>, progress: &dyn Fn(usi
     rep
 }
 
+/// Carry Python Studio's remote setup into `dst`, once. Returns what was taken.
+/// Nothing of ours is ever overwritten, and the source is only read.
+pub fn import_remote(dst: &Path, src: Option<&Path>) -> Vec<String> {
+    use serde_json::Value;
+    let mut got = Vec::new();
+    let Some(src) = src.filter(|s| s.is_dir() && !same_dir(s, dst)) else { return got };
+    if dst.join(REMOTE_MARKER).exists() || std::fs::create_dir_all(dst).is_err() {
+        return got;
+    }
+    let json = |p: &Path| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let write = |p: &Path, v: &Value| crate::remote::util::write_json_atomic(p, v, "import_", 1, Duration::ZERO);
+    for name in REMOTE_FILES {
+        let d = dst.join(name);
+        if d.exists() {
+            continue;
+        }
+        if let Some(v) = json(&src.join(name)) {
+            match write(&d, &v) {
+                Ok(()) => got.push(name.to_string()),
+                Err(e) => tracing::warn!("Importer: could not carry over {name}: {e}"),
+            }
+        }
+    }
+    if let Some(Value::Object(theirs)) = json(&src.join("config.json")) {
+        let path = dst.join("config.json");
+        // A config of ours that exists but cannot be read is left alone, and the
+        // marker is not written: never write over keys we could not read.
+        let mut ours = match std::fs::read(&path) {
+            Ok(b) => match serde_json::from_slice::<Value>(&b) {
+                Ok(Value::Object(m)) => m,
+                _ => return got,
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+            Err(_) => return got,
+        };
+        let before = got.len();
+        for key in REMOTE_SECRETS {
+            if let (false, Some(v)) = (ours.contains_key(key), theirs.get(key)) {
+                ours.insert(key.to_string(), v.clone());
+                got.push(key.to_string());
+            }
+        }
+        if got.len() > before {
+            if let Err(e) = write(&path, &Value::Object(ours)) {
+                tracing::warn!("Importer: could not carry over the remote credentials: {e}");
+                return got;
+            }
+        }
+    }
+    let _ = std::fs::write(dst.join(REMOTE_MARKER), b"");
+    // Names only: never the values.
+    tracing::info!("Importer: remote setup carried over from {}: {:?}", src.display(), got);
+    got
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carries_remote_setup_once_and_never_provider_keys() {
+        let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let devices = r#"{"devices":[{"id":"dv_1","token_sha256":"ab"}],"pairings":[]}"#;
+        std::fs::write(src.path().join("remote_devices.json"), devices).unwrap();
+        std::fs::write(src.path().join("remote_peers.json"), "{not json").unwrap();
+        std::fs::write(
+            src.path().join("config.json"),
+            r#"{"openrouter_api_key":"sk-or-secret","cloudflare_tunnel_token":"old-tunnel","remote_peer_tokens":{"p1":"t"}}"#,
+        )
+        .unwrap();
+        // Ours already has a tunnel token and a provider key: both must survive.
+        std::fs::write(dst.path().join("config.json"), r#"{"cloudflare_tunnel_token":"mine","anthropic_api_key":"keep"}"#).unwrap();
+        let before = std::fs::read(src.path().join("config.json")).unwrap();
+
+        let got = import_remote(dst.path(), Some(src.path()));
+        assert_eq!(got, ["remote_devices.json", "remote_peer_tokens"]);
+        let cfg: serde_json::Value = serde_json::from_slice(&std::fs::read(dst.path().join("config.json")).unwrap()).unwrap();
+        assert_eq!(cfg["cloudflare_tunnel_token"], "mine", "ours is never overwritten");
+        assert_eq!(cfg["anthropic_api_key"], "keep");
+        assert_eq!(cfg["remote_peer_tokens"]["p1"], "t");
+        assert!(cfg.get("openrouter_api_key").is_none(), "provider keys are never imported");
+        let dev: serde_json::Value = serde_json::from_slice(&std::fs::read(dst.path().join("remote_devices.json")).unwrap()).unwrap();
+        assert_eq!(dev["devices"][0]["id"], "dv_1");
+        assert!(!dst.path().join("remote_peers.json").exists(), "a torn file is not adopted");
+        assert_eq!(std::fs::read(src.path().join("config.json")).unwrap(), before, "source untouched");
+
+        // Once: a device the user revoked here must not come back on the next start.
+        std::fs::remove_file(dst.path().join("remote_devices.json")).unwrap();
+        assert!(import_remote(dst.path(), Some(src.path())).is_empty());
+        assert!(!dst.path().join("remote_devices.json").exists());
+        // No source, or the source IS our dir: nothing, and no marker.
+        let lone = tempfile::tempdir().unwrap();
+        assert!(import_remote(lone.path(), None).is_empty());
+        assert!(import_remote(lone.path(), Some(lone.path())).is_empty());
+        assert!(!lone.path().join(REMOTE_MARKER).exists());
+    }
+
+    #[test]
+    fn an_unreadable_config_of_ours_is_left_alone_and_retried() {
+        let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(src.path().join("config.json"), r#"{"cloudflare_tunnel_token":"old"}"#).unwrap();
+        std::fs::write(dst.path().join("config.json"), "{torn").unwrap();
+        assert!(import_remote(dst.path(), Some(src.path())).is_empty());
+        assert_eq!(std::fs::read(dst.path().join("config.json")).unwrap(), b"{torn");
+        assert!(!dst.path().join(REMOTE_MARKER).exists(), "it is tried again next start");
+    }
 
     fn make_db(p: &Path, rows: i64) {
         let c = Connection::open(p).unwrap();
