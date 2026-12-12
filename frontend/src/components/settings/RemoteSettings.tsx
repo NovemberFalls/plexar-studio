@@ -910,7 +910,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
   const logTail = (tunnel?.log_tail || []).slice(-20);
   const defaultReach = tokenSet || Boolean(get("remote.tunnel.enabled", false)) ? "studio-tunnel" : "own-address";
   const lanDraft = Boolean(get("remote.lan.enabled", false));
-  const lanPortDraft = get<number>("remote.lan.port", 8421);
+  const lanPortDraft = get<number>("remote.lan.port", 8521);
   const reachChoice = lanDraft ? "lan" : reach ?? defaultReach;
   // Only the local-network answer is a setting; the other two are just which
   // fields to show, so choosing between them writes nothing.

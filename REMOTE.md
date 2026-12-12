@@ -34,7 +34,7 @@ The simplest choice. No account, no domain.
 
 1. Select **Only devices on this network** and save.
 2. Windows may ask whether to allow Plexar Studio on the network. Allow it for private networks.
-3. The page shows `Listening at http://<this computer's address>:8421`. You can change the port.
+3. The page shows `Listening at http://<this computer's address>:8521`. You can change the port.
 
 Things to know:
 
@@ -124,7 +124,7 @@ server. Each device holds its own token; revoking one does not affect the others
 
 - **Pairing is greyed out.** The line under the button says why: remote access is off, no
   address is saved, or the local listener could not start.
-- **"Port 8421 is not available".** Another program uses that port. Pick a different one.
+- **"Port 8521 is not available".** Another program uses that port. Pick a different one.
 - **Local mode listens, but the other computer cannot connect.** Check the Windows firewall
   prompt was allowed for private networks, and that both devices are on the same network.
 - **"Another cloudflared is also running".** That is fine if it serves a different tunnel.
