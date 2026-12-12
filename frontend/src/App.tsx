@@ -3149,7 +3149,7 @@ export default function App() {
             engineStatus={engineStatus}
             tasksBadge={tasksBadge}
             user={user}
-            projectsDrawerOpen={sidebarOpen}
+            projectsDrawerOpen={sidebarOpen && !DRAWER_HIDDEN_SECTIONS.includes(activeSection)}
           />
 
           {/* Content column: command bar 44 -> lane strip 40 -> panes+inspector -> status strip 24 */}
@@ -3545,8 +3545,8 @@ export default function App() {
           </div>
 
           <StatusStrip
-            connected={sessions.some((s) => s.status === "running")}
-            brokerLabel={localStatus?.ok ? (selectedProvider?.label || "engine") : "no engine"}
+            connected={Boolean(localStatus?.ok)}
+            brokerLabel={localStatus?.ok ? (selectedProvider?.label || "engine") : "Local engine off"}
             /* The Claude CLI version is not reported by any endpoint yet —
                resolving the CLI binary + detected version is Settings > Claude
                CLI (backlog 03, Phase 4). Passing null so the strip honestly

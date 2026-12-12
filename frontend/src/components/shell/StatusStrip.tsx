@@ -111,8 +111,7 @@ export default function StatusStrip({
               width: 6,
               height: 6,
               borderRadius: 999,
-              background: connected ? "var(--cc-ok, var(--green))" : "var(--cc-error)",
-              boxShadow: connected ? "0 0 6px var(--cc-ok, var(--green))" : "none",
+              background: connected ? "var(--cc-ok, var(--green))" : "var(--cc-muted)",
             }}
           />
           <span>

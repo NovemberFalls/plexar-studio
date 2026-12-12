@@ -6,13 +6,13 @@ import { LogoMark } from "../ActivityRail";
 // toggles the drawer (see isActive below) rather than replacing the content
 // area. Everything else, CHAT and TASKS included, is a real section.
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "work", label: "WORK", icon: LayoutGrid },
-  { id: "projects", label: "PROJECTS", icon: FolderOpen },
-  { id: "chat", label: "CHAT", icon: MessageSquare },
-  { id: "tasks", label: "TASKS", icon: ListChecks },
-  { id: "fleet", label: "FLEET", icon: List },
-  { id: "engine", label: "ENGINE", icon: Cpu },
-  { id: "reports", label: "REPORTS", icon: ChartColumn },
+  { id: "work", label: "Work", icon: LayoutGrid },
+  { id: "projects", label: "Projects", icon: FolderOpen },
+  { id: "chat", label: "Chat", icon: MessageSquare },
+  { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "fleet", label: "Fleet", icon: List },
+  { id: "engine", label: "Engine", icon: Cpu },
+  { id: "reports", label: "Reports", icon: ChartColumn },
 ];
 
 /** `pressure` was removed 2026-08-03 with the spill policy that defined it --
@@ -24,7 +24,7 @@ const ENGINE_STATUS_COLOR: Record<string, string> = {
   down: "var(--cc-error)",
 };
 
-/** Single rail item: 52px wide, icon above an 8px/800 label.
+/** Single rail item: 56px wide, icon above a 10px/500 label.
  *  `badge` (B10) is the TASKS pending-approvals count — rendered in the same
  *  top-right spot as `statusDot`, styled the same way (small, glowing,
  *  currentColor), just carrying a number instead of a bare dot. Omitted
@@ -44,7 +44,7 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: 
     <button
       onClick={() => onClick?.(id)}
       title={label}
-      aria-label={label}
+      aria-label={label.toUpperCase()}
       aria-current={active ? "page" : undefined}
       className="hover-bg-elevated"
       style={{
@@ -54,7 +54,7 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: 
         alignItems: "center",
         justifyContent: "center",
         gap: 4,
-        width: 52,
+        width: 56,
         padding: "7px 0",
         borderRadius: 9,
         cursor: "pointer",
@@ -69,7 +69,7 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: 
       }}
     >
       <Icon size={16} strokeWidth={2} />
-      <span style={{ fontSize: 8, fontWeight: 800, letterSpacing: ".06em" }}>{label}</span>
+      <span style={{ fontSize: 10, fontWeight: 500, letterSpacing: 0, whiteSpace: "nowrap" }}>{label}</span>
       {statusDot && (
         <span
           aria-hidden="true"
@@ -174,7 +174,7 @@ export default function Rail({ activeSection, onSelectSection, engineStatus, tas
 
       <RailItem
         id="settings"
-        label="SETTINGS"
+        label="Settings"
         icon={Settings}
         active={activeSection === "settings"}
         onClick={onSelectSection}
