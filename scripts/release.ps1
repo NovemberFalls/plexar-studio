@@ -193,6 +193,8 @@ Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binari
 Copy-Item "$root/target/release/plexar-studio-cli.exe" "$root/app/binaries/plexar-studio-cli-$triple.exe" -Force
 Remove-Item "$root/app/binaries/cudart64_12.dll" -ErrorAction SilentlyContinue
 if ($gpuDll) { Copy-Item $gpuDll "$root/app/binaries/cudart64_12.dll" -Force }
+# The second speech engine ships as files beside the sidecar (see fetch-transcribe.ps1).
+& "$PSScriptRoot/fetch-transcribe.ps1"; if (-not $?) { Pop-Location; throw "transcribe engine fetch failed" }
 Pop-Location
 
 $bundleDir = "$root/target/release/bundle/nsis"
@@ -213,13 +215,12 @@ try {
     $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
     Push-Location "$root/app"
     try {
-        $extra = @()
-        if ($gpuDll) {
-            # A FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
-            $gpuConf = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-release-gpu.json"
-            [System.IO.File]::WriteAllText($gpuConf, '{"bundle":{"resources":{"binaries/cudart64_12.dll":"cudart64_12.dll"}}}')
-            $extra = @("--config", $gpuConf)
-        }
+        # A FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
+        $resources = @{ "binaries/transcribe/" = "transcribe/" }
+        if ($gpuDll) { $resources["binaries/cudart64_12.dll"] = "cudart64_12.dll" }
+        $gpuConf = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-release-gpu.json"
+        [System.IO.File]::WriteAllText($gpuConf, (@{ bundle = @{ resources = $resources } } | ConvertTo-Json -Depth 5 -Compress))
+        $extra = @("--config", $gpuConf)
         & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis @extra; $rc = $LASTEXITCODE
     } finally {
         Pop-Location

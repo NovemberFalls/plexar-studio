@@ -67,6 +67,8 @@ Copy-Item "$root/target/release/plexar-studio-rust-server.exe" "$root/app/binari
 Copy-Item "$root/target/release/plexar-studio-cli.exe" "$root/app/binaries/plexar-studio-cli-$triple.exe" -Force
 Remove-Item "$root/app/binaries/cudart64_12.dll" -ErrorAction SilentlyContinue
 if ($gpuDll) { Copy-Item $gpuDll "$root/app/binaries/cudart64_12.dll" -Force }
+# The second speech engine ships as files beside the sidecar (see fetch-transcribe.ps1).
+& "$PSScriptRoot/fetch-transcribe.ps1"; if (-not $?) { throw "transcribe engine fetch failed" }
 Pop-Location
 Push-Location "$root/app"
 # No TAURI_SIGNING_PRIVATE_KEY: the bundle is unsigned. tauri.conf.json carries the
@@ -76,8 +78,8 @@ Push-Location "$root/app"
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
 # Passed as a FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
 $noUpdater = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-local-build.json"
-$bundle = @{ createUpdaterArtifacts = $false }
-if ($gpuDll) { $bundle.resources = @{ "binaries/cudart64_12.dll" = "cudart64_12.dll" } }
+$bundle = @{ createUpdaterArtifacts = $false; resources = @{ "binaries/transcribe/" = "transcribe/" } }
+if ($gpuDll) { $bundle.resources["binaries/cudart64_12.dll"] = "cudart64_12.dll" }
 [System.IO.File]::WriteAllText($noUpdater, (@{ bundle = $bundle } | ConvertTo-Json -Depth 5 -Compress))
 & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis --config $noUpdater
 if ($LASTEXITCODE) { Remove-Item $noUpdater -ErrorAction SilentlyContinue; throw "tauri build failed" }

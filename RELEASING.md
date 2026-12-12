@@ -45,7 +45,9 @@ $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content C:\Code\.tauri\claude-cockpit.key 
 environment, and copies the exact version's installer, `.nsis.zip` and `.nsis.zip.sig` into
 `releases/`. Dictation (`--features studio-server/whisper`) needs cmake and libclang, and its
 GPU backend needs the CUDA 12.8 toolkit; without them the script stops, unless you pass
-`-NoDictation` (no speech engine) or `-CpuDictation` (processor only, far slower). Do not use the unsigned local override
+`-NoDictation` (no speech engine) or `-CpuDictation` (processor only, far slower). A second
+engine, transcribe.cpp, is downloaded prebuilt and pinned by `scripts/fetch-transcribe.ps1`
+and shipped beside the sidecar. Do not use the unsigned local override
 (`scripts/build-installer.ps1`) for a release. Never write the password into a script file.
 
 The installer is named `Plexar-Studio_<version>_x64-setup.exe`.
