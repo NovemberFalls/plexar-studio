@@ -184,12 +184,12 @@ function NotBuiltPanel({ sectionId }: { sectionId: string }) {
         borderRadius: 12,
         border: "1px dashed var(--cc-border)",
         background: "color-mix(in srgb, var(--cc-surface) 40%, transparent)",
-        padding: 18,
+        padding: 16,
         maxWidth: 620,
       }}
       data-testid="not-built-panel"
     >
-      <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)", marginBottom: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)", marginBottom: 8 }}>
         {label} is not built yet
       </div>
       <p style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", margin: 0 }}>
@@ -213,11 +213,11 @@ function ProvidersUnavailablePanel() {
         borderRadius: 12,
         border: "1px dashed var(--cc-border)",
         background: "color-mix(in srgb, var(--cc-surface) 40%, transparent)",
-        padding: 18,
+        padding: 16,
         maxWidth: 620,
       }}
     >
-      <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)", marginBottom: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)", marginBottom: 8 }}>
         Providers page is not loaded
       </div>
       <p style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-muted)", margin: 0 }}>
@@ -281,13 +281,13 @@ export default function SettingsView({
           flexShrink: 0,
           display: "flex",
           alignItems: "center",
-          gap: 10,
-          padding: "0 14px",
+          gap: 12,
+          padding: "0 16px",
           borderBottom: "1px solid var(--cc-border)",
         }}
       >
         <div style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
-          <span style={{ fontSize: 13, fontWeight: 800, color: "var(--cc-fg)" }}>Settings</span>
+          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-dim)" }}>Settings</span>
           <span style={{ fontSize: 13, color: "var(--cc-muted)" }}>/</span>
           <span
             style={{
@@ -310,7 +310,7 @@ export default function SettingsView({
           aria-label="Search settings"
           style={{
             width: 200,
-            height: 26,
+            height: 28,
             borderRadius: 8,
             padding: "0 8px",
             fontFamily: "inherit",
@@ -337,18 +337,18 @@ export default function SettingsView({
           className="hover-bg-elevated"
           style={{
             flexShrink: 0,
-            height: 24,
+            height: 28,
             display: "flex",
             alignItems: "center",
-            gap: 5,
-            padding: "0 9px",
+            gap: 4,
+            padding: "0 8px",
             borderRadius: 8,
             background: "var(--cc-surface)",
             border: "1px solid var(--cc-border)",
             color: "var(--cc-dim)",
             fontFamily: "inherit",
-            fontSize: 10,
-            fontWeight: 600,
+            fontSize: 11,
+            fontWeight: 500,
             cursor: "pointer",
           }}
         >
@@ -373,7 +373,7 @@ export default function SettingsView({
             display: "flex",
             flexDirection: "column",
             gap: 16,
-            padding: "18px 22px",
+            padding: "20px 24px",
             overflowY: "auto",
           }}
         >
@@ -383,8 +383,8 @@ export default function SettingsView({
               <div style={{ flex: 1, minWidth: 0 }}>
                 <h2
                   style={{
-                    fontSize: 17,
-                    fontWeight: 700,
+                    fontSize: 16,
+                    fontWeight: 600,
                     color: "var(--cc-fg)",
                     margin: 0,
                   }}
@@ -404,15 +404,15 @@ export default function SettingsView({
                     title="Test every configured endpoint"
                     className="hover-bg-elevated"
                     style={{
-                      height: 26,
-                      padding: "0 11px",
+                      height: 28,
+                      padding: "0 12px",
                       borderRadius: 8,
                       background: "var(--cc-surface)",
                       border: "1px solid var(--cc-border)",
                       color: "var(--cc-fg)",
                       fontFamily: "inherit",
                       fontSize: 11,
-                      fontWeight: 600,
+                      fontWeight: 500,
                       cursor: "pointer",
                     }}
                   >
@@ -430,15 +430,15 @@ export default function SettingsView({
                     title="Discard all unsaved changes"
                     className="hover-bg-elevated"
                     style={{
-                      height: 26,
-                      padding: "0 11px",
+                      height: 28,
+                      padding: "0 12px",
                       borderRadius: 8,
                       background: "var(--cc-surface)",
                       border: "1px solid var(--cc-border)",
                       color: "var(--cc-dim)",
                       fontFamily: "inherit",
                       fontSize: 11,
-                      fontWeight: 600,
+                      fontWeight: 500,
                       cursor: saving ? "not-allowed" : "pointer",
                       opacity: saving ? 0.6 : 1,
                     }}
@@ -452,15 +452,15 @@ export default function SettingsView({
                   disabled={!dirty || saving}
                   title={dirty ? "Save changed settings" : "No unsaved changes"}
                   style={{
-                    height: 26,
+                    height: 28,
                     padding: "0 12px",
                     borderRadius: 8,
                     background: dirty && !saving ? "var(--cc-accent)" : "var(--cc-surface)",
                     border: `1px solid ${dirty && !saving ? "var(--cc-accent)" : "var(--cc-border)"}`,
-                    color: dirty && !saving ? "#0f1216" : "var(--cc-muted)",
+                    color: dirty && !saving ? "var(--cc-bg)" : "var(--cc-muted)",
                     fontFamily: "inherit",
                     fontSize: 11,
-                    fontWeight: 700,
+                    fontWeight: 500,
                     cursor: dirty && !saving ? "pointer" : "not-allowed",
                     opacity: dirty ? 1 : 0.6,
                   }}
