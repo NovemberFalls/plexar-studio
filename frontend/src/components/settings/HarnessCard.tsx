@@ -33,9 +33,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -46,7 +44,7 @@ const FIELD_GRID: CSSProperties = {
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
   alignItems: "center",
-  padding: "6px 0",
+  padding: "8px 0",
 };
 
 interface CardHeaderProps {
@@ -64,7 +62,7 @@ function CardHeader({ icon: Icon, token, name, children }: CardHeaderProps) {
         alignItems: "center",
         gap: 8,
         flexWrap: "wrap",
-        paddingBottom: 10,
+        paddingBottom: 12,
         marginBottom: 4,
         borderBottom: "1px solid var(--cc-line)",
       }}
@@ -75,7 +73,7 @@ function CardHeader({ icon: Icon, token, name, children }: CardHeaderProps) {
           style={{
             width: 22,
             height: 22,
-            borderRadius: 7,
+            borderRadius: 8,
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
@@ -88,7 +86,7 @@ function CardHeader({ icon: Icon, token, name, children }: CardHeaderProps) {
           <Icon size={12} />
         </span>
       )}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -111,9 +109,9 @@ function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, chil
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: token,
@@ -151,12 +149,12 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 6,
-        height: 26,
+        gap: 8,
+        height: 28,
         padding: "0 12px",
         fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 7,
+        fontWeight: 500,
+        borderRadius: 8,
         background: accent && !disabled ? "var(--cc-accent)" : "var(--cc-elev)",
         color: accent && !disabled ? ACCENT_FG : danger ? "var(--cc-error)" : "var(--cc-fg)",
         border: `1px solid ${accent && !disabled ? "transparent" : "var(--cc-border)"}`,
@@ -275,7 +273,7 @@ export default function HarnessCard({ get, setField }: HarnessCardProps) {
         </Callout>
       )}
       {status && (
-        <div data-testid="harness-status" style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 11, color: "var(--cc-dim)", marginBottom: 10 }}>
+        <div data-testid="harness-status" style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 11, color: "var(--cc-dim)", marginBottom: 12 }}>
           <span>Launcher: {status.launcher || "not found"}</span>
           <span>Node: {status.node_version || "unknown"} {status.node_ok ? "(ok)" : "(too old)"}</span>
         </div>
@@ -295,8 +293,8 @@ export default function HarnessCard({ get, setField }: HarnessCardProps) {
             setKeySaved(false);
           }}
           style={{
-            height: 30,
-            padding: "0 9px",
+            height: 28,
+            padding: "0 8px",
             borderRadius: 8,
             background: "var(--cc-elev)",
             border: "1px solid var(--cc-border)",
@@ -339,8 +337,8 @@ export default function HarnessCard({ get, setField }: HarnessCardProps) {
           value={permissionModeDraft}
           onChange={(e) => setField("harness.permission_mode", e.target.value)}
           style={{
-            height: 30,
-            padding: "0 9px",
+            height: 28,
+            padding: "0 8px",
             borderRadius: 8,
             background: "var(--cc-elev)",
             border: "1px solid var(--cc-border)",
@@ -366,8 +364,8 @@ export default function HarnessCard({ get, setField }: HarnessCardProps) {
           value={rigUrlDraft}
           onChange={(e) => setField("harness.rig_url", e.target.value)}
           style={{
-            height: 30,
-            padding: "0 9px",
+            height: 28,
+            padding: "0 8px",
             borderRadius: 8,
             background: "var(--cc-elev)",
             border: "1px solid var(--cc-border)",
@@ -377,7 +375,7 @@ export default function HarnessCard({ get, setField }: HarnessCardProps) {
           }}
         />
       </div>
-      <div style={{ fontSize: 11, color: "var(--cc-dim)", marginTop: -6, marginBottom: 4 }}>
+      <div style={{ fontSize: 11, color: "var(--cc-dim)", marginTop: -8, marginBottom: 4 }}>
         Leave blank to use the configured Plexar provider address (Settings ▸ Providers), or the
         harness's own built-in default if that is not set either.
       </div>

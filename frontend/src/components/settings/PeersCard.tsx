@@ -26,8 +26,8 @@ const CARD = {
 
 const INPUT = {
   height: 28,
-  padding: "0 9px",
-  borderRadius: 7,
+  padding: "0 8px",
+  borderRadius: 8,
   fontSize: 11,
   fontFamily: "inherit",
   color: "var(--cc-fg)",
@@ -57,11 +57,11 @@ function Button({ label, onClick, disabled, accent, danger, testId, type = "butt
       aria-label={label}
       className="rounded transition-colors hover-bg-elevated"
       style={{
-        height: 26,
+        height: 28,
         padding: "0 12px",
         fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 7,
+        fontWeight: 500,
+        borderRadius: 8,
         background: accent && !disabled ? "var(--cc-accent)" : "var(--cc-elev)",
         color: accent && !disabled ? "#0f1216" : danger ? "var(--cc-error)" : "var(--cc-fg)",
         border: `1px solid ${accent && !disabled ? "transparent" : "var(--cc-border)"}`,
@@ -77,7 +77,7 @@ function Button({ label, onClick, disabled, accent, danger, testId, type = "butt
 function InlineError({ text, testId }: { text?: string | null; testId?: string }) {
   if (!text) return null;
   return (
-    <div role="alert" data-testid={testId} style={{ display: "flex", gap: 6, fontSize: 11, color: "var(--cc-error)", marginTop: 6 }}>
+    <div role="alert" data-testid={testId} style={{ display: "flex", gap: 8, fontSize: 11, color: "var(--cc-error)", marginTop: 8 }}>
       <TriangleAlert size={12} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
       <span>{text}</span>
     </div>
@@ -89,7 +89,7 @@ export function PeerStatusLine({ status }: { status: PeerStatus | null | undefin
   const d = describePeerStatus(status);
   return (
     <div data-testid="peer-status" data-reason={d.reason || (d.ok ? "ok" : "checking")} style={{ fontSize: 11, lineHeight: 1.5 }}>
-      <span style={{ fontWeight: 700, color: d.token }}>{d.label}</span>
+      <span style={{ fontWeight: 500, color: d.token }}>{d.label}</span>
       {d.remedy && <span style={{ color: "var(--cc-dim)" }}>{` · ${d.remedy}`}</span>}
     </div>
   );
@@ -118,12 +118,12 @@ function AccessForm({ peer, onDone }: { peer: PeerEntry; onDone: () => void }) {
   };
 
   return (
-    <div data-testid="peer-access-form" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+    <div data-testid="peer-access-form" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input style={{ ...INPUT, flex: 1 }} aria-label="Access client id" placeholder="Access client id" value={id} onChange={(e) => setId(e.target.value)} autoComplete="off" />
         <input style={{ ...INPUT, flex: 1 }} type="password" aria-label="Access client secret" placeholder="Access client secret" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
       </div>
-      <div style={{ display: "flex", gap: 6 }}>
+      <div style={{ display: "flex", gap: 8 }}>
         <Button label="Save token" accent onClick={() => submit(false)} disabled={busy} testId="peer-access-save" />
         {Boolean(peer.access_token_set) && <Button label="Clear token" onClick={() => submit(true)} disabled={busy} testId="peer-access-clear" />}
         <Button label="Cancel" onClick={onDone} disabled={busy} />
@@ -150,8 +150,8 @@ function RenameForm({ peer, onDone }: { peer: PeerEntry; onDone: () => void }) {
   };
 
   return (
-    <form onSubmit={save} data-testid={`peer-rename-form-${peer.id}`} style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-      <div style={{ display: "flex", gap: 6 }}>
+    <form onSubmit={save} data-testid={`peer-rename-form-${peer.id}`} style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+      <div style={{ display: "flex", gap: 8 }}>
         <input
           style={{ ...INPUT, flex: 1 }}
           aria-label="Machine name"
@@ -188,9 +188,9 @@ function PeerRow({ peer, live }: { peer: PeerEntry; live: PeerLive | undefined }
   };
 
   return (
-    <div data-testid={`peer-row-${peer.id}`} style={{ padding: "10px 0", borderBottom: "1px solid var(--cc-line)" }}>
+    <div data-testid={`peer-row-${peer.id}`} style={{ padding: "12px 0", borderBottom: "1px solid var(--cc-line)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{peer.label || peer.id}</span>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{peer.label || peer.id}</span>
         <span style={{ fontSize: 10, color: "var(--cc-muted)", fontFamily: "var(--font-mono, monospace)" }}>{String(peer.url ?? "")}</span>
         <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>
           {peer.access_token_set ? "Access token set" : "No Access token"}
@@ -205,11 +205,11 @@ function PeerRow({ peer, live }: { peer: PeerEntry; live: PeerLive | undefined }
       {renameOpen && <RenameForm peer={peer} onDone={() => setRenameOpen(false)} />}
       {accessOpen && <AccessForm peer={peer} onDone={() => setAccessOpen(false)} />}
       {confirmRemove && (
-        <div role="group" aria-label="Confirm remove" data-testid="peer-remove-confirm" style={{ marginTop: 8, padding: "8px 10px", borderRadius: 9, background: tint("var(--cc-error)", 8), border: `1px solid ${tint("var(--cc-error)", 35)}` }}>
-          <div style={{ fontSize: 11, color: "var(--cc-fg)", marginBottom: 6 }}>
+        <div role="group" aria-label="Confirm remove" data-testid="peer-remove-confirm" style={{ marginTop: 8, padding: "8px 12px", borderRadius: 8, background: tint("var(--cc-error)", 8), border: `1px solid ${tint("var(--cc-error)", 35)}` }}>
+          <div style={{ fontSize: 11, color: "var(--cc-fg)", marginBottom: 8 }}>
             Forget {peer.label || peer.id}? This removes its token here only. To cut it off on that side too, revoke this computer in its Settings &gt; Remote.
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", gap: 8 }}>
             <Button label="Forget machine" danger onClick={remove} disabled={busy} testId="peer-remove-yes" />
             <Button label="Keep" onClick={() => setConfirmRemove(false)} disabled={busy} />
           </div>
@@ -286,15 +286,15 @@ function AddPeerForm() {
   const showAccess = linkAccess || accessFailed;
 
   return (
-    <form onSubmit={submit} data-testid="peer-add-form" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 12 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--cc-fg)" }}>Pair another machine</div>
+    <form onSubmit={submit} data-testid="peer-add-form" style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+      <div style={{ fontSize: 11, fontWeight: 500, color: "var(--cc-fg)" }}>Pair another machine</div>
       <input style={{ ...INPUT, width: "100%" }} aria-label="Pairing link" placeholder="Paste the pairing link from the other computer" value={link} onChange={(e) => onLink(e.target.value)} autoComplete="off" spellCheck={false} />
       <InlineError text={linkError} testId="peer-link-error" />
       <div>
         <Button label={manual ? "Hide the details" : "Enter the details by hand"} onClick={() => setManual((v) => !v)} testId="peer-manual-toggle" />
       </div>
       {showFields && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input style={{ ...INPUT, flex: 2 }} aria-label="Machine address" placeholder="https://studio.example.com" value={url} onChange={(e) => setUrl(e.target.value)} />
           <input style={{ ...INPUT, flex: 1 }} aria-label="Pairing code" placeholder="Pairing code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
           <input style={{ ...INPUT, flex: 1 }} aria-label="Name for that machine" placeholder="Name for that machine (optional)" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -306,7 +306,7 @@ function AddPeerForm() {
         </div>
       )}
       {showAccess && (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input style={{ ...INPUT, flex: 1 }} aria-label="Access client id (optional)" placeholder="Access client id (optional)" value={cfId} onChange={(e) => setCfId(e.target.value)} autoComplete="off" />
           <input style={{ ...INPUT, flex: 1 }} type="password" aria-label="Access client secret (optional)" placeholder="Access client secret (optional)" value={cfSecret} onChange={(e) => setCfSecret(e.target.value)} autoComplete="new-password" />
         </div>
@@ -332,9 +332,9 @@ export default function PeersCard() {
 
   return (
     <div style={CARD} data-testid="card-peers">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 10, borderBottom: "1px solid var(--cc-line)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, paddingBottom: 12, borderBottom: "1px solid var(--cc-line)" }}>
         <Monitor size={13} style={{ color: "var(--cc-accent)" }} aria-hidden="true" />
-        <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>Other machines</span>
+        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>Other machines</span>
       </div>
       <div style={{ fontSize: 11, color: "var(--cc-dim)", marginTop: 8, lineHeight: 1.5 }}>
         On the other computer open Settings &gt; Remote, click Pair a device, copy the pairing link, and paste it here. Its sessions then appear in the sidebar.

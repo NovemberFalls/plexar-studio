@@ -88,9 +88,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -173,7 +171,7 @@ function CardHeader({ icon: Icon, token, name, children }: { icon?: LucideIcon; 
         alignItems: "center",
         gap: 8,
         flexWrap: "wrap",
-        paddingBottom: 10,
+        paddingBottom: 12,
         marginBottom: 4,
         borderBottom: "1px solid var(--cc-line)",
       }}
@@ -184,7 +182,7 @@ function CardHeader({ icon: Icon, token, name, children }: { icon?: LucideIcon; 
           style={{
             width: 22,
             height: 22,
-            borderRadius: 7,
+            borderRadius: 8,
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
@@ -197,7 +195,7 @@ function CardHeader({ icon: Icon, token, name, children }: { icon?: LucideIcon; 
           <Icon size={12} />
         </span>
       )}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -220,9 +218,9 @@ function Callout({ token = "var(--cc-waiting)", icon: Icon = TriangleAlert, chil
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: token,
@@ -261,12 +259,12 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 6,
-        height: 26,
-        padding: "0 10px",
+        gap: 8,
+        height: 28,
+        padding: "0 12px",
         fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 7,
+        fontWeight: 500,
+        borderRadius: 8,
         background: accent && !disabled ? "var(--cc-accent)" : "var(--cc-elev)",
         color: accent && !disabled ? ACCENT_FG : "var(--cc-fg)",
         border: `1px solid ${accent && !disabled ? "transparent" : "var(--cc-border)"}`,
@@ -317,10 +315,9 @@ function Segmented<T extends string | number>({ label, options, value, onChange,
             className="transition-colors hover-bg-surface"
             style={{
               height: 22,
-              padding: "0 10px",
+              padding: "0 12px",
               fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: ".06em",
+              fontWeight: 500,
               border: "none",
               background: active ? "var(--cc-accent)" : "transparent",
               color: active ? ACCENT_FG : "var(--cc-dim)",
@@ -360,7 +357,7 @@ function LogRow({ row, index }: { row: ParsedLogLine; index: number }) {
       {row.level ? (
         <>
           <span style={{ color: "var(--cc-muted)", flexShrink: 0 }}>{row.ts}</span>
-          <span style={{ fontWeight: 700, flexShrink: 0, width: 64 }}>{row.level}</span>
+          <span style={{ fontWeight: 500, flexShrink: 0, width: 64 }}>{row.level}</span>
           <span style={{ color: "var(--cc-muted)", flexShrink: 0 }}>{row.logger}</span>
           <span style={{ minWidth: 0 }}>{row.message}</span>
         </>
@@ -529,16 +526,16 @@ export default function DiagnosticsSettings() {
             gridTemplateColumns: "200px 1fr",
             gap: 8,
             alignItems: "center",
-            padding: "6px 0",
+            padding: "8px 0",
           }}
         >
           <div>
             <div style={LABEL}>Verbosity</div>
-            <div style={{ fontSize: 9, color: "var(--cc-muted)", marginTop: 2 }}>
+            <div style={{ fontSize: 10, color: "var(--cc-muted)", marginTop: 2 }}>
               applies immediately
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <select
               value={logLevel || ""}
               onChange={(e) => changeLevel(e.target.value)}
@@ -547,10 +544,10 @@ export default function DiagnosticsSettings() {
               data-testid="log-level-select"
               className="rounded"
               style={{
-                height: 26,
+                height: 28,
                 padding: "0 8px",
                 fontSize: 11,
-                borderRadius: 7,
+                borderRadius: 8,
                 background: "var(--cc-elev)",
                 border: "1px solid var(--cc-border)",
                 color: "var(--cc-fg)",
@@ -622,7 +619,7 @@ export default function DiagnosticsSettings() {
 
         <div
           data-testid="logs-meta"
-          style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", padding: "6px 0 2px" }}
+          style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", padding: "8px 0 2px" }}
         >
           <div>
             <span style={{ color: "var(--cc-muted)" }}>file: </span>
@@ -637,14 +634,14 @@ export default function DiagnosticsSettings() {
             <span data-testid="logs-shown">{rawLines.length}</span>
             <span style={{ color: "var(--cc-muted)" }}> lines</span>
             {payload?.truncated === true && (
-              <span data-testid="logs-truncated" style={{ color: "var(--cc-waiting)", marginLeft: 6 }}>
+              <span data-testid="logs-truncated" style={{ color: "var(--cc-waiting)", marginLeft: 8 }}>
                 {retained
                   ? "Incomplete retained history — the byte limit or a file read error omitted content"
                   : "tail only — earlier lines are in the file but were not loaded"}
               </span>
             )}
             {payload?.truncated === false && (
-              <span data-testid="logs-whole-file" style={{ color: "var(--cc-muted)", marginLeft: 6 }}>
+              <span data-testid="logs-whole-file" style={{ color: "var(--cc-muted)", marginLeft: 8 }}>
                 {retained ? "(all retained log files)" : "(the whole file)"}
               </span>
             )}
@@ -668,7 +665,7 @@ export default function DiagnosticsSettings() {
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 10,
+            gap: 12,
             flexWrap: "wrap",
             padding: "8px 0",
             borderTop: "1px solid var(--cc-line)",
@@ -693,10 +690,10 @@ export default function DiagnosticsSettings() {
             data-testid="logs-level-filter"
             className="rounded"
             style={{
-              height: 26,
+              height: 28,
               padding: "0 8px",
               fontSize: 11,
-              borderRadius: 7,
+              borderRadius: 8,
               background: "var(--cc-elev)",
               border: "1px solid var(--cc-border)",
               color: "var(--cc-fg)",
@@ -724,10 +721,10 @@ export default function DiagnosticsSettings() {
             style={{
               flex: 1,
               minWidth: 120,
-              height: 26,
+              height: 28,
               padding: "0 8px",
               fontSize: 11,
-              borderRadius: 7,
+              borderRadius: 8,
               background: "var(--cc-elev)",
               border: "1px solid var(--cc-border)",
               color: "var(--cc-fg)",
@@ -761,22 +758,22 @@ export default function DiagnosticsSettings() {
                 flex: "1 0 220px",
                 minHeight: 220,
                 overflow: "auto",
-                borderRadius: 9,
+                borderRadius: 8,
                 background: "var(--cc-term)",
                 border: "1px solid var(--cc-border)",
                 fontFamily: "var(--font-mono, monospace)",
-                padding: "6px 0",
+                padding: "8px 0",
               }}
             >
               {payload === undefined ? (
-                <div style={{ padding: "6px 10px", fontSize: 11, color: "var(--cc-muted)" }}>
+                <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--cc-muted)" }}>
                   Reading the log file…
                 </div>
               ) : payload === null ? (
                 <div
                   data-testid="logs-unreachable"
                   role="alert"
-                  style={{ padding: "6px 10px", fontSize: 11, color: "var(--cc-error)" }}
+                  style={{ padding: "8px 12px", fontSize: 11, color: "var(--cc-error)" }}
                 >
                   Plexar Studio&apos;s server did not answer, so the log could not be read. This says
                   nothing about what is in the file.
@@ -784,14 +781,14 @@ export default function DiagnosticsSettings() {
               ) : rawLines.length === 0 ? (
                 <div
                   data-testid="logs-empty"
-                  style={{ padding: "6px 10px", fontSize: 11, color: "var(--cc-muted)" }}
+                  style={{ padding: "8px 12px", fontSize: 11, color: "var(--cc-muted)" }}
                 >
                   The log file is empty.
                 </div>
               ) : visible.length === 0 ? (
                 <div
                   data-testid="logs-no-matches"
-                  style={{ padding: "6px 10px", fontSize: 11, color: "var(--cc-muted)" }}
+                  style={{ padding: "8px 12px", fontSize: 11, color: "var(--cc-muted)" }}
                 >
                   No lines in the loaded tail match these filters.
                 </div>

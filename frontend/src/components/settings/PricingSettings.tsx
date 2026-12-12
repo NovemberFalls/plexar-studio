@@ -58,23 +58,21 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
 const TH: CSSProperties = {
   ...LABEL,
   textAlign: "left",
-  padding: "0 10px 8px",
+  padding: "0 12px 8px",
   borderBottom: "1px solid var(--cc-line)",
   whiteSpace: "nowrap",
 };
 
 const TD: CSSProperties = {
   fontSize: 12,
-  padding: "7px 10px",
+  padding: "8px 12px",
   borderBottom: "1px solid var(--cc-line)",
   color: "var(--cc-fg)",
   whiteSpace: "nowrap",
@@ -186,12 +184,10 @@ function Badge({
         display: "inline-flex",
         alignItems: "center",
         height: 18,
-        padding: "0 7px",
-        borderRadius: 7,
-        fontSize: 9,
-        fontWeight: 800,
-        letterSpacing: ".08em",
-        textTransform: "uppercase",
+        padding: "0 8px",
+        borderRadius: 8,
+        fontSize: 10,
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 30)}`,
@@ -224,9 +220,9 @@ function Callout({
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: token,
@@ -249,9 +245,9 @@ function ErrorBox({ children, testId }: { children?: ReactNode; testId?: string 
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: "var(--cc-error)",
@@ -278,12 +274,12 @@ function RefreshButton({ busy, onClick }: { busy: boolean; onClick: () => void }
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 6,
-        height: 26,
-        padding: "0 11px",
-        borderRadius: 7,
+        gap: 8,
+        height: 28,
+        padding: "0 12px",
+        borderRadius: 8,
         fontSize: 11,
-        fontWeight: 700,
+        fontWeight: 500,
         background: busy ? "var(--cc-elev)" : "var(--cc-accent)",
         color: busy ? "var(--cc-muted)" : ACCENT_FG,
         border: `1px solid ${busy ? "var(--cc-border)" : "transparent"}`,
@@ -483,8 +479,8 @@ export default function PricingSettings() {
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16, minWidth: 0 }}>
       {/* ── Where prices come from + Refresh ─────────── */}
       <div style={CARD} data-testid="card-pricing-refresh">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>Price source</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>Price source</span>
           <span style={{ marginLeft: "auto" }} />
           <RefreshButton busy={refreshing} onClick={refresh} />
         </div>
@@ -519,7 +515,7 @@ export default function PricingSettings() {
 
       {/* ── The snapshot rule ─────────────────────────── */}
       <div style={CARD} data-testid="card-pricing-snapshot">
-        <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)", marginBottom: 6 }}>
+        <div style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)", marginBottom: 8 }}>
           How prices apply to your reports
         </div>
         <div role="note" data-testid="pricing-snapshot-note" style={{ fontSize: 11, lineHeight: 1.7, color: "var(--cc-dim)" }}>
@@ -534,8 +530,8 @@ export default function PricingSettings() {
 
       {/* ── The table ─────────────────────────────────── */}
       <div style={CARD} data-testid="card-pricing-table">
-        <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>Per-model rates</span>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
+          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>Per-model rates</span>
           <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>
             US dollars per million tokens · sorted by provider, then model
           </span>
@@ -566,7 +562,7 @@ export default function PricingSettings() {
                 "linear-gradient(to right, rgba(0,0,0,.45), transparent) left center / 10px 100% no-repeat scroll, " +
                 "linear-gradient(to left, rgba(0,0,0,.45), transparent) right center / 10px 100% no-repeat scroll",
               scrollbarWidth: "thin",
-              paddingBottom: 6,
+              paddingBottom: 8,
             }}
           >
             <table
@@ -596,7 +592,7 @@ export default function PricingSettings() {
         )}
 
         {!fetchError && models.length > 0 && (
-          <div role="note" data-testid="pricing-unknown-note" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-muted)", paddingTop: 10 }}>
+          <div role="note" data-testid="pricing-unknown-note" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-muted)", paddingTop: 12 }}>
             <strong>unknown</strong> means no price was published for that field — it is not the same
             as <strong>free</strong>, which is a published rate of $0.00. Plexar Studio never treats an
             unknown rate as zero when costing a turn.

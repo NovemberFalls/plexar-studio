@@ -137,9 +137,7 @@ const PAIR: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -148,7 +146,7 @@ const FIELD_GRID: CSSProperties = {
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
   alignItems: "center",
-  padding: "6px 0",
+  padding: "8px 0",
 };
 
 // The full capability vocabulary the broker contract defines. A provider that
@@ -199,14 +197,12 @@ function Pill({
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 5,
+        gap: 4,
         height: 20,
         padding: "0 8px",
         borderRadius: 999,
         fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: ".06em",
-        textTransform: "uppercase",
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 35)}`,
@@ -230,12 +226,10 @@ function Badge({ children, token = "var(--cc-dim)" }: { children?: ReactNode; to
         display: "inline-flex",
         alignItems: "center",
         height: 18,
-        padding: "0 7px",
-        borderRadius: 7,
-        fontSize: 9,
-        fontWeight: 800,
-        letterSpacing: ".08em",
-        textTransform: "uppercase",
+        padding: "0 8px",
+        borderRadius: 8,
+        fontSize: 10,
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 30)}`,
@@ -274,10 +268,10 @@ function ActionButton({
       className="rounded transition-colors hover-bg-elevated"
       style={{
         width: "100%",
-        height: 26,
+        height: 28,
         fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 7,
+        fontWeight: 500,
+        borderRadius: 8,
         background: accent && !disabled ? "var(--cc-accent)" : "var(--cc-elev)",
         color: accent && !disabled ? ACCENT_FG : "var(--cc-fg)",
         border: `1px solid ${accent && !disabled ? "transparent" : "var(--cc-border)"}`,
@@ -298,7 +292,7 @@ function KindIcon({ icon: Icon, token }: { icon: IconComponent; token: string })
       style={{
         width: 22,
         height: 22,
-        borderRadius: 7,
+        borderRadius: 8,
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -329,7 +323,7 @@ function OverflowButton({ name }: { name: string }) {
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 7,
+        borderRadius: 8,
         background: "none",
         border: "1px solid var(--cc-border)",
         color: "var(--cc-muted)",
@@ -361,13 +355,13 @@ function CardHeader({
         alignItems: "center",
         gap: 8,
         flexWrap: "wrap",
-        paddingBottom: 10,
+        paddingBottom: 12,
         marginBottom: 4,
         borderBottom: "1px solid var(--cc-line)",
       }}
     >
       {icon && <KindIcon icon={icon} token={token} />}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -390,7 +384,7 @@ function FieldRow({
       <div style={{ minWidth: 0 }}>
         <div style={LABEL}>{label}</div>
         {hint && (
-          <div style={{ fontSize: 9, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
+          <div style={{ fontSize: 10, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
         )}
       </div>
       <div style={{ minWidth: 0 }}>{children}</div>
@@ -429,11 +423,11 @@ function SettingText({
         data-dirty={dirty ? "true" : "false"}
         className="w-full rounded"
         style={{
-          height: 26,
+          height: 28,
           padding: "0 8px",
           fontSize: 11,
           fontFamily: mono ? "var(--font-mono, monospace)" : "inherit",
-          borderRadius: 7,
+          borderRadius: 8,
           background: "var(--cc-elev)",
           border: `1px solid ${dirty ? DIRTY : "var(--cc-border)"}`,
           color: dirty ? DIRTY : "var(--cc-fg)",
@@ -469,11 +463,9 @@ function SettingToggle({
       className="transition-colors hover-bg-surface"
       style={{
         height: 22,
-        padding: "0 10px",
+        padding: "0 12px",
         fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: ".06em",
-        textTransform: "uppercase",
+        fontWeight: 500,
         border: "none",
         background: active ? "var(--cc-accent)" : "transparent",
         color: active ? ACCENT_FG : "var(--cc-dim)",
@@ -525,7 +517,7 @@ function SettingSlider({
   const value = typeof raw === "number" && !Number.isNaN(raw) ? raw : fallback;
   return (
     <FieldRow label={label} hint={hint}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
         <input
           type="range"
           min={min}
@@ -545,7 +537,7 @@ function SettingSlider({
         <span
           style={{
             fontSize: 12,
-            fontWeight: 700,
+            fontWeight: 500,
             minWidth: 40,
             textAlign: "right",
             color: dirty ? DIRTY : "var(--cc-fg)",
@@ -563,7 +555,7 @@ function CapabilityChips({ capabilities }: { capabilities?: string[] | null }) {
   const have = new Set(Array.isArray(capabilities) ? capabilities : []);
   return (
     <FieldRow label="Capabilities" hint="Dimmed = not offered by this backend">
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
         {ALL_CAPABILITIES.map((cap) => {
           const present = have.has(cap);
           return (
@@ -574,10 +566,8 @@ function CapabilityChips({ capabilities }: { capabilities?: string[] | null }) {
               title={present ? `${cap} available` : `${cap} not offered by this backend`}
               style={{
                 fontSize: 10,
-                fontWeight: 700,
-                letterSpacing: ".06em",
-                textTransform: "uppercase",
-                padding: "2px 7px",
+                fontWeight: 500,
+                padding: "2px 8px",
                 borderRadius: 999,
                 color: present ? "var(--cc-accent)" : "var(--cc-muted)",
                 background: present ? tint("var(--cc-accent)", 8) : "transparent",
@@ -631,7 +621,7 @@ function StaleUrlNote({ name }: { name: string }) {
       style={{
         display: "flex",
         alignItems: "flex-start",
-        gap: 6,
+        gap: 8,
         marginTop: 4,
         fontSize: 11,
         lineHeight: 1.5,
@@ -812,7 +802,7 @@ function VllmModelsFolderSection({ provider }: { provider: ProviderRow | null | 
   return (
     <div
       data-testid="vllm-models-dir"
-      style={{ borderTop: "1px solid var(--cc-line)", marginTop: 10, paddingTop: 10 }}
+      style={{ borderTop: "1px solid var(--cc-line)", marginTop: 12, paddingTop: 12 }}
     >
       <SectionTitle note="applies immediately — not on Save changes">Models Folder</SectionTitle>
 
@@ -845,11 +835,11 @@ function VllmModelsFolderSection({ provider }: { provider: ProviderRow | null | 
           data-testid="vllm-models-dir-input"
           className="w-full rounded"
           style={{
-            height: 26,
+            height: 28,
             padding: "0 8px",
             fontSize: 11,
             fontFamily: "var(--font-mono, monospace)",
-            borderRadius: 7,
+            borderRadius: 8,
             background: "var(--cc-elev)",
             border: "1px solid var(--cc-border)",
             color: "var(--cc-fg)",
@@ -872,8 +862,8 @@ function VllmModelsFolderSection({ provider }: { provider: ProviderRow | null | 
             <span
               data-testid="vllm-models-dir-exists"
               style={{
-                marginLeft: 6,
-                fontWeight: 700,
+                marginLeft: 8,
+                fontWeight: 500,
                 color: current?.exists ? "var(--cc-idle)" : "var(--cc-error)",
               }}
             >
@@ -922,9 +912,9 @@ function VllmModelsFolderSection({ provider }: { provider: ProviderRow | null | 
             display: "flex",
             gap: 8,
             alignItems: "flex-start",
-            marginTop: 10,
-            padding: "8px 10px",
-            borderRadius: 9,
+            marginTop: 12,
+            padding: "8px 12px",
+            borderRadius: 8,
             fontSize: 11,
             lineHeight: 1.5,
             color: "var(--cc-error)",
@@ -941,7 +931,7 @@ function VllmModelsFolderSection({ provider }: { provider: ProviderRow | null | 
         <div
           role="note"
           data-testid="vllm-models-dir-saved"
-          style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-idle)", paddingTop: 6 }}
+          style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-idle)", paddingTop: 8 }}
         >
           Saved and persisted.
           {modelsRefreshed
@@ -973,9 +963,9 @@ function Callout({
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: token,
@@ -1181,7 +1171,7 @@ function OpenRouterCard({ get, setField, isDirty }: SettingsPageProps) {
         hint={source === "ui" ? "Saving replaces the current key" : undefined}
         action={<ActionButton label={busy ? "Saving…" : "Save"} onClick={save} disabled={busy} accent />}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <input
             type={showKey ? "text" : "password"}
             value={keyInput}
@@ -1198,10 +1188,10 @@ function OpenRouterCard({ get, setField, isDirty }: SettingsPageProps) {
             style={{
               flex: 1,
               minWidth: 0,
-              height: 26,
+              height: 28,
               padding: "0 8px",
               fontSize: 11,
-              borderRadius: 7,
+              borderRadius: 8,
               background: "var(--cc-elev)",
               border: "1px solid var(--cc-border)",
               color: "var(--cc-fg)",
@@ -1216,8 +1206,8 @@ function OpenRouterCard({ get, setField, isDirty }: SettingsPageProps) {
             className="rounded transition-colors hover-bg-elevated"
             style={{
               width: 26,
-              height: 26,
-              borderRadius: 7,
+              height: 28,
+              borderRadius: 8,
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
@@ -1463,7 +1453,7 @@ export default function ProvidersSettings({
           <OverflowButton name="vLLM" />
         </CardHeader>
 
-        <div style={{ fontSize: 11, color: "var(--cc-dim)", padding: "6px 0 2px" }}>
+        <div style={{ fontSize: 11, color: "var(--cc-dim)", padding: "8px 0 2px" }}>
           Served direct on its own port, so continuous batching
           is not serialised.
         </div>
