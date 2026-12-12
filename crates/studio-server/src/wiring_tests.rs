@@ -239,7 +239,7 @@ async fn agent_spawn_goes_through_the_shared_spend_gate() {
 // ...and so is a phone's spawn (Remote v1), through the same function.
 #[tokio::test]
 async fn remote_spawn_goes_through_the_shared_spend_gate() {
-    let r = blocked_rig(json!({"remote": {"enabled": true}}));
+    let r = blocked_rig(json!({"remote": {"enabled": true, "hostname": "https://studio.example.com"}}));
     let app = app(&r.svc);
     let (s, p) = call_h(&app, "POST", "/api/remote/pairings", &[], None).await;
     assert_eq!(s, StatusCode::OK, "{p}");

@@ -148,6 +148,7 @@ async fn every_device_route_requires_a_device() {
 #[tokio::test]
 async fn pairing_round_trip_then_the_token_opens_hello() {
     let r = rig();
+    r.core.settings.update(&json!({"remote": {"hostname": "https://studio.example.com"}})).unwrap();
     let (s, p) = send(r.app(), "POST", "/api/remote/pairings", None, LOOPBACK_HOST, None).await;
     assert_eq!(s, StatusCode::OK);
     let code = p["code"].as_str().unwrap().to_string();
@@ -222,15 +223,19 @@ async fn admin_pairings_409_when_disabled_and_url_precedence() {
     assert!(url.starts_with("http://") && url.ends_with(":9123"), "{url}");
     let qr: Value = serde_json::from_str(p["qr_payload"].as_str().unwrap()).unwrap();
     assert!(qr.get("access").is_none());
-    // No hostname, no LAN mode: the app's own port.
+    // No hostname, no LAN mode: the loopback-only app port reaches nobody, so refuse and mint no code.
     r.core.settings.update(&json!({"remote": {"hostname": "", "lan": {"enabled": false}}})).unwrap();
-    let (_, p) = send(r.app(), "POST", "/api/remote/pairings", None, LOOPBACK_HOST, None).await;
-    assert!(p["url"].as_str().unwrap().ends_with(":8520"), "{}", p["url"]);
+    let before = std::fs::read(r.gw.devices.path()).unwrap();
+    let (s, b) = send(r.app(), "POST", "/api/remote/pairings", None, LOOPBACK_HOST, None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(b["error"].as_str().unwrap().contains("Only devices on this network"), "{b}");
+    assert_eq!(std::fs::read(r.gw.devices.path()).unwrap(), before, "no pairing code was created");
 }
 
 #[tokio::test]
 async fn three_outstanding_pairings_at_most() {
     let r = rig();
+    r.core.settings.update(&json!({"remote": {"hostname": "https://studio.example.com"}})).unwrap();
     let mut codes = Vec::new();
     for _ in 0..4 {
         let (_, p) = send(r.app(), "POST", "/api/remote/pairings", None, LOOPBACK_HOST, None).await;

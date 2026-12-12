@@ -1444,6 +1444,12 @@ async fn create_pairing(State(gw): Gw) -> Response {
     if !RemoteGateway::remote_enabled_in(&settings) {
         return error(409, "remote disabled");
     }
+    let (wanted, lan_port) = lan_settings(&settings);
+    let hostname = RemoteGateway::hostname_in(&settings);
+    // The main listener is loopback-only, so without LAN mode or a saved address no URL can reach us.
+    if !wanted && hostname.is_empty() {
+        return error(409, "no address can reach this machine: turn on \"Only devices on this network\" or save an address");
+    }
     let devices = gw.devices.clone();
     let pairing = match tokio::task::spawn_blocking(move || devices.create_pairing()).await {
         Ok(Ok(p)) => p,
@@ -1453,18 +1459,13 @@ async fn create_pairing(State(gw): Gw) -> Response {
         }
         Err(e) => return error(500, &e.to_string()),
     };
-    let (wanted, lan_port) = lan_settings(&settings);
-    let hostname = RemoteGateway::hostname_in(&settings);
-    let port = gw.app_port();
     let url = match blocking(move || {
         // Local-network mode is a choice of HOW devices reach this machine, so
         // it wins over a stored hostname (that address stays saved).
         if wanted {
             format!("http://{}:{lan_port}", lan_ipv4())
-        } else if !hostname.is_empty() {
-            hostname
         } else {
-            format!("http://{}:{port}", lan_ipv4())
+            hostname
         }
     })
     .await

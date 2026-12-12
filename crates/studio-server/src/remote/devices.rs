@@ -154,28 +154,29 @@ impl DeviceStore {
 
     // -- persistence ---------------------------------------------------------
 
-    /// The store, or an empty shape for a missing/corrupt/non-object file.
-    fn read(&self) -> Map<String, Value> {
+    /// The store; empty for a missing or blank file. Any other failure is an
+    /// error so no mutator ever writes an empty map over unreadable devices.
+    fn read(&self) -> std::io::Result<Map<String, Value>> {
         let raw = match std::fs::read_to_string(&self.path) {
             Ok(r) => r,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return empty_store(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty_store()),
             Err(e) => {
-                tracing::warn!(target: LOG, "Failed to read remote device store {} -- treating as empty: {e}", self.path.display());
-                return empty_store();
+                tracing::warn!(target: LOG, "Failed to read remote device store {} -- refusing to use it: {e}", self.path.display());
+                return Err(e);
             }
         };
         if raw.trim().is_empty() {
-            return empty_store();
+            return Ok(empty_store());
         }
         let data = match serde_json::from_str::<Value>(&raw) {
             Ok(Value::Object(m)) => m,
             Ok(_) => {
-                tracing::warn!(target: LOG, "Remote device store {} did not contain an object -- treating as empty", self.path.display());
-                return empty_store();
+                tracing::warn!(target: LOG, "Remote device store {} did not contain an object -- refusing to use it", self.path.display());
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "remote device store is not a JSON object"));
             }
             Err(e) => {
-                tracing::warn!(target: LOG, "Remote device store {} contains invalid JSON -- treating as empty: {e}", self.path.display());
-                return empty_store();
+                tracing::warn!(target: LOG, "Remote device store {} contains invalid JSON -- refusing to use it: {e}", self.path.display());
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e));
             }
         };
         let mut out = empty_store();
@@ -184,7 +185,7 @@ impl DeviceStore {
                 out.insert(key.into(), v.clone());
             }
         }
-        out
+        Ok(out)
     }
 
     fn write(&self, data: &Map<String, Value>) -> std::io::Result<()> {
@@ -214,7 +215,7 @@ impl DeviceStore {
     pub fn create_pairing(&self) -> std::io::Result<Pairing> {
         let _g = lock(&self.state);
         let now = (self.now)();
-        let mut data = self.read();
+        let mut data = self.read()?;
         let mut live = Self::live_pairings(Self::arr(&data, "pairings"), now);
         let raw: String = (0..CODE_LENGTH).map(|_| CODE_ALPHABET[rand::random_range(0..CODE_ALPHABET.len())] as char).collect();
         let code = format_code(&raw);
@@ -237,7 +238,7 @@ impl DeviceStore {
         let wanted = normalize_code(code);
         let _g = lock(&self.state);
         let now = (self.now)();
-        let mut data = self.read();
+        let mut data = self.read().map_err(RedeemError::Io)?;
         let all_pairings = Self::arr(&data, "pairings").clone();
         let mut pairings = Self::live_pairings(&all_pairings, now);
 
@@ -323,7 +324,8 @@ impl DeviceStore {
         let digest = sha256_hex(token);
         let now = (self.now)();
         let mut st = lock(&self.state);
-        let mut data = self.read();
+        // Fail closed: an unreadable store authenticates nobody and is never flushed over.
+        let mut data = self.read().ok()?;
         let mut devices = Self::arr(&data, "devices").clone();
         let idx = devices.iter().position(|e| {
             e.get("token_sha256").and_then(Value::as_str).map(|s| ct_eq(s, &digest)).unwrap_or(false)
@@ -371,7 +373,7 @@ impl DeviceStore {
 
     /// Every device record, revoked ones included.
     pub fn list_devices(&self) -> Vec<Device> {
-        let data = self.read();
+        let data = self.read().unwrap_or_default();
         Self::arr(&data, "devices")
             .iter()
             .filter_map(|e| {
@@ -390,7 +392,7 @@ impl DeviceStore {
     /// Stamp `device_id` revoked. `Ok(false)` if it was unknown.
     pub fn revoke(&self, device_id: &str) -> std::io::Result<bool> {
         let _g = lock(&self.state);
-        let mut data = self.read();
+        let mut data = self.read()?;
         let mut devices = Self::arr(&data, "devices").clone();
         let Some(idx) = devices.iter().position(|e| e.get("id").and_then(Value::as_str) == Some(device_id)) else {
             return Ok(false);
@@ -613,6 +615,24 @@ mod tests {
         }
         // Non-list members are coerced to empty and the store keeps working.
         assert!(s.create_pairing().is_ok());
+    }
+
+    #[test]
+    fn a_corrupt_store_refuses_every_write_and_keeps_its_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let (s, _c) = store(d.path());
+        for bad in ["{not json", "[]", "42"] {
+            std::fs::write(s.path(), bad).unwrap();
+            assert!(s.create_pairing().is_err(), "{bad:?}");
+            assert!(s.revoke("dv_any").is_err(), "{bad:?}");
+            assert!(matches!(s.redeem_pairing("ABCD-EFGH", "Phone"), Err(RedeemError::Io(_))), "{bad:?}");
+            assert!(s.authenticate("anything").is_none());
+            assert_eq!(std::fs::read_to_string(s.path()).unwrap(), bad, "the file is left byte-identical");
+        }
+        // A missing file is still a fresh, working store.
+        std::fs::remove_file(s.path()).unwrap();
+        assert!(s.create_pairing().is_ok());
+        assert!(!s.revoke("dv_any").unwrap());
     }
 
     #[test]
