@@ -95,7 +95,7 @@ const INT_LEAVES: [&str; 2] = ["appearance.background.blur", "remote.lan.port"];
 const ENUM_VALUES: [(&str, &[&str]); 4] = [
     ("spend.mode", &["subscription", "api"]),
     ("spend.period", &["daily", "weekly", "monthly"]),
-    ("dictation.model", &["large-v3-turbo", "large-v3", "small", "base"]),
+    ("dictation.model", &["large-v3-turbo", "large-v3", "small", "base", "cohere-transcribe-2", "cohere-transcribe-2-nano"]),
     ("dictation.device", &["auto", "gpu", "cpu"]),
 ];
 
@@ -342,4 +342,16 @@ impl SettingsStore {
 pub enum UpdateError {
     Invalid(String),
     Io(std::io::Error),
+}
+
+#[cfg(test)]
+mod catalogue_tests {
+    /// A model the picker offers but settings refuse cannot be selected at all.
+    #[test]
+    fn every_catalogue_model_can_be_saved() {
+        let allowed = super::ENUM_VALUES.iter().find(|(k, _)| *k == "dictation.model").unwrap().1;
+        for m in crate::dictation::download::default_models() {
+            assert!(allowed.contains(&m.id.as_str()), "{} is offered but cannot be saved", m.id);
+        }
+    }
 }
