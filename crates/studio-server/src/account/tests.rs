@@ -76,6 +76,8 @@ async fn toggle_off_makes_no_network_call() {
     for r in [&r, &r2] {
         assert_eq!(api(r, "GET", "/api/account", None).await.1["status"], "off");
         assert_eq!(api(r, "POST", "/api/account/signin", None).await, (409, json!({"error": "disabled", "message": "The Plexar account is turned off."})));
+        assert_eq!(api(r, "POST", "/api/account/signin", Some(json!({"provider": "github"}))).await.0, 409);
+        assert_eq!(api(r, "POST", "/api/account/signin", Some(json!({"provider": "gitlab"}))).await.0, 400);
         assert_eq!(api(r, "GET", "/api/account/devices", None).await.0, 409);
         assert_eq!(api(r, "POST", "/api/account/connect", Some(json!({"device_id": "d".repeat(32)}))).await.0, 409);
         assert_eq!(api(r, "GET", "/api/account/requests", None).await, (200, json!({"incoming": [], "outgoing": []})));

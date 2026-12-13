@@ -252,7 +252,7 @@ impl Account {
         })
     }
 
-    pub async fn signin(self: &Arc<Self>) -> Result<String, ApiErr> {
+    pub async fn signin(self: &Arc<Self>, provider: &str) -> Result<String, ApiErr> {
         if !self.enabled() {
             return self.gate().map(|_| String::new());
         }
@@ -268,7 +268,7 @@ impl Account {
             g.keys.as_ref().unwrap().pubkey()
         };
         let v = self
-            .call(Method::POST, "/v1/signin/start", Some(json!({"device_pubkey": pubkey, "device_name": self.device_name, "kind": "computer"})), false)
+            .call(Method::POST, "/v1/signin/start", Some(json!({"device_pubkey": pubkey, "device_name": self.device_name, "kind": "computer", "provider": provider})), false)
             .await?;
         let (login_url, poll_id) = (s(&v["login_url"]), s(&v["poll_id"]));
         let gen = {

@@ -147,9 +147,9 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
     refresh();
   };
 
-  const signIn = () =>
+  const signIn = (provider: "google" | "github") =>
     act(async () => {
-      const { login_url } = await api<{ login_url: string }>("/api/account/signin", "POST");
+      const { login_url } = await api<{ login_url: string }>("/api/account/signin", "POST", { provider });
       openExternal(login_url);
     });
 
@@ -162,7 +162,7 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
     <div style={CARD} data-testid="card-account">
       <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>Plexar account</div>
       <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--cc-dim)", lineHeight: 1.5 }}>
-        Sign in with Google to reach your own computers from anywhere. No setup, and the relay can't read your traffic.
+        Sign in with Google or GitHub to reach your own computers from anywhere. No setup, and the relay can't read your traffic.
       </p>
 
       <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0 4px", cursor: "pointer" }}>
@@ -185,7 +185,10 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
               Waiting for you to finish in the browser…
             </span>
           ) : (
-            <Button label="Sign in with Google" accent testId="account-signin" onClick={signIn} />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button label="Sign in with Google" accent testId="account-signin" onClick={() => signIn("google")} />
+              <Button label="Sign in with GitHub" testId="account-signin-github" onClick={() => signIn("github")} />
+            </div>
           )}
         </div>
       )}

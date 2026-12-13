@@ -14,6 +14,11 @@ export interface Env {
   GOOGLE_TOKEN_URL: string;
   GOOGLE_JWKS_URL: string;
   GOOGLE_ISSUER: string;
+  GITHUB_CLIENT_ID: string;
+  GITHUB_CLIENT_SECRET: string;
+  GITHUB_AUTH_URL: string;
+  GITHUB_TOKEN_URL: string;
+  GITHUB_USER_URL: string;
   TRAFFIC_CAP_BYTES?: string;
 }
 
@@ -34,34 +39,41 @@ async function signinStart(req: Request, env: Env): Promise<Response> {
   const kind = b?.kind;
   if (!pk || pk.length !== 32 || typeof name !== "string" || !name.trim() || name.length > 64 || (kind !== "computer" && kind !== "phone"))
     return fail(400, "bad_request", "Need device_pubkey (32-byte Ed25519, base64url), device_name (1..64) and kind computer|phone.");
+  const provider = b?.provider ?? "google";
+  if (provider !== "google" && provider !== "github") return fail(400, "bad_request", "provider must be google or github.");
   const poll_id = b64u(crypto.getRandomValues(new Uint8Array(32)));
   await login(env, poll_id).create(b!.device_pubkey as string, name.trim(), kind as Kind);
-  const login_url = `${new URL(req.url).origin}/auth/google/start?poll=${poll_id}`;
+  const login_url = `${new URL(req.url).origin}/auth/${provider}/start?poll=${poll_id}`;
   return Response.json({ login_url, poll_id, expires_in: LOGIN_TTL_MS / 1000 });
 }
 
-async function googleStart(req: Request, env: Env): Promise<Response> {
+type Provider = "google" | "github";
+
+// Browser hit /auth/<provider>/start: same login attempt, state cookie and PKCE for both providers.
+const startFor = (provider: Provider) => async (req: Request, env: Env): Promise<Response> => {
   const url = new URL(req.url);
   const poll = url.searchParams.get("poll") ?? "";
   if (!POLL_ID.test(poll)) return fail(400, "bad_request", "Missing poll id.");
   const r = await login(env, poll).begin(poll);
   if (isRefusal(r)) return refuse(r);
-  const to = new URL(env.GOOGLE_AUTH_URL);
-  to.search = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID,
-    redirect_uri: `${url.origin}/auth/google/callback`,
+  const common = {
+    redirect_uri: `${url.origin}/auth/${provider}/callback`,
     response_type: "code",
-    scope: "openid",
     state: r.state,
-    nonce: r.nonce,
     code_challenge: b64u(await sha256(r.verifier)),
     code_challenge_method: "S256",
-  }).toString();
+  };
+  const to = new URL(provider === "google" ? env.GOOGLE_AUTH_URL : env.GITHUB_AUTH_URL);
+  to.search = new URLSearchParams(
+    provider === "google"
+      ? { client_id: env.GOOGLE_CLIENT_ID, scope: "openid", nonce: r.nonce, ...common }
+      : { client_id: env.GITHUB_CLIENT_ID, scope: "", ...common }, // no scopes: public profile only, no email
+  ).toString();
   return new Response(null, {
     status: 302,
     headers: { Location: to.toString(), "Set-Cookie": `${COOKIE}=${r.state}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=${LOGIN_TTL_MS / 1000}` },
   });
-}
+};
 
 function jsonPart(s: string): Record<string, unknown> | null {
   const b = fromB64u(s);
@@ -100,7 +112,50 @@ async function verifyIdToken(env: Env, token: string, nonce: string): Promise<st
   return ok ? (claims.sub as string) : null;
 }
 
-async function googleCallback(req: Request, env: Env): Promise<Response> {
+// Exchanges the code and returns the provider's stable user id, or a refusal.
+async function googleIdentity(env: Env, origin: string, code: string, c: { verifier: string; nonce: string }): Promise<string | Refusal> {
+  const tok = await fetch(env.GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: `${origin}/auth/google/callback`,
+      code_verifier: c.verifier,
+    }),
+  });
+  const idToken = tok.ok ? ((await tok.json()) as { id_token?: unknown }).id_token : undefined;
+  if (typeof idToken !== "string") return { status: 502, error: "provider_error", message: "Could not exchange the sign-in code." };
+  const sub = await verifyIdToken(env, idToken, c.nonce);
+  return sub ?? { status: 401, error: "bad_id_token", message: "The provider's identity token did not verify." };
+}
+
+// GitHub is plain OAuth: token endpoint (with PKCE), then the user endpoint; only the numeric id is kept.
+async function githubIdentity(env: Env, origin: string, code: string, c: { verifier: string }): Promise<string | Refusal> {
+  const failed: Refusal = { status: 502, error: "provider_error", message: "Could not exchange the sign-in code." };
+  const tok = await fetch(env.GITHUB_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({
+      code,
+      client_id: env.GITHUB_CLIENT_ID,
+      client_secret: env.GITHUB_CLIENT_SECRET,
+      redirect_uri: `${origin}/auth/github/callback`,
+      code_verifier: c.verifier,
+    }),
+  });
+  const access = tok.ok ? ((await tok.json().catch(() => ({}))) as { access_token?: unknown }).access_token : undefined;
+  if (typeof access !== "string" || !access) return failed;
+  const user = await fetch(env.GITHUB_USER_URL, {
+    headers: { Authorization: `Bearer ${access}`, Accept: "application/vnd.github+json", "User-Agent": SERVICE },
+  });
+  const id = user.ok ? ((await user.json().catch(() => ({}))) as { id?: unknown }).id : undefined;
+  return Number.isSafeInteger(id) && (id as number) > 0 ? String(id) : failed;
+}
+
+const callbackFor = (provider: Provider) => async (req: Request, env: Env): Promise<Response> => {
   const url = new URL(req.url);
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
@@ -113,31 +168,17 @@ async function googleCallback(req: Request, env: Env): Promise<Response> {
   if (isRefusal(c)) return refuse(c);
 
   const finish = async (r: Refusal) => (await lg.finish({ error: r.error, message: r.message }), refuse(r));
-  const tok = await fetch(env.GOOGLE_TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${url.origin}/auth/google/callback`,
-      code_verifier: c.verifier,
-    }),
-  });
-  const idToken = tok.ok ? ((await tok.json()) as { id_token?: unknown }).id_token : undefined;
-  if (typeof idToken !== "string") return finish({ status: 502, error: "provider_error", message: "Could not exchange the sign-in code." });
-  const sub = await verifyIdToken(env, idToken, c.nonce);
-  if (!sub) return finish({ status: 401, error: "bad_id_token", message: "The provider's identity token did not verify." });
+  const who = await (provider === "google" ? googleIdentity : githubIdentity)(env, url.origin, code, c);
+  if (typeof who !== "string") return finish(who);
 
-  const account_id = hex(await sha256(`google:${sub}`)); // D20: only a hash of the provider id is kept
+  const account_id = hex(await sha256(`${provider}:${who}`)); // D20: only a hash of the provider id is kept; D31: providers never merge
   const reg = await accountStub(env, account_id).register(c.pubkey, c.name, c.kind);
   if (isRefusal(reg)) return finish(reg);
   await lg.finish({ account_id, device_id: reg.device_id });
   return new Response("<!doctype html><title>Signed in</title><p>Signed in. You can close this window and return to Plexar Studio.</p>", {
     headers: { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": `${COOKIE}=; Path=/auth; Max-Age=0` },
   });
-}
+};
 
 async function signinPoll(req: Request, env: Env): Promise<Response> {
   const b = await readJson(req);
@@ -159,8 +200,10 @@ const routes: Record<string, Handler> = {
   "GET /health": () => Response.json({ ok: true, service: SERVICE }),
   "POST /v1/signin/start": signinStart,
   "POST /v1/signin/poll": signinPoll,
-  "GET /auth/google/start": googleStart,
-  "GET /auth/google/callback": googleCallback,
+  "GET /auth/google/start": startFor("google"),
+  "GET /auth/google/callback": callbackFor("google"),
+  "GET /auth/github/start": startFor("github"),
+  "GET /auth/github/callback": callbackFor("github"),
   "GET /v1/devices": signed,
   "POST /v1/connect": signed,
   "GET /v1/socket": signed,

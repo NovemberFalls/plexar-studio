@@ -22,11 +22,21 @@ export async function idToken(claims: Record<string, unknown>, key: CryptoKey = 
 
 // What the fake token endpoint answers next.
 export const issuer = { nextIdToken: "" };
+// Fake GitHub: code -> access token -> user id. tokenFails makes the code exchange answer an OAuth error.
+export const github = { id: 1 as number, tokenFails: false, lastTokenBody: "" };
 const realFetch = globalThis.fetch;
 vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (url === "https://issuer.test/jwks") return Response.json({ keys: [jwk] });
   if (url === "https://issuer.test/token") return Response.json({ id_token: issuer.nextIdToken });
+  if (url === "https://github.test/login/oauth/access_token") {
+    github.lastTokenBody = String(init?.body ?? "");
+    return Response.json(github.tokenFails ? { error: "bad_verification_code" } : { access_token: `gho_${github.id}` });
+  }
+  if (url === "https://github.test/user") {
+    const auth = new Headers(init?.headers).get("Authorization");
+    return auth?.startsWith("Bearer gho_") ? Response.json({ id: Number(auth.slice(11)), login: "octo" }) : new Response("", { status: 401 });
+  }
   return realFetch(input, init);
 });
 
@@ -63,9 +73,9 @@ export async function poll(pollId: string, key: CryptoKey) {
 }
 
 // start -> /auth/google/start; returns what the browser holds before the provider redirect back.
-export async function beginLogin(kind = "computer", name = "box") {
+export async function beginLogin(kind = "computer", name = "box", provider?: string) {
   const { keys, pubkey } = await newKeys();
-  const start = (await (await post("/v1/signin/start", { device_pubkey: pubkey, device_name: name, kind })).json()) as {
+  const start = (await (await post("/v1/signin/start", { device_pubkey: pubkey, device_name: name, kind, provider })).json()) as {
     login_url: string;
     poll_id: string;
   };
@@ -75,8 +85,8 @@ export async function beginLogin(kind = "computer", name = "box") {
   return { keys, pubkey, poll_id: start.poll_id, state: loc.searchParams.get("state")!, nonce: loc.searchParams.get("nonce")!, cookie, loc };
 }
 
-export const callback = (state: string, cookie?: string, code = "c0de") =>
-  SELF.fetch(`${ORIGIN}/auth/google/callback?code=${code}&state=${encodeURIComponent(state)}`, { headers: cookie ? { Cookie: cookie } : {} });
+export const callback = (state: string, cookie?: string, code = "c0de", provider = "google") =>
+  SELF.fetch(`${ORIGIN}/auth/${provider}/callback?code=${code}&state=${encodeURIComponent(state)}`, { headers: cookie ? { Cookie: cookie } : {} });
 
 export async function signIn(sub: string, kind = "computer", name = "box"): Promise<Dev> {
   const l = await beginLogin(kind, name);

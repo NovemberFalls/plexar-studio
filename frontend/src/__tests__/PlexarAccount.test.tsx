@@ -50,6 +50,16 @@ describe("Plexar account card", () => {
     await waitFor(() => expect(calls.some((c) => c.url === "/api/open-url" && c.body?.includes("example.test/login"))).toBe(true));
   });
 
+  it("Sign in with GitHub posts provider github", async () => {
+    const calls = setup();
+    fireEvent.click(await screen.findByTestId("account-signin-github"));
+    await waitFor(() => {
+      const c = calls.find((x) => x.url === "/api/account/signin");
+      expect(c?.method).toBe("POST");
+      expect(JSON.parse(c!.body!)).toEqual({ provider: "github" });
+    });
+  });
+
   it("online lists devices and Connect posts the device id", async () => {
     const calls = setup({ account: { status: "online", device_name: "Desk" } });
     fireEvent.click(await screen.findByTestId("account-connect-lap"));

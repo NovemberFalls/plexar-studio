@@ -18,10 +18,13 @@ class_name = "Login"
 tag = "v2"
 new_sqlite_classes = ["Login"]
 
-# GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set as secrets (P1); never committed.
+# GOOGLE_CLIENT_ID/SECRET (P1) and GITHUB_CLIENT_ID/SECRET (P2) are set as secrets; never committed.
 [vars]
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUER = "https://accounts.google.com"
+GITHUB_AUTH_URL = "https://github.com/login/oauth/authorize"
+GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
+GITHUB_USER_URL = "https://api.github.com/user"
 TRAFFIC_CAP_BYTES = "1073741824"

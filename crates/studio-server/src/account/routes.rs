@@ -30,8 +30,13 @@ async fn status(State(a): State<Arc<Account>>) -> Json<Value> {
     Json(a.status())
 }
 
-async fn signin(State(a): State<Arc<Account>>) -> Res {
-    Ok(Json(json!({"login_url": a.signin().await?})))
+async fn signin(State(a): State<Arc<Account>>, body: Option<Json<Value>>) -> Res {
+    let provider = match body.as_ref().map(|b| &b["provider"]) {
+        None | Some(Value::Null) => "google",
+        Some(Value::String(p)) if p == "google" || p == "github" => p.as_str(),
+        _ => return Err(bad("provider must be google or github")),
+    };
+    Ok(Json(json!({"login_url": a.signin(provider).await?})))
 }
 
 async fn signout(State(a): State<Arc<Account>>) -> Res {

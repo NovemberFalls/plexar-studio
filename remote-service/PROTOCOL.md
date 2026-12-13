@@ -8,7 +8,7 @@ The contract Studio (B1) and the phone (C1) code against. Base URL: `https://stu
 
 | Name | Form |
 |---|---|
-| `account_id` | 64 lowercase hex = SHA-256 of `"google:" + sub`. The service stores no email or profile (D20). |
+| `account_id` | 64 lowercase hex = SHA-256 of `"google:" + sub` or `"github:" + <numeric GitHub user id>`. Google and GitHub sign-ins are always separate accounts (D31). The service stores no email or profile (D20). |
 | `device_id` | 32 lowercase hex (16 random bytes), unique within the account. |
 | `poll_id` | b64u of 32 random bytes. |
 | `request_id` | 32 lowercase hex. |
@@ -68,9 +68,9 @@ Every refusal is `{"error": "<code>", "message": "<human text>"}` with the statu
 
 ## Sign-in (A2) — device-login style
 
-1. `POST /v1/signin/start` body `{"device_pubkey": b64u, "device_name": string (1..64), "kind": "computer"|"phone"}`
+1. `POST /v1/signin/start` body `{"device_pubkey": b64u, "device_name": string (1..64), "kind": "computer"|"phone", "provider"?: "google"|"github"}` (provider defaults to `google`)
    → `200 {"login_url": string, "poll_id": string, "expires_in": 600}`.
-2. The device opens `login_url` (`/auth/google/start?poll=<poll_id>`) in a browser. That answers `302` to
+2. The device opens `login_url` (`/auth/<provider>/start?poll=<poll_id>`) in a browser. That answers `302` to
    Google with `state`, `nonce` and PKCE (`S256`), and sets an HttpOnly cookie `plexar_login` holding the state.
 3. Google redirects to `/auth/google/callback?code&state`. The service checks the state against the
    login and the cookie, exchanges the code (with the PKCE verifier), verifies the id_token (RS256 against
@@ -84,6 +84,12 @@ Every refusal is `{"error": "<code>", "message": "<human text>"}` with the statu
    (a further poll gets `login_unknown`).
    → `200 {"status": "failed", "error", "message"}` once, if the callback refused (e.g. `device_limit`).
    → `401 unauthorized` if signed by another key; `410 login_expired` after 10 minutes.
+
+**GitHub** (`/auth/github/start`, `/auth/github/callback`) follows the same steps, login attempt, state
+cookie and once-only rules. GitHub is OAuth, not OIDC: there is no nonce or id_token. The service uses
+PKCE (`S256`, which GitHub supports for OAuth apps) plus state, requests no scopes (no email), exchanges
+the code at the token endpoint, calls the user endpoint with the access token, and keeps only the numeric
+`id`. A failed exchange or user lookup is `provider_error` 502 (and `failed` to the poll).
 
 Signing in again with an already-registered public key returns the same `device_id`.
 
@@ -140,4 +146,5 @@ frame is dropped and the sender gets `traffic_cap`.
 ## Configuration (env)
 
 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (secret), `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`,
-`GOOGLE_JWKS_URL`, `GOOGLE_ISSUER`, `TRAFFIC_CAP_BYTES`.
+`GOOGLE_JWKS_URL`, `GOOGLE_ISSUER`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (secret), `GITHUB_AUTH_URL`,
+`GITHUB_TOKEN_URL`, `GITHUB_USER_URL`, `TRAFFIC_CAP_BYTES`.
