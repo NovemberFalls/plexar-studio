@@ -50,12 +50,12 @@ function fmtCost(n: unknown): string {
   return `$${n.toFixed(2)}`;
 }
 
-/** 9px/700 uppercase section label used throughout the Inspector. */
+/** 11px muted section label used throughout the Inspector. */
 function SectionLabel({ children }: { children?: ReactNode }) {
   return (
     <div
-      className="text-[9px] font-bold uppercase"
-      style={{ color: "var(--cc-muted)", letterSpacing: ".08em", marginBottom: 6 }}
+      className="text-[11px] font-medium"
+      style={{ color: "var(--cc-muted)", marginBottom: 8 }}
     >
       {children}
     </div>
@@ -115,14 +115,14 @@ function ActionButton({ icon: Icon, label, onClick, danger, disabled }: {
       aria-label={label}
       className="flex items-center justify-center gap-1.5 rounded transition-colors hover-bg-elevated"
       style={{
-        height: 30,
+        height: 28,
         background: "var(--cc-surface)",
         border: `1px solid ${danger ? "color-mix(in srgb, var(--cc-error) 40%, transparent)" : "var(--cc-border)"}`,
         color: danger ? "var(--cc-error)" : "var(--cc-fg)",
         opacity: disabled ? 0.5 : 1,
         cursor: disabled ? "not-allowed" : "pointer",
         fontSize: 11,
-        fontWeight: 600,
+        fontWeight: 500,
       }}
     >
       {Icon && <Icon size={12} style={{ flexShrink: 0 }} />}
@@ -150,28 +150,28 @@ function BridgeCard({ bridge, onEndBridge, onOpenTranscript }: {
   onEndBridge?: () => void;
   onOpenTranscript?: (() => void) | null;
 }) {
-  const accent = "#ff0033";
-  const border = "rgba(255,0,51,.4)";
-  const bg = "rgba(255,0,51,.08)";
+  const accent = "var(--cc-error)";
+  const border = "color-mix(in srgb, var(--cc-error) 40%, transparent)";
+  const bg = "color-mix(in srgb, var(--cc-error) 8%, transparent)";
   const roleLabel = (bridge.role ? BRIDGE_ROLE_LABEL[bridge.role] : undefined) || "BRIDGE";
 
   return (
     <div
       style={{
-        borderRadius: 9,
+        borderRadius: 8,
         border: `1px solid ${border}`,
         background: bg,
         padding: 10,
-        marginBottom: 14,
+        marginBottom: 16,
       }}
     >
       <div className="flex items-center gap-1.5" style={{ marginBottom: 4 }}>
         <Merge size={12} style={{ color: accent, flexShrink: 0 }} />
-        <span className="text-[9px] font-bold" style={{ color: accent, letterSpacing: ".06em" }}>
+        <span className="text-[10px] font-medium" style={{ color: accent }}>
           {roleLabel}
         </span>
       </div>
-      <div className="text-[12px] font-semibold" style={{ color: "var(--cc-fg)", marginBottom: 2 }}>
+      <div className="text-[12px] font-medium" style={{ color: "var(--cc-fg)", marginBottom: 2 }}>
         {bridge.peerName || "unknown peer"}
       </div>
       <div className="text-[10px]" style={{ color: "var(--cc-dim)", marginBottom: 8 }}>
@@ -183,8 +183,8 @@ function BridgeCard({ bridge, onEndBridge, onOpenTranscript }: {
           onClick={onOpenTranscript ?? undefined}
           title="Open transcript"
           aria-label="Open transcript"
-          className="flex-1 text-[10px] font-semibold rounded transition-colors hover-bg-elevated"
-          style={{ height: 22, background: "var(--cc-surface)", border: "1px solid var(--cc-border)", color: "var(--cc-fg)" }}
+          className="flex-1 text-[10px] font-medium rounded transition-colors hover-bg-elevated"
+          style={{ height: 24, background: "var(--cc-surface)", border: "1px solid var(--cc-border)", color: "var(--cc-fg)" }}
         >
           Transcript
         </button>
@@ -193,8 +193,8 @@ function BridgeCard({ bridge, onEndBridge, onOpenTranscript }: {
           onClick={onEndBridge}
           title="End bridge"
           aria-label="End bridge"
-          className="flex-1 text-[10px] font-semibold rounded transition-colors hover-bg-elevated"
-          style={{ height: 22, background: "var(--cc-surface)", border: `1px solid ${border}`, color: accent }}
+          className="flex-1 text-[10px] font-medium rounded transition-colors hover-bg-elevated"
+          style={{ height: 24, background: "var(--cc-surface)", border: `1px solid ${border}`, color: accent }}
         >
           End bridge
         </button>
@@ -257,7 +257,7 @@ function ContextRing({ contextUsed, contextMax, hasTurns }: {
         />
       </svg>
       <div>
-        <div className="text-[13px] font-bold" style={{ color: "var(--cc-fg)" }}>
+        <div className="text-[13px] font-medium" style={{ color: "var(--cc-fg)" }}>
           {pct === null ? "—" : `${Math.round(pct)}%`} context
         </div>
         <div className="text-[10px]" style={{ color: "var(--cc-dim)" }}>
@@ -309,7 +309,6 @@ function WorkflowRow({ item }: { item: InspectorWorkflow }) {
           borderRadius: 999,
           background: color,
           flexShrink: 0,
-          boxShadow: item.status === "in_progress" ? `0 0 6px ${color}` : "none",
         }}
         aria-hidden="true"
       />
@@ -456,13 +455,13 @@ export default function Inspector({
       {/* Header */}
       <div
         className="flex items-center justify-between"
-        style={{ padding: "10px 12px", borderBottom: "1px solid var(--cc-line)", flexShrink: 0 }}
+        style={{ padding: "8px 12px", borderBottom: "1px solid var(--cc-line)", flexShrink: 0 }}
       >
         <div className="flex items-baseline gap-2" style={{ minWidth: 0 }}>
-          <span className="text-[10px] font-bold uppercase" style={{ color: "var(--cc-fg)", letterSpacing: ".08em" }}>
+          <span className="text-[11px] font-medium" style={{ color: "var(--cc-fg)" }}>
             Inspector
           </span>
-          <span className="text-[9px]" style={{ color: "var(--cc-muted)" }}>
+          <span className="text-[10px]" style={{ color: "var(--cc-muted)" }}>
             follows focus
           </span>
         </div>
@@ -474,12 +473,12 @@ export default function Inspector({
           className="p-1 rounded transition-colors hover-bg-elevated"
           style={{ color: "var(--cc-dim)", background: "none", border: "none" }}
         >
-          <PanelLeft size={14} />
+          <PanelLeft size={16} />
         </button>
       </div>
 
       {session === null ? (
-        <div className="text-[11px]" style={{ padding: 14, color: "var(--cc-muted)" }}>
+        <div className="text-[11px]" style={{ padding: 16, color: "var(--cc-muted)" }}>
           No session focused.
         </div>
       ) : (
@@ -489,27 +488,26 @@ export default function Inspector({
             <span
               aria-hidden="true"
               style={{
-                width: 7,
-                height: 7,
+                width: 8,
+                height: 8,
                 borderRadius: 999,
                 background: getStateColor(session.status),
-                boxShadow: `0 0 6px ${getStateColor(session.status)}`,
                 flexShrink: 0,
               }}
             />
-            <span className="text-[14px] font-bold truncate" style={{ color: "var(--cc-fg)" }} title={session.name}>
+            <span className="text-[14px] font-medium truncate" style={{ color: "var(--cc-fg)" }} title={session.name}>
               {session.name || "Untitled session"}
             </span>
           </div>
           <div className="flex items-center gap-1 text-[10px]" style={{ color: "var(--cc-dim)", marginBottom: 3 }}>
-            <FolderOpen size={11} style={{ flexShrink: 0 }} />
+            <FolderOpen size={12} style={{ flexShrink: 0 }} />
             <span className="truncate" title={session.workdir || ""}>
               {session.workdir || "n/a"}
             </span>
           </div>
           {git && (
-            <div className="flex items-center gap-1 text-[10px]" style={{ color: "var(--cc-dim)", marginBottom: 14 }}>
-              <GitBranch size={11} style={{ flexShrink: 0 }} />
+            <div className="flex items-center gap-1 text-[10px]" style={{ color: "var(--cc-dim)", marginBottom: 16 }}>
+              <GitBranch size={12} style={{ flexShrink: 0 }} />
               <span className="truncate">{git.branch || "n/a"}</span>
               {git.dirty && (
                 <span

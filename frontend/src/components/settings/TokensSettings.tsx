@@ -63,9 +63,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -216,12 +214,12 @@ function GroupHeader({ label, note, dirty }: { label: string; note?: string; dir
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ ...LABEL, fontSize: 10, fontWeight: 700, color: "var(--cc-fg)" }}>
+        <span style={{ ...LABEL, fontSize: 10, fontWeight: 500, color: "var(--cc-fg)" }}>
           {label}
         </span>
         {dirty && (
-          <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: ".08em", color: DIRTY }}>
-            UNSAVED
+          <span style={{ fontSize: 10, fontWeight: 500, color: DIRTY }}>
+            Unsaved
           </span>
         )}
         <span style={{ flex: 1, height: 1, background: "var(--cc-line)" }} aria-hidden="true" />
@@ -270,10 +268,8 @@ function EditedPill() {
   return (
     <span
       style={{
-        fontSize: 9,
-        fontWeight: 800,
-        letterSpacing: ".1em",
-        textTransform: "uppercase",
+        fontSize: 10,
+        fontWeight: 500,
         color: DIRTY,
         background: tint(DIRTY, 8),
         border: `1px solid ${tint(DIRTY, 35)}`,
@@ -331,7 +327,7 @@ function TokenCard({
           <span
             style={{
               fontSize: 11,
-              fontWeight: 700,
+              fontWeight: 500,
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -461,7 +457,7 @@ function TokenEditor({
     <div style={{ ...CARD, borderColor: "var(--cc-accent)" }} data-testid="token-editor">
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
         <Swatch token={`editor-${token}`} value={value} size={26} />
-        <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{token}</span>
+        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{token}</span>
         {overridden && <EditedPill />}
         <span style={{ flex: 1 }} />
         <PillButton
@@ -572,9 +568,9 @@ function PreviewPane({ glowStrength }: { glowStrength: number }) {
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 7,
+          gap: 8,
           height: 28,
-          padding: "0 9px",
+          padding: "0 8px",
           background: "var(--cc-surface)",
           borderBottom: "1px solid var(--cc-line)",
         }}
@@ -589,10 +585,8 @@ function PreviewPane({ glowStrength }: { glowStrength: number }) {
             height: 16,
             padding: "0 6px",
             borderRadius: 999,
-            fontSize: 9,
-            fontWeight: 800,
-            letterSpacing: ".08em",
-            textTransform: "uppercase",
+            fontSize: 10,
+            fontWeight: 500,
             color: "var(--cc-working)",
             background: tint("var(--cc-working)", 10),
             border: `1px solid ${tint("var(--cc-working)", 35)}`,
@@ -600,7 +594,7 @@ function PreviewPane({ glowStrength }: { glowStrength: number }) {
         >
           working
         </span>
-        <span style={{ fontSize: 11, fontWeight: 700, color: "var(--cc-fg)" }}>worker-3</span>
+        <span style={{ fontSize: 11, fontWeight: 500, color: "var(--cc-fg)" }}>worker-3</span>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 10, color: "var(--cc-dim)", fontFamily: MONO_STACK }}>42 tok/s</span>
       </div>
@@ -654,9 +648,7 @@ function StateChips() {
               padding: "0 8px",
               borderRadius: 999,
               fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: ".06em",
-              textTransform: "uppercase",
+              fontWeight: 500,
               color: `var(--cc-${id})`,
               background: tint(`var(--cc-${id})`, 8),
               border: `1px solid ${tint(`var(--cc-${id})`, 35)}`,
@@ -703,7 +695,7 @@ function WhereUsed({ token }: { token: string | null }) {
                 style={{
                   fontSize: 10,
                   fontWeight: 600,
-                  padding: "2px 7px",
+                  padding: "2px 8px",
                   borderRadius: 999,
                   color: "var(--cc-dim)",
                   background: "var(--cc-elev)",
@@ -1069,7 +1061,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }: 
             {count > 0 && (
               <span
                 data-testid="override-count"
-                style={{ fontSize: 11, fontWeight: 700, color: DIRTY }}
+                style={{ fontSize: 11, fontWeight: 500, color: DIRTY }}
               >
                 {count} override{count === 1 ? "" : "s"}
                 {groupDirty ? " · unsaved" : ""}
@@ -1151,7 +1143,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }: 
                 data-testid="glow-value"
                 style={{
                   fontSize: 12,
-                  fontWeight: 700,
+                  fontWeight: 500,
                   minWidth: 44,
                   textAlign: "right",
                   color: isDirty?.(GLOW_SIZE_PATH) ? DIRTY : "var(--cc-fg)",
@@ -1176,7 +1168,7 @@ export default function TokensSettings({ get, setField, isDirty, deleteField }: 
                     gap: 6,
                     padding: "3px 8px",
                     fontSize: 10,
-                    fontWeight: 700,
+                    fontWeight: 500,
                     color: "var(--cc-dim)",
                     background: "var(--cc-elev)",
                     border: "1px solid var(--cc-border)",

@@ -55,8 +55,8 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: 
         justifyContent: "center",
         gap: 4,
         width: 56,
-        padding: "7px 0",
-        borderRadius: 9,
+        padding: "8px 0",
+        borderRadius: 8,
         cursor: "pointer",
         fontFamily: "inherit",
         background: active
@@ -68,21 +68,19 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: 
         color: active ? "var(--cc-accent)" : "var(--cc-muted)",
       }}
     >
-      <Icon size={16} strokeWidth={2} />
-      <span style={{ fontSize: 10, fontWeight: 500, letterSpacing: 0, whiteSpace: "nowrap" }}>{label}</span>
+      <Icon size={16} strokeWidth={1.5} />
+      <span style={{ fontSize: 10, fontWeight: 500, whiteSpace: "nowrap" }}>{label}</span>
       {statusDot && (
         <span
           aria-hidden="true"
           style={{
             position: "absolute",
-            top: 5,
-            right: 7,
+            top: 4,
+            right: 8,
             width: 6,
             height: 6,
             borderRadius: 999,
             background: statusDot,
-            boxShadow: "0 0 6px currentColor",
-            color: statusDot,
           }}
         />
       )}
@@ -97,11 +95,10 @@ function RailItem({ id, label, icon: Icon, active, onClick, statusDot, badge }: 
             height: 12,
             padding: "0 3px",
             borderRadius: 999,
-            background: "var(--cc-error, #ff6b6b)",
-            boxShadow: "0 0 6px currentColor",
-            color: "#fff",
-            fontSize: 8,
-            fontWeight: 800,
+            background: "var(--cc-error)",
+            color: "var(--cc-bg)",
+            fontSize: 10,
+            fontWeight: 600,
             lineHeight: "12px",
             textAlign: "center",
           }}
@@ -144,11 +141,11 @@ export default function Rail({ activeSection, onSelectSection, engineStatus, tas
         flexShrink: 0,
         background: "var(--cc-bg2)",
         borderRight: "1px solid var(--cc-border)",
-        padding: "10px 0",
+        padding: "8px 0",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        gap: 10,
+        gap: 8,
       }}
     >
       <div style={{ display: "flex", flexShrink: 0 }}>
@@ -193,7 +190,7 @@ export default function Rail({ activeSection, onSelectSection, engineStatus, tas
           alignItems: "center",
           justifyContent: "center",
           fontSize: 11,
-          fontWeight: 700,
+          fontWeight: 600,
           color: "var(--cc-fg)",
           flexShrink: 0,
         }}

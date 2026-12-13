@@ -48,9 +48,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -76,15 +74,14 @@ function KeyCap({ children }: { children?: ReactNode }) {
         justifyContent: "center",
         minWidth: 18,
         height: 20,
-        padding: "0 6px",
-        borderRadius: 5,
-        fontSize: 10,
-        fontWeight: 700,
+        padding: "0 4px",
+        borderRadius: 4,
+        fontSize: 11,
+        fontWeight: 500,
         fontFamily: MONO_STACK,
         color: "var(--cc-fg)",
         background: "var(--cc-elev)",
         border: "1px solid var(--cc-border)",
-        borderBottomWidth: 2,
         whiteSpace: "nowrap",
       }}
     >
@@ -100,12 +97,12 @@ function Chord({ chord, testId }: { chord: string; testId?: string }) {
     <span
       data-testid={testId}
       aria-label={chord}
-      style={{ display: "inline-flex", alignItems: "center", gap: 3, flexShrink: 0 }}
+      style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}
     >
       {parts.map((part, i) => (
-        <span key={`${part}-${i}`} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+        <span key={`${part}-${i}`} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
           {i > 0 && (
-            <span aria-hidden="true" style={{ fontSize: 9, color: "var(--cc-muted)" }}>
+            <span aria-hidden="true" style={{ fontSize: 10, color: "var(--cc-muted)" }}>
               +
             </span>
           )}
@@ -122,11 +119,9 @@ function ScopeBadge({ scope }: { scope: string }) {
     <span
       data-testid={`scope-${scope}`}
       style={{
-        fontSize: 9,
-        fontWeight: 800,
-        letterSpacing: ".08em",
-        textTransform: "uppercase",
-        padding: "1px 6px",
+        fontSize: 10,
+        fontWeight: 500,
+        padding: "1px 8px",
         borderRadius: 999,
         color: token,
         background: tint(token, 8),
@@ -147,15 +142,15 @@ function BindingRow({ binding }: { binding: Keybinding }) {
       style={{
         display: "flex",
         alignItems: "flex-start",
-        gap: 10,
+        gap: 12,
         padding: "8px 0",
         borderTop: "1px solid var(--cc-line)",
         minWidth: 0,
       }}
     >
       <span style={{ minWidth: 0, flex: 1 }}>
-        <span style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--cc-fg)" }}>{label}</span>
+        <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{label}</span>
           <ScopeBadge scope={scope} />
         </span>
         {note && (
@@ -165,7 +160,7 @@ function BindingRow({ binding }: { binding: Keybinding }) {
               display: "block",
               fontSize: 11,
               color: "var(--cc-muted)",
-              marginTop: 3,
+              marginTop: 4,
               lineHeight: 1.5,
             }}
           >
@@ -177,7 +172,7 @@ function BindingRow({ binding }: { binding: Keybinding }) {
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 6,
+          gap: 8,
           flexWrap: "wrap",
           justifyContent: "flex-end",
           paddingTop: 1,
@@ -185,7 +180,7 @@ function BindingRow({ binding }: { binding: Keybinding }) {
       >
         <Chord chord={keys} testId={`chord-${id}`} />
         {(alsoKeys || []).map((alt: string) => (
-          <span key={alt} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+          <span key={alt} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
             <span style={{ fontSize: 10, color: "var(--cc-muted)" }}>or</span>
             <Chord chord={alt} testId={`chord-${id}-alt-${alt}`} />
           </span>
@@ -199,8 +194,8 @@ function BindingGroup({ group }: { group: KeybindingGroup & { bindings: Keybindi
   return (
     <div style={CARD} data-testid={`keybinding-group-${group.id}`}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{group.label}</span>
-        <span style={{ ...LABEL, fontSize: 9 }}>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{group.label}</span>
+        <span style={{ ...LABEL, fontSize: 10 }}>
           {group.bindings.length} shortcut{group.bindings.length === 1 ? "" : "s"}
         </span>
       </div>
@@ -223,7 +218,7 @@ export default function KeybindingsSettings() {
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Keyboard size={13} color="var(--cc-accent)" aria-hidden="true" />
-        <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>
+        <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>
           {KEYBINDINGS.length} shortcuts
         </span>
         <span style={{ fontSize: 11, color: "var(--cc-muted)" }}>
@@ -235,8 +230,8 @@ export default function KeybindingsSettings() {
         role="note"
         data-testid="readonly-note"
         style={{
-          padding: "8px 10px",
-          borderRadius: 9,
+          padding: "8px 12px",
+          borderRadius: 8,
           fontSize: 11,
           lineHeight: 1.5,
           color: "var(--cc-waiting)",
@@ -258,8 +253,8 @@ export default function KeybindingsSettings() {
         role="note"
         data-testid="scope-note"
         style={{
-          padding: "8px 10px",
-          borderRadius: 9,
+          padding: "8px 12px",
+          borderRadius: 8,
           fontSize: 11,
           lineHeight: 1.5,
           color: "var(--cc-muted)",

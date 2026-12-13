@@ -150,9 +150,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -198,7 +196,7 @@ function CardHeader({
           <Icon size={12} />
         </span>
       )}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -383,7 +381,7 @@ function RevokeConfirm({
           background: "var(--cc-bg2)",
         }}
       >
-        <div style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)", marginBottom: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)", marginBottom: 8 }}>
           Revoke &ldquo;{device?.name}&rdquo;?
         </div>
         <p style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-dim)", margin: "0 0 12px" }}>
@@ -1004,7 +1002,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
       )}
       {probeResult && (
         <div data-testid="probe-result" style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>
+          <div style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>
             {probeResult.classification}
           </div>
           <p style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-dim)", margin: "4px 0 0" }}>
@@ -1038,9 +1036,9 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
             className="rounded transition-colors hover-bg-elevated"
             style={{
               height: 28,
-              padding: "0 14px",
+              padding: "0 16px",
               fontSize: 12,
-              fontWeight: 700,
+              fontWeight: 500,
               borderRadius: 8,
               cursor: "pointer",
               background: tab === t.id ? tint("var(--cc-accent)", 14) : "var(--cc-elev)",
@@ -1064,7 +1062,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
       {setupDone && (
         <div style={CARD} data-testid="card-setup-summary">
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-idle)" }}>Remote access is on</span>
+            <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-idle)" }}>Remote access is on</span>
             <span data-testid="setup-summary-address" style={{ fontSize: 12, color: "var(--cc-fg)", overflowWrap: "anywhere" }}>
               {lanMode ? lan?.url : status?.hostname}
             </span>
@@ -1212,7 +1210,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
                 }}
               />
             </div>
-            <ul data-testid="lan-notes" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-muted)", margin: "10px 0 0", paddingLeft: 18 }}>
+            <ul data-testid="lan-notes" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-muted)", margin: "10px 0 0", paddingLeft: 20 }}>
               <li>Windows may ask whether to allow Plexar Studio on the network. Allow it for private networks.</li>
               <li>This connection is not encrypted. Use it only on a network you trust.</li>
               <li>Only a paired device gets anything, and only the paired-device routes are offered on this port. The rest of Studio stays unreachable from the network.</li>
@@ -1248,7 +1246,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
               flexShrink: 0,
             }}
           />
-          <span style={{ fontSize: 12, fontWeight: 700, color: tunnelToken }}>{tunnelState}</span>
+          <span style={{ fontSize: 12, fontWeight: 500, color: tunnelToken }}>{tunnelState}</span>
           <span style={{ fontSize: 11, color: "var(--cc-dim)" }} data-testid="tunnel-counters">
             {tunnel?.connections ?? 0} connection{(tunnel?.connections ?? 0) === 1 ? "" : "s"}
             {" · "}
@@ -1504,7 +1502,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
             </pre>
 
             <div style={LABEL}>Commands</div>
-            <ol data-testid="cloudflared-commands" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+            <ol data-testid="cloudflared-commands" style={{ margin: "4px 0 0", paddingLeft: 20 }}>
               {(cfConfig.commands || []).map((cmd, idx) => (
                 <li
                   key={idx}
@@ -1573,9 +1571,8 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
                   data-testid="pairing-code"
                   style={{
                     fontSize: 20,
-                    fontWeight: 800,
+                    fontWeight: 500,
                     fontFamily: "var(--font-mono, monospace)",
-                    letterSpacing: "0.06em",
                     color: expired ? "var(--cc-muted)" : "var(--cc-fg)",
                     padding: "4px 0",
                   }}
@@ -1593,7 +1590,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
               </div>
             </div>
 
-            <div style={{ ...LABEL, marginTop: 14 }}>Another computer: copy this pairing link</div>
+            <div style={{ ...LABEL, marginTop: 16 }}>Another computer: copy this pairing link</div>
             <div style={{ marginTop: 6 }}>
               <CopyButton text={pairing.qr_payload} testId="copy-pairing-link" label="Copy pairing link" />
             </div>
@@ -1617,7 +1614,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
       {tab === "control" && (
         <>
           <div data-testid="heading-controls">
-            <div style={{ fontSize: 14, fontWeight: 700, color: "var(--cc-fg)" }}>Machines this one controls</div>
+            <div style={{ fontSize: 14, fontWeight: 500, color: "var(--cc-fg)" }}>Machines this one controls</div>
             <p style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-muted)", margin: "4px 0 0" }}>
               Use another computer&rsquo;s Studio from this one. Nothing on the other tab needs to
               be turned on here for this to work.

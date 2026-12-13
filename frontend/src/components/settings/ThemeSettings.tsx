@@ -82,9 +82,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -105,12 +103,12 @@ function CardHeader({
 }) {
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         {Icon && <Icon size={12} color="var(--cc-accent)" aria-hidden="true" />}
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{label}</span>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{label}</span>
         {dirty && (
-          <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: ".08em", color: DIRTY }}>
-            UNSAVED
+          <span style={{ fontSize: 10, fontWeight: 500, color: DIRTY }}>
+            Unsaved
           </span>
         )}
       </div>
@@ -203,10 +201,8 @@ function PaletteTile({
         <span style={{ flex: 1 }} />
         <span
           style={{
-            fontSize: 9,
-            fontWeight: 800,
-            letterSpacing: ".08em",
-            textTransform: "uppercase",
+            fontSize: 10,
+            fontWeight: 500,
             color: "var(--cc-muted)",
           }}
         >
@@ -347,10 +343,10 @@ function SupersessionNote({
             className="transition-colors hover-bg-elevated"
             style={{
               height: 22,
-              padding: "0 9px",
+              padding: "0 8px",
               borderRadius: 999,
               fontSize: 10,
-              fontWeight: 700,
+              fontWeight: 500,
               fontFamily: "inherit",
               color: DIRTY,
               background: "transparent",
@@ -623,7 +619,7 @@ export default function ThemeSettings({ get, setField, isDirty }: SettingsPagePr
             data-testid="accent-value"
             style={{
               fontSize: 11,
-              fontWeight: 700,
+              fontWeight: 500,
               color: accentDirty ? DIRTY : "var(--cc-dim)",
             }}
           >
@@ -675,7 +671,7 @@ export default function ThemeSettings({ get, setField, isDirty }: SettingsPagePr
             data-testid="glow-enabled-value"
             style={{
               fontSize: 12,
-              fontWeight: 700,
+              fontWeight: 500,
               color: isDirty?.(GLOW_ENABLED_PATH) ? DIRTY : "var(--cc-fg)",
             }}
           >
@@ -706,7 +702,7 @@ export default function ThemeSettings({ get, setField, isDirty }: SettingsPagePr
             data-testid="glow-size-value"
             style={{
               fontSize: 12,
-              fontWeight: 700,
+              fontWeight: 500,
               minWidth: 44,
               textAlign: "right",
               color: isDirty?.(GLOW_SIZE_PATH) ? DIRTY : "var(--cc-fg)",
@@ -769,7 +765,7 @@ export default function ThemeSettings({ get, setField, isDirty }: SettingsPagePr
             testId={`field-${BG_ENABLED_PATH}`}
             dirty={Boolean(isDirty?.(BG_ENABLED_PATH))}
           />
-          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>
+          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>
             {bgEnabled ? "Enabled" : "Disabled"}
           </span>
         </div>
@@ -797,7 +793,7 @@ export default function ThemeSettings({ get, setField, isDirty }: SettingsPagePr
               data-dirty={isDirty?.(r.path) ? "true" : "false"}
               style={{ flex: 1, minWidth: 0, accentColor: isDirty?.(r.path) ? DIRTY : "var(--cc-accent)" }}
             />
-            <span style={{ fontSize: 12, fontWeight: 700, minWidth: 44, textAlign: "right", color: "var(--cc-fg)" }}>
+            <span style={{ fontSize: 12, fontWeight: 500, minWidth: 44, textAlign: "right", color: "var(--cc-fg)" }}>
               {r.fmt(r.value)}
             </span>
             {r.reason && (

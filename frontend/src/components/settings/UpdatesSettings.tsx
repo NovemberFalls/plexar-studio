@@ -54,9 +54,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -131,7 +129,7 @@ function CardHeader({
           <Icon size={12} />
         </span>
       )}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -161,7 +159,7 @@ function FactRow({
       <div style={{ minWidth: 0 }}>
         <div style={LABEL}>{label}</div>
         {hint && (
-          <div style={{ fontSize: 9, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
+          <div style={{ fontSize: 10, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
         )}
       </div>
       <div
@@ -377,7 +375,7 @@ export default function UpdatesSettings() {
             data-testid="app-version"
             style={{
               fontSize: 17,
-              fontWeight: 800,
+              fontWeight: 500,
               color: "var(--cc-fg)",
               fontFamily: "var(--font-mono, monospace)",
             }}

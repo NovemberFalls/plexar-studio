@@ -85,9 +85,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -96,7 +94,7 @@ const FIELD_GRID: CSSProperties = {
   gridTemplateColumns: "200px 1fr 108px",
   gap: 8,
   alignItems: "center",
-  padding: "6px 0",
+  padding: "8px 0",
 };
 
 /**
@@ -171,14 +169,12 @@ function Pill({ token, children, title, testId }: { token: string; children?: Re
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 5,
+        gap: 4,
         height: 20,
         padding: "0 8px",
         borderRadius: 999,
         fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: ".06em",
-        textTransform: "uppercase",
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 35)}`,
@@ -201,12 +197,10 @@ function Badge({ children, token = "var(--cc-dim)" }: { children?: ReactNode; to
         display: "inline-flex",
         alignItems: "center",
         height: 18,
-        padding: "0 7px",
-        borderRadius: 7,
-        fontSize: 9,
-        fontWeight: 800,
-        letterSpacing: ".08em",
-        textTransform: "uppercase",
+        padding: "0 8px",
+        borderRadius: 8,
+        fontSize: 10,
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 30)}`,
@@ -225,7 +219,7 @@ function KindIcon({ icon: Icon, token }: { icon: LucideIcon; token: string }) {
       style={{
         width: 22,
         height: 22,
-        borderRadius: 7,
+        borderRadius: 8,
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -248,13 +242,13 @@ function CardHeader({ icon, token, name, children }: { icon?: LucideIcon; token:
         alignItems: "center",
         gap: 8,
         flexWrap: "wrap",
-        paddingBottom: 10,
+        paddingBottom: 12,
         marginBottom: 4,
         borderBottom: "1px solid var(--cc-line)",
       }}
     >
       {icon && <KindIcon icon={icon} token={token} />}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -266,7 +260,7 @@ function FieldRow({ label, hint, action, children }: { label: string; hint?: Rea
       <div style={{ minWidth: 0 }}>
         <div style={LABEL}>{label}</div>
         {hint && (
-          <div style={{ fontSize: 9, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
+          <div style={{ fontSize: 10, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
         )}
       </div>
       <div style={{ minWidth: 0 }}>{children}</div>
@@ -299,10 +293,10 @@ function ActionButton({ label, onClick, disabled, title, accent, danger, testId 
       className="rounded transition-colors hover-bg-elevated"
       style={{
         width: "100%",
-        height: 26,
+        height: 28,
         fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 7,
+        fontWeight: 500,
+        borderRadius: 8,
         background: accent && !disabled ? "var(--cc-accent)" : "var(--cc-elev)",
         color: fg,
         border: `1px solid ${accent && !disabled ? "transparent" : "var(--cc-border)"}`,
@@ -332,9 +326,9 @@ function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", c
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: token,
@@ -519,7 +513,7 @@ function KeyCard({ provider, reloadToken = 0 }: { provider: KeyProvider; reloadT
         {fromEnv && <Badge token="var(--cc-accent)">from environment</Badge>}
       </CardHeader>
 
-      <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", padding: "6px 0 2px" }}>
+      <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", padding: "8px 0 2px" }}>
         {purpose}
       </div>
 
@@ -562,11 +556,11 @@ function KeyCard({ provider, reloadToken = 0 }: { provider: KeyProvider; reloadT
             className="w-full rounded"
             style={{
               width: "100%",
-              height: 26,
+              height: 28,
               padding: "0 8px",
               fontSize: 11,
               fontFamily: MONO,
-              borderRadius: 7,
+              borderRadius: 8,
               background: "var(--cc-elev)",
               border: "1px solid var(--cc-border)",
               color: "var(--cc-fg)",
@@ -617,10 +611,10 @@ function KeyCard({ provider, reloadToken = 0 }: { provider: KeyProvider; reloadT
           className="w-full rounded"
           style={{
             width: "100%",
-            height: 26,
+            height: 28,
             padding: "0 8px",
             fontSize: 11,
-            borderRadius: 7,
+            borderRadius: 8,
             background: "var(--cc-elev)",
             border: "1px solid var(--cc-border)",
             color: "var(--cc-fg)",
@@ -683,7 +677,7 @@ function KeyCard({ provider, reloadToken = 0 }: { provider: KeyProvider; reloadT
         <div
           role="note"
           data-testid={`${id}-ok`}
-          style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-idle)", paddingTop: 6 }}
+          style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-idle)", paddingTop: 8 }}
         >
           {ok}
         </div>
@@ -762,12 +756,12 @@ function ImportKeysCard({ onImported }: { onImported: () => void }) {
         </Callout>
       )}
       {result && !result.source_found && (
-        <div role="note" data-testid="import-keys-none" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-muted)", paddingTop: 6 }}>
+        <div role="note" data-testid="import-keys-none" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--cc-muted)", paddingTop: 8 }}>
           {result.reason || "No Plexar Studio keys were found to import."}
         </div>
       )}
       {result && result.source_found && (
-        <div role="note" data-testid="import-keys-result" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-fg)", paddingTop: 6 }}>
+        <div role="note" data-testid="import-keys-result" style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-fg)", paddingTop: 8 }}>
           <div data-testid="import-keys-imported">
             {imported.length > 0 ? `Imported: ${imported.map(importLabel).join(", ")}.` : "Nothing new to import."}
           </div>

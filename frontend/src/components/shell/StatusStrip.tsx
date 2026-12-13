@@ -17,14 +17,14 @@ function LayoutCell({ n, active, onClick }: { n: number; active: boolean; onClic
         width: 16,
         height: 16,
         borderRadius: 4,
-        fontSize: 9,
-        fontWeight: 700,
+        fontSize: 10,
+        fontWeight: 500,
         fontFamily: "inherit",
         cursor: "pointer",
         border: "none",
         lineHeight: "16px",
         padding: 0,
-        color: active ? "#0f1216" : "var(--cc-dim, var(--text-secondary))",
+        color: active ? "var(--cc-bg)" : "var(--cc-dim, var(--text-secondary))",
         background: active ? "var(--cc-accent, var(--accent))" : "transparent",
       }}
     >
@@ -104,8 +104,8 @@ export default function StatusStrip({
       }}
     >
       {/* Left cluster */}
-      <div className="flex items-center" style={{ gap: 10 }}>
-        <span className="flex items-center" style={{ gap: 5 }}>
+      <div className="flex items-center" style={{ gap: 8 }}>
+        <span className="flex items-center" style={{ gap: 4 }}>
           <span
             style={{
               width: 6,
@@ -122,14 +122,14 @@ export default function StatusStrip({
         <span>RAM {ramLabel}</span>
         <span>GPU {gpuLabel}</span>
         {bridgeCount > 0 && (
-          <span style={{ color: "#ff5577" }}>
+          <span style={{ color: "var(--cc-error)" }}>
             {bridgeCount} bridge active
           </span>
         )}
       </div>
 
       {/* Right cluster */}
-      <div className="flex items-center" style={{ gap: 10 }}>
+      <div className="flex items-center" style={{ gap: 8 }}>
         <span>
           {fmtCount(todayTokens, "—")} tok today · {fmtCost(todayCost, "—")}
         </span>
@@ -143,7 +143,7 @@ export default function StatusStrip({
             className="flex hover-bg-elevated"
             style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent" }}
           >
-            <Minus size={11} />
+            <Minus size={12} />
           </button>
           {/* px, NOT % — `zoom` is the terminal FONT SIZE (App's terminalZoom),
               which is why the zoom toast renders the same value as "<n>px". */}
@@ -155,7 +155,7 @@ export default function StatusStrip({
             className="flex hover-bg-elevated"
             style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent" }}
           >
-            <Plus size={11} />
+            <Plus size={12} />
           </button>
         </div>
 
@@ -170,7 +170,7 @@ export default function StatusStrip({
               className="flex hover-bg-elevated"
               style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent", opacity: page <= 0 ? 0.35 : 1 }}
             >
-              <ChevronLeft size={11} />
+              <ChevronLeft size={12} />
             </button>
             <span style={{ minWidth: 28, textAlign: "center" }}>{page + 1} / {pageCount}</span>
             <button
@@ -181,7 +181,7 @@ export default function StatusStrip({
               className="flex hover-bg-elevated"
               style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent", opacity: page >= pageCount - 1 ? 0.35 : 1 }}
             >
-              <ChevronRight size={11} />
+              <ChevronRight size={12} />
             </button>
           </div>
         )}
@@ -203,7 +203,7 @@ export default function StatusStrip({
           className="flex hover-bg-elevated"
           style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent" }}
         >
-          <FlipHorizontal2 size={11} />
+          <FlipHorizontal2 size={12} />
         </button>
       </div>
     </footer>

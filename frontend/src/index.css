@@ -115,6 +115,13 @@ body {
 button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px; }
 
 /* Hover utilities — GPU-accelerated, no JS re-renders */
+.hover-bg-surface,
+.hover-bg-elevated,
+.hover-color-red,
+.hover-color-secondary,
+.hover-color-primary {
+  transition: background-color .12s ease-out, color .12s ease-out;
+}
 .hover-bg-surface:hover { background-color: var(--bg-surface); }
 .hover-bg-elevated:hover { background-color: var(--bg-elevated); }
 .hover-color-red:hover { color: var(--red); }
@@ -158,8 +165,8 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
   .ph-bypass-word { display: none; }
   .pane-head .ph-bypass {
     padding: 0;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background-color: var(--cc-waiting, var(--yellow)) !important;
   }
@@ -191,10 +198,6 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
 }
 
 /* State indicator animations */
-@keyframes attention-glow {
-  0%, 100% { box-shadow: inset 0 0 0 1px var(--yellow, #e0af68), 0 0 8px var(--accent-glow); }
-  50% { box-shadow: inset 0 0 0 1px var(--yellow, #e0af68), 0 0 20px var(--accent-glow); }
-}
 
 /* BridgeModal session pickers — sessions already busy in another live
    bridge render disabled (not hidden) with a muted look + hint badge. */
@@ -207,8 +210,8 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
   flex-shrink: 0;
   white-space: nowrap;
   font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 3px;
+  padding: 2px 8px;
+  border-radius: 4px;
   color: var(--text-muted);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
@@ -296,8 +299,8 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
 
 .popout-reclaim-btn {
   margin-top: 8px;
-  padding: 4px 14px;
-  border-radius: 6px;
+  padding: 4px 16px;
+  border-radius: 8px;
   font-size: 12px;
   font-weight: 500;
   border: 1px solid var(--accent);
@@ -323,20 +326,16 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
   transition: box-shadow 0.2s ease;
 }
 
-[data-glowable][data-state="working"],
-[data-glowable][data-state="thinking"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--cc-working) 60%, transparent),
-    0 0 var(--cc-glow-size) color-mix(in srgb, var(--cc-working) 30%, transparent);
+[data-glowable][data-state="working"] {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-working) 60%, transparent);
 }
 [data-glowable][data-state="thinking"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--cc-thinking) 60%, transparent),
-    0 0 var(--cc-glow-size) color-mix(in srgb, var(--cc-thinking) 30%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-thinking) 60%, transparent);
 }
 
+/* Waiting is a static ring: nothing is running, so nothing pulses. */
 [data-glowable][data-state="waiting"] {
-  animation: cc-wait-glow 2.6s ease-in-out infinite;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-waiting) 60%, transparent);
 }
 
 [data-glowable][data-state="idle"] {
@@ -344,22 +343,7 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
 }
 
 [data-glowable][data-state="error"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--cc-error) 60%, transparent),
-    0 0 var(--cc-glow-size) color-mix(in srgb, var(--cc-error) 30%, transparent);
-}
-
-@keyframes cc-wait-glow {
-  0%, 100% {
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--cc-waiting) 60%, transparent),
-      0 0 var(--cc-glow-size) color-mix(in srgb, var(--cc-waiting) 22%, transparent);
-  }
-  50% {
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--cc-waiting) 60%, transparent),
-      0 0 var(--cc-glow-size) color-mix(in srgb, var(--cc-waiting) 42%, transparent);
-  }
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-error) 60%, transparent);
 }
 
 /* Global glow off-switch */
@@ -368,32 +352,30 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
   animation: none !important;
 }
 
-/* Pills — 999px rounded chrome buttons/badges */
+/* Pills — 8px rounded chrome buttons/badges */
 .cc-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--cc-border);
   background: var(--cc-surface);
   color: var(--cc-fg);
-  font-size: 10px;
-  font-weight: 700;
-  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
   white-space: nowrap;
 }
 
-/* State chip — dot + uppercase label */
+/* State chip — dot + label */
 .cc-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border-radius: 4px;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 8px;
   color: var(--cc-fg);
   background: var(--cc-elev);
   border: 1px solid var(--cc-border);
@@ -448,10 +430,8 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
 
 /* Section labels */
 .cc-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: .1em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--cc-muted);
 }
 
@@ -492,11 +472,10 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
   z-index: 6;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 2px;
+  gap: 8px;
+  padding: 8px 2px;
   margin-bottom: -4px;
   font-size: 11px;
-  letter-spacing: .05em;
   color: var(--cc-dim, var(--text-secondary));
   background: var(--cc-bg);
   border-bottom: 1px solid var(--cc-line, var(--border-color));
@@ -509,10 +488,7 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
 .pane-group-branch { color: var(--cc-muted, var(--text-muted)); }
 .pane-group-count {
   font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--cc-accent, #4ea1e8) 16%, transparent);
-  color: var(--cc-accent, var(--accent));
+  color: var(--cc-muted, var(--text-muted));
   font-variant-numeric: tabular-nums;
 }
 .pane-group-rule { flex: 1; }

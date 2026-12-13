@@ -32,7 +32,7 @@ function PaletteTrigger({ onOpenPalette }: { onOpenPalette?: () => void }) {
         border: "1px solid var(--cc-border)",
         display: "flex",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
         padding: "0 8px",
         cursor: "pointer",
         color: "var(--cc-dim)",
@@ -56,12 +56,12 @@ function PaletteTrigger({ onOpenPalette }: { onOpenPalette?: () => void }) {
       <span
         style={{
           flexShrink: 0,
-          fontSize: 9,
+          fontSize: 10,
           borderRadius: 4,
           background: "var(--cc-elev)",
           color: "var(--cc-muted)",
-          padding: "2px 5px",
-          fontWeight: 700,
+          padding: "2px 4px",
+          fontWeight: 500,
         }}
       >
         Ctrl K
@@ -98,7 +98,7 @@ export default function CommandBar({
       style={{
         height: 46,
         flexShrink: 0,
-        padding: "0 12px 0 14px",
+        padding: "0 12px 0 16px",
         display: "flex",
         alignItems: "center",
         background: "var(--cc-bg)",
@@ -109,8 +109,8 @@ export default function CommandBar({
         <span
           style={{
             fontSize: 13,
-            fontWeight: 800,
-            color: "var(--cc-fg)",
+            fontWeight: 500,
+            color: "var(--cc-dim)",
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -225,7 +225,7 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
         />
         <div role="listbox" style={{ maxHeight: 360, overflowY: "auto" }}>
           {shown.length === 0 && (
-            <div style={{ padding: "10px 12px", fontSize: 11, color: "var(--cc-muted)" }}>No matches</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--cc-muted)" }}>No matches</div>
           )}
           {shown.map((c, i) => (
             <div
@@ -235,7 +235,7 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
               onMouseEnter={() => setActive(i)}
               onClick={() => runAt(i)}
               style={{
-                padding: "7px 12px", fontSize: 12, cursor: "pointer", display: "flex", gap: 8,
+                padding: "8px 12px", fontSize: 12, cursor: "pointer", display: "flex", gap: 8,
                 background: i === idx ? "var(--cc-elev)" : "transparent", color: "var(--cc-fg)",
               }}
             >

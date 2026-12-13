@@ -68,9 +68,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -153,7 +151,7 @@ function CardHeader({
           <Icon size={12} />
         </span>
       )}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -175,12 +173,10 @@ function Badge({
         display: "inline-flex",
         alignItems: "center",
         height: 18,
-        padding: "0 7px",
+        padding: "0 8px",
         borderRadius: 7,
-        fontSize: 9,
-        fontWeight: 800,
-        letterSpacing: ".08em",
-        textTransform: "uppercase",
+        fontSize: 10,
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 30)}`,
@@ -207,7 +203,7 @@ function FieldRow({
     <div style={FIELD_GRID}>
       <div style={{ minWidth: 0 }}>
         <div style={LABEL}>{label}</div>
-        {hint && <div style={{ fontSize: 9, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>}
+        {hint && <div style={{ fontSize: 10, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>}
       </div>
       <div style={{ minWidth: 0 }}>{children}</div>
       <div>{action ?? null}</div>
@@ -359,9 +355,7 @@ function SettingToggle({
         height: 22,
         padding: "0 10px",
         fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: ".06em",
-        textTransform: "uppercase",
+        fontWeight: 500,
         border: "none",
         background: active ? "var(--cc-accent)" : "transparent",
         color: active ? ACCENT_FG : "var(--cc-dim)",

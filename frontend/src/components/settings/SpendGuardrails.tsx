@@ -167,9 +167,7 @@ const COLUMN: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -385,7 +383,7 @@ function Segments({
               height: 22,
               padding: "0 10px",
               fontSize: 10,
-              fontWeight: 700,
+              fontWeight: 500,
               border: "none",
               background: active ? "var(--cc-accent)" : "transparent",
               color: active ? ACCENT_FG : "var(--cc-dim)",
@@ -452,7 +450,7 @@ function SectionHeader({ label, note }: { label: string; note?: string }) {
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>{label}</span>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>{label}</span>
         <span style={{ flex: 1, height: 1, background: "var(--cc-line)" }} aria-hidden="true" />
       </div>
       {note && (
@@ -511,7 +509,7 @@ function CapRow({
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--cc-fg)", width: 150, flexShrink: 0 }}>
+        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--cc-fg)", width: 150, flexShrink: 0 }}>
           {title}
         </span>
 
@@ -553,9 +551,7 @@ function CapRow({
                 padding: "0 10px",
                 borderRadius: 999,
                 fontSize: 10,
-                fontWeight: 700,
-                letterSpacing: ".06em",
-                textTransform: "uppercase",
+                fontWeight: 500,
                 color: "var(--cc-muted)",
                 background: tint("var(--cc-muted)", 8),
                 border: `1px solid ${tint("var(--cc-muted)", 35)}`,
@@ -592,12 +588,10 @@ function CapRow({
               alignItems: "center",
               gap: 4,
               height: 16,
-              padding: "0 7px",
+              padding: "0 8px",
               borderRadius: 999,
-              fontSize: 9,
-              fontWeight: 800,
-              letterSpacing: ".08em",
-              textTransform: "uppercase",
+              fontSize: 10,
+              fontWeight: 500,
               color: DIRTY,
               background: tint(DIRTY, 8),
               border: `1px solid ${tint(DIRTY, 35)}`,
@@ -665,7 +659,7 @@ function StatusMeter({
       style={{ minWidth: 0 }}
     >
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 11, fontWeight: 700, color: "var(--cc-fg)" }}>{label}</span>
+        <span style={{ fontSize: 11, fontWeight: 500, color: "var(--cc-fg)" }}>{label}</span>
         <span style={{ fontSize: 11, color: "var(--cc-dim)" }}>
           {usd(data?.spent)} {cap == null ? "· no cap set" : `of ${usd(cap)}`}
         </span>
@@ -678,12 +672,10 @@ function StatusMeter({
               alignItems: "center",
               gap: 4,
               height: 16,
-              padding: "0 7px",
+              padding: "0 8px",
               borderRadius: 999,
-              fontSize: 9,
-              fontWeight: 800,
-              letterSpacing: ".08em",
-              textTransform: "uppercase",
+              fontSize: 10,
+              fontWeight: 500,
               color: DIRTY,
               background: tint(DIRTY, 8),
               border: `1px solid ${tint(DIRTY, 35)}`,
@@ -694,7 +686,7 @@ function StatusMeter({
           </span>
         )}
         <span style={{ marginLeft: "auto" }} />
-        <span style={{ fontSize: 10, fontWeight: 700, color: token }}>
+        <span style={{ fontSize: 10, fontWeight: 500, color: token }}>
           {state ? state.toUpperCase() : "UNKNOWN"}
         </span>
       </div>
@@ -860,10 +852,10 @@ export default function SpendGuardrails({ get, setField, isDirty }: SettingsPage
       {/* ── billing mode ─────────────────────────────── */}
       <div style={CARD} data-testid="card-spend-mode">
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>Spend guardrails</span>
+          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>Spend guardrails</span>
           {groupDirty && (
-            <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: ".08em", color: DIRTY }}>
-              UNSAVED
+            <span style={{ fontSize: 10, fontWeight: 500, color: DIRTY }}>
+              Unsaved
             </span>
           )}
           <span style={{ marginLeft: "auto" }} />
@@ -1096,7 +1088,7 @@ export default function SpendGuardrails({ get, setField, isDirty }: SettingsPage
               style={{ marginTop: 2, accentColor: "var(--cc-accent)", cursor: "pointer" }}
             />
             <span style={{ minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>
+              <span style={{ display: "block", fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>
                 Autonomous bridges and channels
               </span>
               <span style={{ display: "block", fontSize: 11, color: "var(--cc-muted)", lineHeight: 1.5 }}>
@@ -1120,7 +1112,7 @@ export default function SpendGuardrails({ get, setField, isDirty }: SettingsPage
               style={{ marginTop: 2, accentColor: "var(--cc-accent)", cursor: "pointer" }}
             />
             <span style={{ minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: 12, fontWeight: 700, color: "var(--cc-fg)" }}>
+              <span style={{ display: "block", fontSize: 12, fontWeight: 500, color: "var(--cc-fg)" }}>
                 Opening a new session
               </span>
               <span style={{ display: "block", fontSize: 11, color: "var(--cc-muted)", lineHeight: 1.5 }}>
@@ -1194,7 +1186,7 @@ export default function SpendGuardrails({ get, setField, isDirty }: SettingsPage
                 <Callout token="var(--cc-error)" testId="status-blocking" icon>
                   <strong>Plexar Studio is blocking new work right now.</strong>
                   {reasons.length > 0 ? (
-                    <ul data-testid="status-reasons" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    <ul data-testid="status-reasons" style={{ margin: "6px 0 0", paddingLeft: 20 }}>
                       {reasons.map((r: unknown, i: number) => (
                         <li key={`${i}-${String(r)}`} style={{ lineHeight: 1.5 }}>
                           {String(r)}
@@ -1224,7 +1216,7 @@ export default function SpendGuardrails({ get, setField, isDirty }: SettingsPage
                     data-testid={`status-caveat-${i}`}
                     style={{
                       display: "flex",
-                      gap: 7,
+                      gap: 8,
                       alignItems: "flex-start",
                       fontSize: 11,
                       lineHeight: 1.5,
@@ -1232,7 +1224,7 @@ export default function SpendGuardrails({ get, setField, isDirty }: SettingsPage
                       background: tint(DIRTY, 8),
                       border: `1px solid ${tint(DIRTY, 35)}`,
                       borderRadius: 9,
-                      padding: "7px 10px",
+                      padding: "8px 10px",
                     }}
                   >
                     <TriangleAlert size={12} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />

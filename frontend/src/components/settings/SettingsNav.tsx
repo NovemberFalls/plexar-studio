@@ -148,8 +148,8 @@ function NavItem({ item, active, onSelect }: NavItemProps) {
         display: "block",
         width: "100%",
         textAlign: "left",
-        padding: "7px 10px",
-        borderRadius: 7,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontFamily: "inherit",
         fontSize: 11,
         fontWeight: active ? 500 : 400,
@@ -189,28 +189,26 @@ export default function SettingsNav({ section, onSelectSection, query, onImportE
         overflowY: "auto",
       }}
     >
-      <div style={{ flex: 1, padding: "12px 10px" }}>
+      <div style={{ flex: 1, padding: "12px 8px" }}>
         {groups.length === 0 ? (
           <div style={{ fontSize: 11, color: "var(--cc-muted)", padding: "4px 2px" }}>
             No settings match that search.
           </div>
         ) : (
           groups.map((group) => (
-            <div key={group.label} style={{ marginBottom: 14 }}>
+            <div key={group.label} style={{ marginBottom: 16 }}>
               <div
                 style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                  letterSpacing: ".08em",
+                  fontSize: 11,
+                  fontWeight: 500,
                   color: "var(--cc-muted)",
-                  padding: "0 8px",
-                  marginBottom: 5,
+                  padding: "0 12px",
+                  marginBottom: 4,
                 }}
               >
                 {group.label}
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 {group.items.map((item) => (
                   <NavItem
                     key={item.id}
@@ -225,7 +223,7 @@ export default function SettingsNav({ section, onSelectSection, query, onImportE
         )}
       </div>
 
-      <div style={{ padding: 10, borderTop: "1px solid var(--cc-line)", flexShrink: 0 }}>
+      <div style={{ padding: 12, borderTop: "1px solid var(--cc-line)", flexShrink: 0 }}>
         <button
           type="button"
           onClick={onImportExport}
@@ -234,14 +232,14 @@ export default function SettingsNav({ section, onSelectSection, query, onImportE
           className="hover-bg-elevated"
           style={{
             width: "100%",
-            height: 26,
+            height: 28,
             borderRadius: 8,
             background: "var(--cc-surface)",
             border: "1px solid var(--cc-border)",
             color: "var(--cc-dim)",
             fontFamily: "inherit",
-            fontSize: 10,
-            fontWeight: 600,
+            fontSize: 11,
+            fontWeight: 500,
             cursor: onImportExport ? "pointer" : "not-allowed",
             opacity: onImportExport ? 1 : 0.5,
           }}

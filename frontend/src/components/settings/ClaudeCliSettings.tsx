@@ -75,9 +75,7 @@ const CARD: CSSProperties = {
 
 const LABEL: CSSProperties = {
   fontSize: 10,
-  fontWeight: 800,
-  textTransform: "uppercase",
-  letterSpacing: ".08em",
+  fontWeight: 500,
   color: "var(--cc-muted)",
 };
 
@@ -86,7 +84,7 @@ const ROW: CSSProperties = {
   gridTemplateColumns: "200px 1fr",
   gap: 8,
   alignItems: "baseline",
-  padding: "6px 0",
+  padding: "8px 0",
 };
 
 /** The em dash used wherever a value was genuinely not reported. */
@@ -122,14 +120,12 @@ function Pill({ token, children, title, testId }: { token: string; children?: Re
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 5,
+        gap: 4,
         height: 20,
         padding: "0 8px",
         borderRadius: 999,
         fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: ".06em",
-        textTransform: "uppercase",
+        fontWeight: 500,
         color: token,
         background: tint(token, 8),
         border: `1px solid ${tint(token, 35)}`,
@@ -152,7 +148,7 @@ function KindIcon({ icon: Icon, token }: { icon: LucideIcon; token: string }) {
       style={{
         width: 22,
         height: 22,
-        borderRadius: 7,
+        borderRadius: 8,
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -175,13 +171,13 @@ function CardHeader({ icon, token, name, children }: { icon?: LucideIcon; token:
         alignItems: "center",
         gap: 8,
         flexWrap: "wrap",
-        paddingBottom: 10,
+        paddingBottom: 12,
         marginBottom: 4,
         borderBottom: "1px solid var(--cc-line)",
       }}
     >
       {icon && <KindIcon icon={icon} token={token} />}
-      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--cc-fg)" }}>{name}</span>
+      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cc-fg)" }}>{name}</span>
       {children}
     </div>
   );
@@ -193,7 +189,7 @@ function ReadRow({ label, hint, children, testId }: { label: string; hint?: stri
       <div style={{ minWidth: 0 }}>
         <div style={LABEL}>{label}</div>
         {hint && (
-          <div style={{ fontSize: 9, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
+          <div style={{ fontSize: 10, color: "var(--cc-muted)", marginTop: 2 }}>{hint}</div>
         )}
       </div>
       <div style={{ minWidth: 0 }}>{children}</div>
@@ -222,9 +218,9 @@ function Callout({ token = WAITING, icon: Icon = TriangleAlert, role = "note", c
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        marginTop: 10,
-        padding: "8px 10px",
-        borderRadius: 9,
+        marginTop: 12,
+        padding: "8px 12px",
+        borderRadius: 8,
         fontSize: 11,
         lineHeight: 1.5,
         color: token,
@@ -261,12 +257,12 @@ function ActionButton({ label, onClick, disabled, title, accent, testId, icon: I
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 6,
-        height: 26,
-        padding: "0 10px",
+        gap: 8,
+        height: 28,
+        padding: "0 12px",
         fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 7,
+        fontWeight: 500,
+        borderRadius: 8,
         background: accent && !disabled ? "var(--cc-accent)" : "var(--cc-elev)",
         color: accent && !disabled ? ACCENT_FG : "var(--cc-fg)",
         border: `1px solid ${accent && !disabled ? "transparent" : "var(--cc-border)"}`,
@@ -386,7 +382,7 @@ export default function ClaudeCliSettings() {
           />
         </CardHeader>
 
-        <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", padding: "6px 0 2px" }}>
+        <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--cc-dim)", padding: "8px 0 2px" }}>
           Every session Plexar Studio starts is a <code>claude</code> process. This is the exact
           executable it spawns, and how it was located.
         </div>

@@ -106,8 +106,6 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
           borderRadius: 999,
           flexShrink: 0,
           background: color,
-          boxShadow: "0 0 6px currentColor",
-          color,
         }}
       />
       <span style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
@@ -117,13 +115,12 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
         <span
           style={{
             flexShrink: 0,
-            fontSize: 9,
-            fontWeight: 800,
+            fontSize: 10,
+            fontWeight: 500,
             color: "var(--cc-waiting)",
-            letterSpacing: ".06em",
           }}
         >
-          NEEDS YOU
+          Needs you
         </span>
       )}
       {isPoppedOut ? (
@@ -255,7 +252,7 @@ function LaneMeter({ lane, onOpenLaneDetails }: { lane?: LaneData | null; onOpen
       aria-label={sentence}
     >
       <Cpu size={12} style={{ color: "var(--cc-waiting)", flexShrink: 0 }} />
-      <span style={{ fontSize: 11, fontWeight: 700, whiteSpace: "nowrap", color: "var(--cc-fg)" }}>
+      <span style={{ fontSize: 11, fontWeight: 500, whiteSpace: "nowrap", color: "var(--cc-fg)" }}>
         {inFlight}
         <span style={{ color: "var(--cc-muted)" }}>{"▸"}</span>
         {queued}
@@ -309,8 +306,8 @@ export default function LaneStrip({
         display: "flex",
         alignItems: "center",
         height: 40,
-        padding: "0 10px",
-        gap: 7,
+        padding: "0 12px",
+        gap: 8,
       }}
     >
       {/* Scroll wrapper: sized by the outer strip (flex:1, minWidth:0) but
@@ -320,7 +317,7 @@ export default function LaneStrip({
           matters if a chip itself needs to truncate a long name, never as a
           side effect of the row running out of room. */}
       <div style={{ flex: 1, minWidth: 0, overflowX: "auto", overflowY: "hidden" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 7, width: "max-content" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, width: "max-content" }}>
           {list.map((session) => (
             <SessionChip
               key={session.id}
