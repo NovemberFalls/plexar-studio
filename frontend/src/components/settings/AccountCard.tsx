@@ -137,6 +137,7 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
 
   useEffect(() => {
     if (!enabled) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on enable, then poll; the state set is the fetched result
     refresh();
     const id = setInterval(refresh, POLL_MS);
     return () => clearInterval(id);

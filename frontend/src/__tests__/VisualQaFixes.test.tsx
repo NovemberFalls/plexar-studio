@@ -35,7 +35,7 @@ describe("Pricing table scroll", () => {
 
 describe("Keys import", () => {
   it("posts import-keys and shows names, never values", async () => {
-    const fetchMock = vi.fn(async (url: string, opts?: RequestInit) => {
+    const fetchMock = vi.fn(async (url: string, _opts?: RequestInit) => {
       if (String(url) === "/api/settings/import-keys") {
         return { ok: true, status: 200, json: async () => ({ ok: true, source_found: true, imported: ["openrouter", "cloudflare_tunnel"], skipped_existing: ["anthropic"] }) };
       }

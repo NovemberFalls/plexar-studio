@@ -214,6 +214,7 @@ const CHAT_URL_FALLBACK = "https://chat.plexar.tech";
 /** Sections that own the whole content width and hide the Projects drawer
  *  (the drawer would otherwise overlap Settings' own nav). `sidebarOpen` is
  *  never cleared, so leaving the section restores the drawer. */
+// eslint-disable-next-line react-refresh/only-export-components -- a constant shared with the shell
 export const DRAWER_HIDDEN_SECTIONS: string[] = ["chat", "settings"];
 
 const SECTION_TITLES = {

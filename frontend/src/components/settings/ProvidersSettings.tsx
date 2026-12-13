@@ -1040,6 +1040,7 @@ function reachabilityPill(health: HealthPayload | null | undefined, testId: stri
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- a pure helper exported for its unit test
 export function modelCountText(health: HealthPayload | null | undefined): string {
   if (health?.provider && health.provider.reachable === false) return "not reachable";
   const n = health?.provider?.models_loaded;

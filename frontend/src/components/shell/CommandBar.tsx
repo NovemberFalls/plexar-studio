@@ -167,6 +167,7 @@ interface CommandPaletteProps {
   onClose: () => void;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- a pure helper exported for its unit test
 export function filterCommands(commands: PaletteCommand[], query: string): PaletteCommand[] {
   const q = query.trim().toLowerCase();
   if (!q) return commands;

@@ -99,6 +99,7 @@ function fmtTokensFull(n: unknown): string {
  *  over. Null when no rollup has arrived (never a fabricated 0). This is the
  *  ONE definition the status strip and the Fleet "Tokens" card share; Fleet
  *  used to sum live sessions' lifetime totals beside "Spend today" (QA D4). */
+// eslint-disable-next-line react-refresh/only-export-components -- a pure helper exported for its unit test
 export function dailyTotalTokens(daily: FleetDailyUsage | null | undefined): number | null {
   if (!daily) return null;
   const parts = [

@@ -3,6 +3,7 @@ import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import tseslint from 'typescript-eslint'
 
 export default defineConfig([
   globalIgnores(['dist']),
@@ -15,6 +16,7 @@ export default defineConfig([
       reactRefresh.configs.vite,
     ],
     languageOptions: {
+      parser: tseslint.parser,
       ecmaVersion: 2020,
       globals: globals.browser,
       parserOptions: {
@@ -23,8 +25,12 @@ export default defineConfig([
         sourceType: 'module',
       },
     },
+    plugins: { '@typescript-eslint': tseslint.plugin },
     rules: {
-      'no-unused-vars': ['error', {
+      // TypeScript checks undefined names itself; the core rules misread types and interfaces.
+      'no-undef': 'off',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', {
         varsIgnorePattern: '^[A-Z_]',
         argsIgnorePattern: '^(_|[A-Z])',
         caughtErrorsIgnorePattern: '^_',
