@@ -157,6 +157,53 @@ stored or logged (D12). Otherwise the sender gets an `error` text frame (`not_pa
 count toward the account's cap (env `TRAFFIC_CAP_BYTES`, default 1 GiB per rolling 24 h); over it the
 frame is dropped and the sender gets `traffic_cap`.
 
+## Channel between two devices (end to end)
+
+The relay only forwards bytes. Two devices of one account that the user connected talk over
+an encrypted channel inside the relay frames. Reference implementation:
+`crates/studio-server/src/account/channel.rs` and `tunnel.rs` (snow 0.10.3).
+
+**Relay payload** (the bytes after the 16-byte device id): `[1][Noise handshake message]`,
+`[2][Noise transport message]`, `[3]` = reset ("I have no channel with you"; unauthenticated,
+it only drops state).
+
+**Handshake:** `Noise_XX_25519_ChaChaPoly_SHA256`, no prologue. Each device keeps an X25519
+Noise static separate from its Ed25519 device key. The payload sent with a static is
+`Ed25519_sign(device_key, "plexar-noise-static-v1" || static_pub)`; the receiver verifies it
+against the device public key the service listed for that device, then pins the peer static
+and refuses a different one later. A dropped relay socket needs only a fresh XX handshake.
+
+**Code check** (once per accepted connection): each side sends
+`commit = SHA-256("plexar-sas-commit-v1" || nonce || noise_static_pub || device_pub)` and
+reveals its nonce only after it holds the peer's commit. With `x`, `y` each side's
+`device_pub || noise_static_pub || nonce`, sorted bytewise (`x <= y`), the code is the first 4
+bytes of `SHA-256("plexar-sas-v1" || x || y)` as a big-endian u32, mod 1 000 000, shown as 6
+digits. Both users must confirm that the codes match.
+
+**Inside the channel** (all sealed): `[tag u8][stream id u32 BE][body]`.
+
+| tag | name | body |
+|---|---|---|
+| 1 | OPEN | none: a new stream |
+| 2 | DATA | bytes |
+| 3 | CLOSE | none |
+| 4 | WINDOW | u32 BE: credit returned to the sender |
+| 5 | PAIR_REQ | none: "give me a /remote/v1 token" (only after both users confirmed) |
+| 6 | PAIR_RESP | JSON `{"device_id","token"}` or `{"error"}` |
+| 7 | SAS_COMMIT | the commit above |
+| 8 | SAS_REVEAL | the nonce |
+
+A stream is a raw byte pipe carrying ordinary HTTP/1.1, so a `/remote/v1` request, the
+session WebSocket upgrade and a multipart upload each ride one stream unchanged; the target
+feeds each stream into its `/remote/v1` router. Both sides open streams on one channel: the
+device with the lower device id uses odd stream ids, the other even ones, and an OPEN for an
+id of the receiver's own parity or already in use is refused. At most 64 streams per channel
+and 256 KiB unacknowledged per stream (a sender that exceeds its window loses the stream).
+
+**Access:** after both users confirm, each computer asks the other with PAIR_REQ and keeps the
+token from PAIR_RESP; it stays valid until the device is removed, which revokes it. A computer
+never sends PAIR_REQ to a phone; a phone asks a computer and controls it.
+
 ## Configuration (env)
 
 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (secret), `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`,
