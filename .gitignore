@@ -66,3 +66,4 @@ docs/
 /app/binaries/
 /app/gen/
 .dev.vars
+.wrangler/
