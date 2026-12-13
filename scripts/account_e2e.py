@@ -3,9 +3,9 @@
 
 Starts a fake OIDC issuer (crates/studio-server/src/account/fake_issuer.mjs),
 `wrangler dev --local` with Google pointed at it, and two sidecars with their
-own data dirs. Signs both in, pairs laptop -> desktop, drives a shell on the
-desktop through the laptop's peer API (over the service relay), times keystroke
-echoes, then revokes the laptop. Standard library only; needs node, the
+own data dirs. Signs both in, pairs laptop <-> desktop, drives a shell on each
+machine through the other's peer API (over the service relay), times keystroke
+echoes both ways, then revokes both directions. Standard library only; needs node, the
 remote-service/node_modules, and a built sidecar (built here unless --no-build).
 Never contacts anything off this machine.
 """
@@ -185,6 +185,42 @@ def browser_login(svc_port, login_url, sub):
         c.close()
 
 
+def drive(port, pid, what):
+    """A shell on the peer through this sidecar's peer API: echo, then keystroke latency."""
+    st, v, _ = http(port, "POST", f"/api/peers/{pid}/sessions", {"harness": "shell", "name": "e2e"}, timeout=40)
+    step(f"{what}: open a shell", st in (200, 201), f"{st} {str(v)[:200]}")
+    sid = (v.get("session") or v).get("id")
+    ws = WS(port, f"/ws/peer/{pid}/{sid}")
+    time.sleep(2)  # let the shell print its prompt
+    mark = "plexar-e2e-" + secrets.token_hex(4)
+    ws.send(f"echo {mark}\r")
+    buf, end = "", time.time() + 20
+    ansi = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+    while time.time() < end and not re.search(rf"^{mark}\s*$", ansi.sub("", buf), re.M):
+        o = ws.output(1)
+        buf += o or ""
+    step(f"{what}: shell echoes the typed command's output", bool(re.search(rf"^{mark}\s*$", ansi.sub("", buf), re.M)))
+    times = []
+    for i in range(20):
+        while ws.output(0.4) is not None:  # drain until quiet
+            pass
+        ch = "QXZJ"[i % 4]
+        t0 = time.perf_counter()
+        ws.send(ch)
+        got = False
+        while time.perf_counter() - t0 < 5:
+            o = ws.output(5 - (time.perf_counter() - t0))
+            if o and ch in o:
+                got = True
+                break
+        if not got:
+            step(f"{what}: keystroke echo", False, f"no echo for round trip {i}")
+        times.append((time.perf_counter() - t0) * 1000)
+    p50 = statistics.median(times)
+    step(f"{what}: keystroke echo p50 < 150 ms", p50 < 150, f"p50={p50:.0f}ms max={max(times):.0f}ms")
+    ws.close()
+
+
 def main():
     work = Path(tempfile.mkdtemp(prefix="plexar-e2e-"))
     sidecar_src = ROOT / "crates/studio-server"
@@ -255,53 +291,24 @@ def main():
         step("both screens show the same code", lc == dc and len(lc) == 6, f"{lc} / {dc}")
         for p in (D, L):
             step("codes match", http(p, "POST", f"/api/account/requests/{rid}", {"confirm": True})[0] == 200)
-        peers = until("laptop lists the desktop as a peer", lambda: http(L, "GET", "/api/peers")[1]["peers"])
-        pid = peers[0]["id"]
-        step("accepted pair appears as a peer", True)
+        lp = until("laptop lists the desktop as a peer", lambda: http(L, "GET", "/api/peers")[1]["peers"])
+        dp = until("desktop lists the laptop as a peer", lambda: http(D, "GET", "/api/peers")[1]["peers"])
+        step("accepted pair appears as a peer on both sides", True)
 
-        # a shell on the desktop, through the laptop
-        st, v, _ = http(L, "POST", f"/api/peers/{pid}/sessions", {"harness": "shell", "name": "e2e"}, timeout=40)
-        step("open a shell on the desktop", st in (200, 201), f"{st} {str(v)[:200]}")
-        sid = (v.get("session") or v).get("id")
-        ws = WS(L, f"/ws/peer/{pid}/{sid}")
-        time.sleep(2)  # let the shell print its prompt
-        mark = "plexar-e2e-" + secrets.token_hex(4)
-        ws.send(f"echo {mark}\r")
-        buf, end = "", time.time() + 20
-        ansi = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
-        while time.time() < end and not re.search(rf"^{mark}\s*$", ansi.sub("", buf), re.M):
-            o = ws.output(1)
-            buf += o or ""
-        step("shell echoes the typed command's output", bool(re.search(rf"^{mark}\s*$", ansi.sub("", buf), re.M)))
+        # a shell on each machine, driven from the other one
+        drive(L, lp[0]["id"], "laptop -> desktop")
+        drive(D, dp[0]["id"], "desktop -> laptop")
 
-        # keystroke echo latency
-        times = []
-        for i in range(20):
-            while ws.output(0.4) is not None:  # drain until quiet
-                pass
-            ch = "QXZJ"[i % 4]
-            t0 = time.perf_counter()
-            ws.send(ch)
-            got = False
-            while time.perf_counter() - t0 < 5:
-                o = ws.output(5 - (time.perf_counter() - t0))
-                if o and ch in o:
-                    got = True
-                    break
-            if not got:
-                step("keystroke echo", False, f"no echo for round trip {i}")
-            times.append((time.perf_counter() - t0) * 1000)
-        p50 = statistics.median(times)
-        step("keystroke echo p50 < 150 ms", p50 < 150, f"p50={p50:.0f}ms max={max(times):.0f}ms")
-        ws.close()
-
-        # revoke the laptop on the desktop
-        devs = http(D, "GET", "/api/remote/status")[1]["devices"]
-        step("desktop lists the laptop's device", bool(devs), f"{len(devs)}")
-        assert http(L, "GET", f"/api/peers/{pid}/sessions")[0] == 200
-        step("revoke on desktop", http(D, "DELETE", f"/api/remote/devices/{devs[0]['id']}")[0] == 200)
-        st = http(L, "GET", f"/api/peers/{pid}/sessions")[0]
-        step("next call after revoke is refused", st != 200, f"status {st}")
+        # revoke: each side drops the other's device, and both directions are refused
+        for src, dst, pid, what in ((L, D, lp[0]["id"], "laptop -> desktop"), (D, L, dp[0]["id"], "desktop -> laptop")):
+            devs = http(dst, "GET", "/api/remote/status")[1]["devices"]
+            step(f"{what}: target lists the caller's device", len(devs) == 1, f"{len(devs)}")
+            assert http(src, "GET", f"/api/peers/{pid}/sessions")[0] == 200
+            step(f"{what}: revoke", http(dst, "DELETE", f"/api/remote/devices/{devs[0]['id']}")[0] == 200)
+        for src, pid, what in ((L, lp[0]["id"], "laptop -> desktop"), (D, dp[0]["id"], "desktop -> laptop")):
+            st = http(src, "GET", f"/api/peers/{pid}/sessions")[0]
+            step(f"{what}: next call after revoke is refused", st != 200, f"status {st}")
+        print("BOTH DIRECTIONS PASS", flush=True)
     except StepFailed:
         pass
     except Exception as e:

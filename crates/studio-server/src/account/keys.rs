@@ -56,6 +56,12 @@ pub struct TunnelRec {
     /// This side's user clicked "Codes match".
     #[serde(default)]
     pub confirmed: bool,
+    /// The peer's kind as the service listed it at Accept ("computer" | "phone").
+    #[serde(default)]
+    pub kind: String,
+    /// Target side: the remote/devices.rs device this side minted for the peer; revoked on remove.
+    #[serde(default)]
+    pub issued_device: Option<String>,
 }
 
 pub struct Keys {

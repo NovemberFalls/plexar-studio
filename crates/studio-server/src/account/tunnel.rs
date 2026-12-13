@@ -456,11 +456,21 @@ impl Tunnel {
 
     /// Register a stream; None when the channel is down or full.
     fn register(&self, peer: &str, sid: Option<u32>) -> Option<Registered> {
+        // Both sides open streams on one channel: the lower device id takes odd ids, the other even ones.
+        // An unknown own id would give both sides the same parity: no streams then.
+        let odd = self.account.with_keys(|k| k.stored.device_id.clone()).flatten()? < peer.to_string();
         let mut chans = self.chans();
         let c = chans.get_mut(peer).filter(|c| c.transport.is_some() && c.streams.len() < MAX_STREAMS)?;
-        let sid = sid.unwrap_or_else(|| {
+        // A peer-chosen id must be of the peer's parity and free, so it can never claim one of ours.
+        if sid.is_some_and(|s| (s & 1 == 1) == odd || c.streams.contains_key(&s)) {
+            return None;
+        }
+        let sid = sid.unwrap_or_else(|| loop {
             c.next_sid = c.next_sid.wrapping_add(1);
-            c.next_sid
+            let s = c.next_sid.wrapping_mul(2) | odd as u32;
+            if !c.streams.contains_key(&s) {
+                break s; // terminates: at most MAX_STREAMS ids are in use
+            }
         });
         let (to_io, rx) = mpsc::channel(STREAM_QUEUE);
         let credit = Arc::new(Semaphore::new(STREAM_WINDOW));
@@ -559,7 +569,7 @@ impl Tunnel {
     /// The laptop's answer from the desktop: a normal peer whose url is the listener.
     async fn add_peer(self: Arc<Self>, peer: String, v: Value) {
         let (Some(token), Some(device_id)) = (v["token"].as_str(), v["device_id"].as_str()) else {
-            tracing::warn!(target: LOG, "account pairing refused by the peer");
+            tracing::warn!(target: LOG, "account pairing refused by the peer: {}", v["error"].as_str().unwrap_or("no answer"));
             return;
         };
         let rec = self.rec(&peer);
@@ -588,11 +598,19 @@ impl Tunnel {
 
     /// One ordinary paired device per Accept, named after the requester, once this user confirmed the code.
     async fn issue_pairing(self: Arc<Self>, peer: String) {
-        let rec = self.rec(&peer);
+        // Test-and-clear in one step: two PAIR_REQs cannot both pass before the mint.
+        let rec = self.account.with_keys(|k| {
+            let r = k.stored.tunnels.get_mut(&peer)?;
+            let snap = r.clone();
+            r.pair_allowed = false;
+            Some(snap)
+        });
+        let rec = rec.flatten().unwrap_or_default();
         if let Some(c) = self.chans().get_mut(&peer) {
             c.pair_wanted = false;
         }
         let gw = self.gw.clone();
+        let allowed = rec.pair_allowed;
         let answer = tokio::task::spawn_blocking(move || {
             if !(rec.pair_allowed && rec.confirmed && rec.sas_code.is_some()) {
                 return json!({"error": "no confirmed accept"});
@@ -608,18 +626,44 @@ impl Tunnel {
         })
         .await
         .unwrap_or_else(|_| json!({"error": "pairing failed"}));
-        if answer.get("token").is_some() {
-            self.set_rec(&peer, |r| r.pair_allowed = false);
+        let issued = answer["device_id"].as_str().map(str::to_string);
+        let kept = self.account.with_keys(|k| {
+            // get_mut: a pair removed meanwhile is not recreated.
+            let r = k.stored.tunnels.get_mut(&peer)?;
+            match issued.clone() {
+                Some(d) => r.issued_device = Some(d),
+                None => r.pair_allowed = allowed, // minting failed: the one issuance is still owed
+            }
+            Some(())
+        });
+        if kept.flatten().is_none() {
+            // Removed while minting: the token must not outlive the pair, nor be sent.
+            if let Some(d) = issued {
+                self.revoke_issued(d);
+            }
+            return;
         }
         self.send(&peer, &frame(PAIR_RESP, 0, answer.to_string().as_bytes()));
+    }
+
+    /// What DELETE /api/remote/devices/{id} does: stamp it revoked and hang up its sockets.
+    fn revoke_issued(&self, device_id: String) {
+        let gw = self.gw.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = gw.devices.revoke(&device_id) {
+                tracing::error!(target: LOG, "could not revoke the account peer's device: {e}");
+            }
+            gw.registry.close_device(&device_id);
+        });
     }
 }
 
 impl PairHook for Tunnel {
     fn on_accepted(&self, peer: &Peer, i_asked: bool) {
-        let name = peer.name.clone();
+        let (name, kind) = (peer.name.clone(), peer.kind.clone());
         self.set_rec(&peer.device_id, |r| {
             r.name = name;
+            r.kind = kind;
             r.pair_allowed = false;
             r.confirmed = false;
             r.sas_code = None;
@@ -635,21 +679,27 @@ impl PairHook for Tunnel {
         tokio::spawn(async move { me.ensure_channel(&id).await });
     }
 
-    fn on_confirmed(&self, peer: &str, i_asked: bool) {
+    /// Access goes both ways: each side asks the other for a token, and answers
+    /// the other's ask once its own user confirmed (one issuance per confirm).
+    fn on_confirmed(&self, peer: &str, _i_asked: bool) {
         self.set_rec(peer, |r| {
             r.confirmed = true;
-            r.pair_allowed = !i_asked && r.sas_code.is_some();
+            r.pair_allowed = r.sas_code.is_some();
         });
         let (Some(me), peer) = (self.me.upgrade(), peer.to_string()) else { return };
-        if i_asked {
-            tokio::spawn(async move {
-                if me.ensure_channel(&peer).await {
-                    me.send(&peer, &frame(PAIR_REQ, 0, &[]));
-                }
-            });
-        } else if self.chans().get(&peer).is_some_and(|c| c.pair_wanted) {
+        if self.chans().get(&peer).is_some_and(|c| c.pair_wanted) {
+            let (me, peer) = (me.clone(), peer.clone());
             tokio::spawn(async move { me.issue_pairing(peer).await });
         }
+        // Owner design: phones control computers; a computer never asks a phone for access.
+        if self.rec(&peer).kind == "phone" {
+            return;
+        }
+        tokio::spawn(async move {
+            if me.ensure_channel(&peer).await {
+                me.send(&peer, &frame(PAIR_REQ, 0, &[]));
+            }
+        });
     }
 
     /// Finding 4: channel, streams, listener and the stored peer go at once.
@@ -660,8 +710,12 @@ impl PairHook for Tunnel {
         if let Some(h) = self.listeners().remove(peer) {
             h.abort();
         }
-        let rec = self.account.with_keys(|k| k.stored.tunnels.remove(peer)).flatten();
-        if let Some(pid) = rec.and_then(|r| r.peer_id) {
+        let rec = self.account.with_keys(|k| k.stored.tunnels.remove(peer)).flatten().unwrap_or_default();
+        // The token this side gave the peer dies with the pair, not only the one it gave us.
+        if let Some(d) = rec.issued_device {
+            self.revoke_issued(d);
+        }
+        if let Some(pid) = rec.peer_id {
             let svc = self.peers.clone();
             tokio::task::spawn_blocking(move || svc.store.remove(&pid));
         }
@@ -699,7 +753,34 @@ mod tests {
         assert!(rig.laptop.peers.store.list().is_empty());
         rig.desktop.acct.confirm("r1", true).await.unwrap();
         until("laptop peer", || !rig.laptop.peers.store.list().is_empty()).await;
+        until("desktop peer", || !rig.desktop.peers.store.list().is_empty()).await;
         assert_eq!(rig.desktop.gw.devices.list_devices().len(), 1);
+        assert_eq!(rig.laptop.gw.devices.list_devices().len(), 1, "access goes both ways");
+    }
+
+    /// One side's remote access off: only its direction fails; the other still pairs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_access_off_on_one_side_fails_only_its_direction() {
+        let rig = accepted().await;
+        rig.desktop.gw.core.settings.update(&json!({"remote": {"enabled": false}})).unwrap();
+        rig.desktop.acct.confirm("r1", true).await.unwrap();
+        rig.laptop.acct.confirm("r1", true).await.unwrap();
+        until("desktop peer", || !rig.desktop.peers.store.list().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(rig.desktop.gw.devices.list_devices().is_empty(), "the desktop issues nothing");
+        assert!(rig.laptop.peers.store.list().is_empty());
+        assert_eq!(rig.laptop.gw.devices.list_devices().len(), 1);
+    }
+
+    /// A replayed PAIR_REQ after the one issuance gets nothing more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replayed_pair_request_issues_nothing_more() {
+        let rig = connected().await;
+        rig.desktop.tun.on_plain(&rig.laptop.id, &frame(PAIR_REQ, 0, &[]));
+        rig.laptop.tun.on_plain(&rig.desktop.id, &frame(PAIR_REQ, 0, &[]));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(rig.desktop.gw.devices.list_devices().len(), 1);
+        assert_eq!(rig.laptop.gw.devices.list_devices().len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -708,6 +789,8 @@ mod tests {
         rig.desktop.acct.confirm("r1", true).await.unwrap();
         tokio::time::sleep(Duration::from_millis(800)).await;
         assert!(rig.desktop.gw.devices.list_devices().is_empty());
+        assert!(rig.laptop.gw.devices.list_devices().is_empty(), "the unconfirmed laptop issues nothing");
+        assert!(rig.desktop.peers.store.list().is_empty());
         rig.laptop.acct.confirm("r1", false).await.unwrap(); // Cancel
         assert!(!rig.laptop.tun.ready(&rig.desktop.id), "cancel drops the channel");
         assert!(rig.laptop.acct.with_keys(|k| k.stored.peers.is_empty()).unwrap());
@@ -736,6 +819,7 @@ mod tests {
         rig.relay.push(&rig.laptop.id, json!({"type": "pair_removed", "peer_device_id": rig.desktop.id}));
         rig.relay.push(&rig.desktop.id, json!({"type": "pair_removed", "peer_device_id": rig.laptop.id}));
         until("laptop peer gone", || rig.laptop.peers.store.list().is_empty()).await;
+        until("desktop peer gone", || rig.desktop.peers.store.list().is_empty()).await;
         assert!(!rig.laptop.tun.ready(&rig.desktop.id) && !rig.desktop.tun.ready(&rig.laptop.id));
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err(), "listener closed");
@@ -771,14 +855,63 @@ mod tests {
     async fn data_past_the_window_closes_the_stream() {
         let rig = connected().await;
         let (t, peer) = (&rig.desktop.tun, rig.laptop.id.clone());
-        let _held = t.register(&peer, Some(4242)).unwrap(); // nobody drains it
+        let _held = t.register(&peer, Some(4243)).unwrap(); // nobody drains it (odd: the laptop's parity)
         let chunk = vec![7u8; CHUNK];
         for _ in 0..STREAM_WINDOW / CHUNK {
-            t.on_plain(&peer, &frame(DATA, 4242, &chunk));
+            t.on_plain(&peer, &frame(DATA, 4243, &chunk));
         }
-        assert!(t.chans()[&peer].streams.contains_key(&4242), "within the window");
-        t.on_plain(&peer, &frame(DATA, 4242, &chunk));
-        assert!(!t.chans()[&peer].streams.contains_key(&4242), "past the window: closed");
+        assert!(t.chans()[&peer].streams.contains_key(&4243), "within the window");
+        t.on_plain(&peer, &frame(DATA, 4243, &chunk));
+        assert!(!t.chans()[&peer].streams.contains_key(&4243), "past the window: closed");
+    }
+
+    /// Removing a pair revokes the token this side gave the peer, not only the one it holds.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removing_a_pair_revokes_the_token_this_side_issued() {
+        let rig = connected().await;
+        let dev = rig.desktop.tun.rec(&rig.laptop.id).issued_device.expect("recorded at issuance");
+        assert!(rig.desktop.gw.devices.list_devices().iter().any(|d| d.id == dev && d.revoked_at.is_none()));
+        rig.relay.push(&rig.desktop.id, json!({"type": "pair_removed", "peer_device_id": rig.laptop.id}));
+        until("desktop's device revoked", || rig.desktop.gw.devices.list_devices().iter().any(|d| d.id == dev && d.revoked_at.is_some())).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_pair_requests_issue_one_token() {
+        let rig = connected().await;
+        let (t, peer) = (&rig.desktop.tun, rig.laptop.id.clone());
+        t.set_rec(&peer, |r| r.pair_allowed = true);
+        for _ in 0..4 {
+            t.on_plain(&peer, &frame(PAIR_REQ, 0, &[]));
+        }
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(rig.desktop.gw.devices.list_devices().len(), 2, "the earlier issuance plus exactly one");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn peer_cannot_open_a_stream_id_of_our_parity() {
+        let rig = connected().await;
+        let (t, peer) = (&rig.desktop.tun, rig.laptop.id.clone()); // desktop: even ids
+        t.on_plain(&peer, &frame(OPEN, 2, &[]));
+        assert!(!t.chans()[&peer].streams.contains_key(&2), "our parity: refused");
+        let (sid, ..) = t.register(&peer, None).unwrap();
+        assert_eq!(sid & 1, 0);
+        t.chans().get_mut(&peer).unwrap().next_sid = (sid / 2).wrapping_sub(1);
+        let (again, ..) = t.register(&peer, None).unwrap();
+        assert_ne!(again, sid, "the allocator skips ids in use");
+        t.account.with_keys(|k| k.stored.device_id = None);
+        assert!(t.register(&peer, Some(5)).is_none(), "unknown own id: no streams");
+    }
+
+    /// Phones control computers; a computer never asks a phone for access.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_pair_request_is_sent_to_a_phone() {
+        let rig = accepted().await;
+        rig.laptop.tun.set_rec(&rig.desktop.id, |r| r.kind = "phone".into());
+        rig.laptop.acct.confirm("r1", true).await.unwrap();
+        rig.desktop.acct.confirm("r1", true).await.unwrap();
+        until("laptop issued to the phone", || rig.laptop.gw.devices.list_devices().len() == 1).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(rig.desktop.gw.devices.list_devices().is_empty(), "the laptop never asked the phone");
     }
 
     #[tokio::test(flavor = "multi_thread")]

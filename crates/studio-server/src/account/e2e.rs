@@ -142,12 +142,14 @@ pub(super) async fn accepted() -> Rig {
     Rig { peer_id: String::new(), laptop, desktop, relay }
 }
 
-/// `accepted()`, both users clicked "Codes match", and the laptop holds an ordinary peer for the desktop.
+/// `accepted()`, both users clicked "Codes match", and each side holds an ordinary peer for the other.
 pub(super) async fn connected() -> Rig {
     let mut rig = accepted().await;
     rig.desktop.acct.confirm("r1", true).await.unwrap();
     rig.laptop.acct.confirm("r1", true).await.unwrap();
     until("laptop peer added", || !rig.laptop.peers.store.list().is_empty()).await;
+    until("desktop peer added", || !rig.desktop.peers.store.list().is_empty()).await;
+    assert_eq!(rig.desktop.peers.store.list()[0].label, "laptop");
     let p = rig.laptop.peers.store.list().remove(0);
     assert_eq!(p.label, "desktop");
     assert!(p.url.starts_with("http://127.0.0.1:"));

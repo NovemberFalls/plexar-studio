@@ -144,7 +144,9 @@ impl PairHook for Count {
 /// The browser half of sign-in: follow login_url to the (fake) provider and back.
 async fn browser_login(svc: &str, login_url: &str, sub: &str) {
     let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
-    let r = c.get(login_url).send().await.unwrap();
+    // wrangler dev reports the custom-domain origin (wrangler.toml routes): keep the path, hit the local service.
+    let u = reqwest::Url::parse(login_url).unwrap();
+    let r = c.get(format!("{svc}{}?{}", u.path(), u.query().unwrap_or(""))).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 302);
     let loc = reqwest::Url::parse(r.headers()["location"].to_str().unwrap()).unwrap();
     let q: HashMap<String, String> = loc.query_pairs().into_owned().collect();
