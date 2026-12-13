@@ -20,6 +20,30 @@ pub struct Stored {
     /// Accepted peers: device_id -> b64u public key (D17 key exchange).
     #[serde(default)]
     pub peers: BTreeMap<String, String>,
+    /// B2: b64u of this device's Noise static private key (X25519).
+    #[serde(default)]
+    pub noise_private: Option<String>,
+    /// B2/B3: per accepted peer device_id, the channel's remembered state.
+    #[serde(default)]
+    pub tunnels: BTreeMap<String, TunnelRec>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct TunnelRec {
+    /// The peer's name as the service listed it at Accept.
+    #[serde(default)]
+    pub name: String,
+    /// b64u of the peer's verified Noise static, pinned after the first handshake.
+    #[serde(default)]
+    pub static_key: Option<String>,
+    /// Requester side: the loopback listener port and the peers.rs peer id.
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub peer_id: Option<String>,
+    /// Target side: one pairing may be issued per Accept.
+    #[serde(default)]
+    pub pair_allowed: bool,
 }
 
 pub struct Keys {

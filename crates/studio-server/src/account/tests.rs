@@ -107,7 +107,7 @@ fn free_port() -> u16 {
 #[derive(Default)]
 struct Count(AtomicUsize);
 impl PairHook for Count {
-    fn on_accepted(&self, _p: &Peer) {
+    fn on_accepted(&self, _p: &Peer, _i_asked: bool) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }

@@ -49,6 +49,7 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 whisper-rs = { version = "0.16", optional = true }
 ed25519-dalek = "2"
+snow = "0.10.3"
 
 [features]
 default = []

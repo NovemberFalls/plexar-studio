@@ -6,16 +6,21 @@
 //! `remote.account.enabled = false` nothing here touches the network: every
 //! service call goes through `gate()`, which refuses and counts.
 //!
-//! B2 plugs the encrypted channel in through [`PairHook`] (`set_hook`) and
-//! sends ciphertext with [`Account::send_frame`].
+//! B2/B3 (`channel.rs`, `tunnel.rs`) plug the encrypted channel in through
+//! [`PairHook`] (`set_hook`) and send ciphertext with [`Account::send_frame`].
 //!
 //! Wiring (main.rs): `let account = Account::new(data_dir, name);`
-//! `background.push(account.start());` and merge `account.router()` into the app.
+//! `background.push(account.start());` and merge `account.router()` into the app;
+//! then `tunnel::Tunnel::start(account.clone(), svc.remote.gateway.clone(), svc.remote.peers.clone());`
 
+pub mod channel;
+#[cfg(test)]
+mod e2e;
 pub mod keys;
 mod routes;
 #[cfg(test)]
 mod tests;
+pub mod tunnel;
 
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
@@ -50,7 +55,8 @@ pub struct Peer {
 /// Where B2 plugs in. Called outside any lock.
 pub trait PairHook: Send + Sync {
     /// Both sides get this when a connect request is accepted.
-    fn on_accepted(&self, _peer: &Peer) {}
+    /// `i_asked`: this device sent the connect request (the requester side).
+    fn on_accepted(&self, _peer: &Peer, _i_asked: bool) {}
     /// A relay frame from an accepted peer (payload as received).
     fn on_frame(&self, _from_device_id: &str, _payload: &[u8]) {}
 }
@@ -429,6 +435,18 @@ impl Account {
         tx.send(Message::binary([id, payload.to_vec()].concat())).map_err(|_| ApiErr::new(503, "offline", "Not connected to the service."))
     }
 
+    /// B2/B3: run `f` on the stored identity and save it. None when there is none.
+    pub(crate) fn with_keys<R>(&self, f: impl FnOnce(&mut Keys) -> R) -> Option<R> {
+        let mut g = self.lock();
+        let r = f(g.keys.as_mut()?);
+        self.save(&g);
+        Some(r)
+    }
+
+    pub fn device_id(&self) -> Option<String> {
+        self.ids().map(|(_, d)| d)
+    }
+
     // ---- socket ----
 
     /// Starts the socket supervisor. It idles (no network) while disabled or signed out.
@@ -528,6 +546,7 @@ impl Account {
                 let (request_id, peer) = (s(&m["request_id"]), peer_of(&m["peer"]));
                 let ok = m["result"] == "accepted";
                 let mine = g.keys.as_ref().map(|k| k.pubkey()).unwrap_or_default();
+                let asked = g.outgoing.iter().any(|o| o.request_id == request_id);
                 if let Some(o) = g.outgoing.iter_mut().find(|o| o.request_id == request_id) {
                     o.state = if ok { "accepted" } else { "rejected" };
                     if ok {
@@ -540,7 +559,7 @@ impl Account {
                         k.stored.peers.insert(peer.device_id.clone(), peer.pubkey.clone());
                     }
                     self.save(&g);
-                    accepted = Some(peer);
+                    accepted = Some((peer, asked));
                 }
             }
             "pair_removed" => {
@@ -561,10 +580,10 @@ impl Account {
             _ => {}
         }
         drop(g);
-        if let Some(p) = accepted {
+        if let Some((p, asked)) = accepted {
             let hook = self.hook.lock().unwrap().clone();
             if let Some(h) = hook {
-                h.on_accepted(&p);
+                h.on_accepted(&p, asked);
             }
         }
         false

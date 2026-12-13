@@ -159,6 +159,8 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
     core.prime_cli_version();
 
     let account = studio_server::account::Account::new(data_dir.clone(), studio_server::remote::util::machine_name());
+    // Holds the relay tunnel for this process: accepted pairs become ordinary remote peers.
+    let _tunnel = studio_server::account::tunnel::Tunnel::start(account.clone(), svc.remote.gateway.clone(), svc.remote.peers.clone());
     background.push(account.start());
     let swap = SwapRouter::new(studio_server::app(&svc).merge(studio_server::account::router(account.clone())));
     let served = swap.router();
