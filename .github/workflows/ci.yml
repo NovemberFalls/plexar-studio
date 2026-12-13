@@ -55,3 +55,14 @@ jobs:
         working-directory: frontend
       - run: npm test
         working-directory: frontend
+  remote-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+        working-directory: remote-service
+      - run: npm test
+        working-directory: remote-service
