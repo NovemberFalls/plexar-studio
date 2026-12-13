@@ -158,7 +158,9 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
     }
     core.prime_cli_version();
 
-    let swap = SwapRouter::new(studio_server::app(&svc));
+    let account = studio_server::account::Account::new(data_dir.clone(), studio_server::remote::util::machine_name());
+    background.push(account.start());
+    let swap = SwapRouter::new(studio_server::app(&svc).merge(studio_server::account::router(account.clone())));
     let served = swap.router();
     let listener = match tokio::net::TcpListener::bind((host.as_str(), port)).await {
         Ok(l) => l,
@@ -175,7 +177,7 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
     // First-start import AFTER bind: /api/version reports its progress, and the
     // usage routes appear (router swap) once the stores open on the copy.
     let import_task = pending_import.map(|src| {
-        let (svc2, swap2, dd) = (svc.clone(), swap.clone(), data_dir.clone());
+        let (svc2, swap2, dd, acct2) = (svc.clone(), swap.clone(), data_dir.clone(), account.clone());
         tokio::spawn(async move {
             let dd2 = dd.clone();
             let job = studio_server::spawn_import(svc2.core.clone(), importer::TOTAL_STEPS, move |progress| {
@@ -184,7 +186,7 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
             });
             if let Ok(Some(Some(m))) = job.await {
                 if svc2.m3.set(m).is_ok() {
-                    swap2.replace(studio_server::app(&svc2));
+                    swap2.replace(studio_server::app(&svc2).merge(studio_server::account::router(acct2)));
                     let mut loops = Vec::new();
                     start_m3_loops(&svc2, &mut loops);
                     tracing::info!("Usage stores open after the first-start import; reports, spend and pricing routes enabled");

@@ -48,6 +48,7 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 # M6 dictation (runtime wheel extraction; whisper.cpp behind a feature)
 zip = { version = "2", default-features = false, features = ["deflate"] }
 whisper-rs = { version = "0.16", optional = true }
+ed25519-dalek = "2"
 
 [features]
 default = []

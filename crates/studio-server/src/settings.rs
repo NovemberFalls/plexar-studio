@@ -52,7 +52,8 @@ pub fn default_settings() -> Value {
             "hostname": "",
             "access_required": false,
             "tunnel": {"enabled": false, "autostart": true, "cloudflared_path": ""},
-            "lan": {"enabled": false, "port": 8521}
+            "lan": {"enabled": false, "port": 8521},
+            "account": {"enabled": false, "service_url": "https://studio-remote.plexar.tech"}
         },
         "terminal": {
             "no_color": false,

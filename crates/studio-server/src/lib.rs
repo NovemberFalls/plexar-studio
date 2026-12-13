@@ -1,5 +1,6 @@
 //! Plexar Studio Rust sidecar.
 
+pub mod account;
 pub mod agents;
 pub mod api_guard;
 pub mod app_paths;
