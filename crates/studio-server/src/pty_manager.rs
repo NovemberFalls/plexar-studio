@@ -82,6 +82,8 @@ pub struct SessionMeta {
     /// that lets discovery look past a session's own transcript (QA M8 F1).
     pub resume_typed_at: Option<SystemTime>,
     pub pre_spawn_files: Option<HashSet<String>>,
+    /// Wall-clock spawn moment: the floor for last-resort transcript adoption.
+    pub spawned_at: Option<SystemTime>,
     pub cli_title_checked: Option<Instant>,
     pub jsonl_title: Option<String>,
     pub fast_settings_path: Option<String>,
@@ -601,6 +603,7 @@ impl PtyManager {
             m.rows = rows;
             m.effort = req.effort.clone();
             m.pre_spawn_files = pre_spawn_files;
+            m.spawned_at = Some(SystemTime::now());
             m.fast_settings_path = plan.fast_settings_path.clone();
         }
         let session = Arc::new(s);
@@ -822,7 +825,7 @@ impl PtyManager {
                 return Some(path);
             }
             if session.session_id_assigned || resume_at.is_none() {
-                return None;
+                return self.adopt_written_since_spawn(session, &dir, last_output.is_some());
             }
         }
         if !dir.is_dir() {
@@ -855,7 +858,44 @@ impl PtyManager {
                 return Some(found);
             }
         }
-        None
+        self.adopt_written_since_spawn(session, &dir, last_output.is_some())
+    }
+
+    /// Last resort: a pre-spawn transcript the CLI resumed unseen. Adopt the
+    /// single unclaimed file written since spawn; two or more is ambiguous
+    /// (another Claude window in the folder), so adopt none.
+    fn adopt_written_since_spawn(&self, session: &TerminalSession, dir: &Path, has_output: bool) -> Option<PathBuf> {
+        if !has_output || !dir.is_dir() {
+            return None;
+        }
+        let (spawned, own, last_out) = {
+            let m = lock(&session.meta);
+            (m.spawned_at?, m.claude_session_id.clone(), m.last_output?)
+        };
+        // The transcript must be written while THIS pane is active: a foreign Claude
+        // window in the same folder writing while this pane is idle is not adopted.
+        let pane_active_at = SystemTime::now().checked_sub(last_out.elapsed())?;
+        let near_pane = |t: SystemTime| t.duration_since(pane_active_at).or_else(|_| pane_active_at.duration_since(t)).is_ok_and(|d| d <= Duration::from_secs(15));
+        let mut claimed: HashSet<String> = HashSet::new();
+        for o in self.others(session) {
+            let m = lock(&o.meta);
+            claimed.extend(m.claude_session_id.iter().cloned());
+            claimed.extend(m.jsonl_ids_held.iter().cloned());
+        }
+        let mut hits = list_jsonl(dir).into_iter().map(|f| f.trim_end_matches(".jsonl").to_string()).filter(|id| {
+            Some(id) != own.as_ref()
+                && !claimed.contains(id)
+                && mtime(&dir.join(format!("{id}.jsonl"))).is_some_and(|t| t > spawned && near_pane(t))
+        });
+        let id = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        tracing::info!(target: LOG, "Discovered JSONL (written since spawn): {id} for terminal {}", session.id);
+        let mut m = lock(&session.meta);
+        m.claude_session_id = Some(id.clone());
+        m.jsonl_ids_held.insert(id.clone());
+        Some(dir.join(format!("{id}.jsonl")))
     }
 
     /// Re-lock after a /resume. With a typed `/resume` at `resume_at`, a
@@ -1270,6 +1310,68 @@ mod tests {
         std::fs::remove_file(dir.join("resumed.jsonl")).unwrap();
         m.insert(s2.clone());
         assert!(m.get_jsonl_path(&s2).is_none());
+    }
+
+    /// A pane whose CLI resumed a pre-existing transcript unseen: single, unclaimed,
+    /// written since spawn -> adopted; ambiguous, quiet, or claimed -> not.
+    fn adopt_fixture(wd: &str) -> (tempfile::TempDir, tempfile::TempDir, Arc<PtyManager>, PathBuf, Arc<TerminalSession>) {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let dir = claude_projects_dir(home.path(), wd);
+        touch(&dir.join("old.jsonl"));
+        let mut s = TerminalSession::bare("t1", "claude-code", wd);
+        s.session_id_assigned = true;
+        lock(&s.meta).claude_session_id = Some("assigned".into());
+        lock(&s.meta).pre_spawn_files = Some(list_jsonl(&dir));
+        lock(&s.meta).last_output = Some(Instant::now());
+        let s = Arc::new(s);
+        m.insert(s.clone());
+        std::thread::sleep(Duration::from_millis(30));
+        lock(&s.meta).spawned_at = Some(SystemTime::now());
+        std::thread::sleep(Duration::from_millis(30));
+        (home, data, m, dir, s)
+    }
+
+    #[test]
+    fn adopts_a_pre_spawn_transcript_written_after_spawn() {
+        let (_h, _d, m, dir, s) = adopt_fixture("/ad1");
+        touch(&dir.join("old.jsonl"));
+        assert_eq!(m.get_jsonl_path(&s).unwrap(), dir.join("old.jsonl"));
+        assert_eq!(lock(&s.meta).claude_session_id.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn does_not_adopt_when_two_transcripts_written_since_spawn() {
+        let (_h, _d, m, dir, s) = adopt_fixture("/ad2");
+        touch(&dir.join("old.jsonl"));
+        touch(&dir.join("other.jsonl"));
+        assert!(m.get_jsonl_path(&s).is_none());
+        assert_eq!(lock(&s.meta).claude_session_id.as_deref(), Some("assigned"));
+    }
+
+    #[test]
+    fn does_not_adopt_a_foreign_transcript_while_the_pane_is_idle() {
+        let (_h, _d, m, dir, s) = adopt_fixture("/ad5");
+        lock(&s.meta).last_output = Instant::now().checked_sub(Duration::from_secs(120));
+        touch(&dir.join("old.jsonl"));
+        assert!(m.get_jsonl_path(&s).is_none(), "written while this pane was idle: another window's");
+    }
+
+    #[test]
+    fn does_not_adopt_a_transcript_quiet_since_spawn() {
+        let (_h, _d, m, _dir, s) = adopt_fixture("/ad3");
+        assert!(m.get_jsonl_path(&s).is_none());
+    }
+
+    #[test]
+    fn does_not_adopt_a_transcript_claimed_by_another_pane() {
+        let (_h, _d, m, dir, s) = adopt_fixture("/ad4");
+        let other = Arc::new(TerminalSession::bare("t2", "claude-code", "/ad4"));
+        lock(&other.meta).claude_session_id = Some("old".into());
+        m.insert(other);
+        touch(&dir.join("old.jsonl"));
+        assert!(m.get_jsonl_path(&s).is_none());
     }
 
     fn write_title(p: &Path, title: &str) {
