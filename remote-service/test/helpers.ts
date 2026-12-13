@@ -23,12 +23,17 @@ export async function idToken(claims: Record<string, unknown>, key: CryptoKey = 
 // What the fake token endpoint answers next.
 export const issuer = { nextIdToken: "" };
 // Fake GitHub: code -> access token -> user id. tokenFails makes the code exchange answer an OAuth error.
-export const github = { id: 1 as number, tokenFails: false, lastTokenBody: "" };
+export const github = { id: 1 as number, tokenFails: false, lastTokenBody: "", revoked: [] as string[], down: false };
 const realFetch = globalThis.fetch;
 vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (url === "https://issuer.test/jwks") return Response.json({ keys: [jwk] });
   if (url === "https://issuer.test/token") return Response.json({ id_token: issuer.nextIdToken });
+  if (github.down && url.startsWith("https://github.test/")) throw new TypeError("network down");
+  if (url === "https://github.test/applications/gh-client/token" && init?.method === "DELETE") {
+    github.revoked.push(JSON.parse(String(init.body)).access_token);
+    return new Response(null, { status: 204 });
+  }
   if (url === "https://github.test/login/oauth/access_token") {
     github.lastTokenBody = String(init?.body ?? "");
     return Response.json(github.tokenFails ? { error: "bad_verification_code" } : { access_token: `gho_${github.id}` });
@@ -64,8 +69,10 @@ export async function newKeys(): Promise<{ keys: CryptoKeyPair; pubkey: string }
 
 export const sign = async (k: CryptoKey, msg: string) => b64u(await crypto.subtle.sign("Ed25519", k, enc.encode(msg)));
 
+// Each call a different client IP, so the per-IP sign-in limit only trips where a test means it to.
+export const ip = () => `10.${(Math.random() * 255) | 0}.${(Math.random() * 255) | 0}.${(Math.random() * 255) | 0}`;
 export const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-  SELF.fetch(ORIGIN + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", ...headers } });
+  SELF.fetch(ORIGIN + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip(), ...headers } });
 
 export async function poll(pollId: string, key: CryptoKey) {
   const ts = now();
@@ -79,20 +86,32 @@ export async function beginLogin(kind = "computer", name = "box", provider?: str
     login_url: string;
     poll_id: string;
   };
-  const redirect = await SELF.fetch(start.login_url, { redirect: "manual" });
+  const redirect = await SELF.fetch(start.login_url, { redirect: "manual", headers: { "CF-Connecting-IP": ip() } });
   const loc = new URL(redirect.headers.get("Location")!);
   const cookie = redirect.headers.get("Set-Cookie")!.split(";")[0];
   return { keys, pubkey, poll_id: start.poll_id, state: loc.searchParams.get("state")!, nonce: loc.searchParams.get("nonce")!, cookie, loc };
 }
 
 export const callback = (state: string, cookie?: string, code = "c0de", provider = "google") =>
-  SELF.fetch(`${ORIGIN}/auth/${provider}/callback?code=${code}&state=${encodeURIComponent(state)}`, { headers: cookie ? { Cookie: cookie } : {} });
+  SELF.fetch(`${ORIGIN}/auth/${provider}/callback?code=${code}&state=${encodeURIComponent(state)}`, {
+    headers: { "CF-Connecting-IP": ip(), ...(cookie ? { Cookie: cookie } : {}) },
+  });
+
+// The Continue / Cancel form on the callback's confirmation page.
+export const confirmLogin = (state: string, cookie?: string, action = "continue") =>
+  SELF.fetch(`${ORIGIN}/auth/confirm`, {
+    method: "POST",
+    body: new URLSearchParams({ state, action }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": ip(), ...(cookie ? { Cookie: cookie } : {}) },
+  });
 
 export async function signIn(sub: string, kind = "computer", name = "box"): Promise<Dev> {
   const l = await beginLogin(kind, name);
   issuer.nextIdToken = await idToken(claimsFor(sub, l.nonce));
   const cb = await callback(l.state, l.cookie);
   if (cb.status !== 200) throw new Error(`callback ${cb.status} ${await cb.text()}`);
+  const ok = await confirmLogin(l.state, l.cookie);
+  if (ok.status !== 200) throw new Error(`confirm ${ok.status} ${await ok.text()}`);
   const r = (await (await poll(l.poll_id, l.keys.privateKey)).json()) as { account_id: string; device_id: string };
   return { keys: l.keys, pubkey: l.pubkey, account_id: r.account_id, device_id: r.device_id, lastTs: 0 };
 }
@@ -101,7 +120,7 @@ export async function signed(dev: Dev, method: string, path: string, body?: unkn
   const raw = body === undefined ? "" : JSON.stringify(body);
   const ts = Math.max(now(), dev.lastTs + 1);
   dev.lastTs = ts;
-  const sig = await sign(dev.keys.privateKey, `plexar-v1\n${method}\n${path}\n${ts}\n${hex(await sha256(raw))}`);
+  const sig = await sign(dev.keys.privateKey, `plexar-v1\n${dev.account_id}\n${dev.device_id}\n${method}\n${path}\n${ts}\n${hex(await sha256(raw))}`);
   return SELF.fetch(ORIGIN + path, {
     method,
     body: body === undefined ? undefined : raw,

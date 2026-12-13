@@ -1,4 +1,4 @@
-use super::keys::{confirm_code, signed_string, Keys};
+use super::keys::{signed_string, Keys};
 use super::*;
 use axum::body::Body;
 use axum::http::Request;
@@ -39,16 +39,43 @@ async fn until<F: Fn() -> bool>(what: &str, f: F) {
 
 #[test]
 fn signing_helpers_match_protocol() {
+    // Finding 9: the account and device ids are part of what is signed.
     assert_eq!(
-        signed_string("GET", "/v1/devices", 5, b""),
-        "plexar-v1\nGET\n/v1/devices\n5\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        signed_string("acc", "dev", "GET", "/v1/devices", 5, b""),
+        "plexar-v1\nacc\ndev\nGET\n/v1/devices\n5\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
-    let (a, b) = (Keys::generate().pubkey(), Keys::generate().pubkey());
-    let c = confirm_code(&a, &b);
-    assert_eq!(c.len(), 6);
-    assert!(c.chars().all(|x| x.is_ascii_digit()));
-    assert_eq!(c, confirm_code(&b, &a));
-    assert_ne!(c, confirm_code(&a, &Keys::generate().pubkey()));
+}
+
+/// Finding 1: a connect_result counts only for a request made here, or one accepted here.
+#[tokio::test]
+async fn unsolicited_or_mismatched_connect_results_are_ignored() {
+    let (a, _r, _dir) = sidecar("box", true, "http://127.0.0.1:9");
+    a.lock().keys = Some(Keys::generate());
+    let hook = Arc::new(Count::default());
+    a.set_hook(hook.clone());
+    let peer = |id: &str, key: &str| json!({"device_id": id, "name": "x", "kind": "computer", "pubkey": key});
+    let attacker = Keys::generate().pubkey();
+    let result = |rid: &str, p: Value| json!({"type": "connect_result", "request_id": rid, "result": "accepted", "peer": p}).to_string();
+    let peers = |a: &Account| a.lock().keys.as_ref().unwrap().stored.peers.len();
+
+    // Nothing asked, nothing accepted.
+    a.on_text(&result("r0", peer(&"e".repeat(32), &attacker)));
+    // An outgoing request to B answered with another device.
+    a.lock().outgoing.push(Outgoing { request_id: "r1".into(), to_device_id: "b".repeat(32), to_name: "b".into(), code: String::new(), state: "pending", created: now_ms() });
+    a.on_text(&result("r1", peer(&"e".repeat(32), &attacker)));
+    // An incoming request from C (key K) accepted here, answered with another key.
+    let k = Keys::generate().pubkey();
+    a.lock().incoming.push(Incoming { request_id: "r2".into(), from: peer_of(&peer(&"c".repeat(32), &k)), expires_at: u64::MAX, state: "accepted", code: String::new() });
+    a.on_text(&result("r2", peer(&"c".repeat(32), &attacker)));
+    // ... or one that was never accepted here.
+    a.lock().incoming.push(Incoming { request_id: "r3".into(), from: peer_of(&peer(&"d".repeat(32), &k)), expires_at: u64::MAX, state: "pending", code: String::new() });
+    a.on_text(&result("r3", peer(&"d".repeat(32), &k)));
+    assert_eq!((peers(&a), hook.0.load(Ordering::SeqCst)), (0, 0), "no pair from any of these");
+
+    // The genuine ones do count.
+    a.on_text(&result("r2", peer(&"c".repeat(32), &k)));
+    a.on_text(&result("r1", peer(&"b".repeat(32), &attacker)));
+    assert_eq!((peers(&a), hook.0.load(Ordering::SeqCst)), (2, 2));
 }
 
 #[tokio::test]
@@ -124,11 +151,23 @@ async fn browser_login(svc: &str, login_url: &str, sub: &str) {
     let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
     let cb = c
         .get(format!("{svc}/auth/google/callback?code={sub}.{}&state={}", q["nonce"], q["state"]))
-        .header("cookie", cookie)
+        .header("cookie", &cookie)
         .send()
         .await
         .unwrap();
-    assert_eq!(cb.status().as_u16(), 200, "{}", cb.text().await.unwrap());
+    assert_eq!(cb.status().as_u16(), 200);
+    let page = cb.text().await.unwrap();
+    assert!(page.contains("Add <strong>") && page.contains("Only continue if"), "{page}");
+    // Finding 3: the device is added only on Continue.
+    let ok = c
+        .post(format!("{svc}/auth/confirm"))
+        .header("cookie", &cookie)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!("state={}&action=continue", q["state"]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200, "{}", ok.text().await.unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -150,6 +189,7 @@ async fn two_sidecars_meet_through_the_local_service() {
         format!("GOOGLE_TOKEN_URL:{f}/token"),
         format!("GOOGLE_JWKS_URL:{f}/jwks"),
         "GOOGLE_ISSUER:https://issuer.test".to_string(),
+        "ACCOUNT_ID_KEY:local-test-key".to_string(),
     ];
     let mut cmd = crate::process::hidden_command("node");
     cmd.current_dir(&svc_dir)
@@ -216,9 +256,10 @@ async fn two_sidecars_meet_through_the_local_service() {
     let inc = b.requests()["incoming"][0].clone();
     assert_eq!(inc["request_id"], rid.as_str());
     assert_eq!(inc["from_name"], "laptop");
+    assert_eq!(inc["code"], "", "no code before Accept");
     assert_eq!(api(&rb, "POST", &format!("/api/account/requests/{rid}"), Some(json!({"accept": true}))).await, (200, json!({"ok": true})));
     until("accepted", || a.requests()["outgoing"][0]["state"] == "accepted").await;
-    assert_eq!(a.requests()["outgoing"][0]["code"], inc["code"], "both screens show the same code");
+    assert_eq!(b.requests()["incoming"][0]["state"], "accepted");
     until("hooks", || ha.0.load(Ordering::SeqCst) == 1 && hb.0.load(Ordering::SeqCst) == 1).await;
     for r in [&ra, &rb] {
         let v = api(r, "GET", "/api/account/devices", None).await.1;

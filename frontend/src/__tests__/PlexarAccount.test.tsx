@@ -76,13 +76,45 @@ describe("Plexar account card", () => {
   ])("incoming request: %s posts accept=%s", async (kind, accept) => {
     const calls = setup({
       account: { status: "online", device_name: "Desk" },
-      requests: { incoming: [{ request_id: "q1", from_device_id: "lap", from_name: "Laptop", code: "123456" }], outgoing: [] },
+      requests: { incoming: [{ request_id: "q1", from_device_id: "lap", from_name: "Laptop", state: "pending", code: "" }], outgoing: [] },
     });
-    expect(await screen.findByText(/Laptop wants to connect\./)).toHaveTextContent("Code 123456");
+    expect(await screen.findByText(/Laptop wants to connect\./)).not.toHaveTextContent(/\d{6}/);
     fireEvent.click(screen.getByTestId(`account-${kind}-q1`));
     await waitFor(() => {
       const c = calls.find((x) => x.url === "/api/account/requests/q1");
       expect(JSON.parse(c!.body!)).toEqual({ accept });
     });
+  });
+
+  // Finding 2: after Accept, each side compares the code and confirms (or cancels).
+  it.each([
+    ["incoming", "match", true],
+    ["incoming", "cancel", false],
+    ["outgoing", "match", true],
+    ["outgoing", "cancel", false],
+  ])("%s accepted request: %s posts confirm=%s", async (side, kind, yes) => {
+    const req = { request_id: "q2", state: "accepted", code: "654321" };
+    const calls = setup({
+      account: { status: "online", device_name: "Desk" },
+      requests:
+        side === "incoming"
+          ? { incoming: [{ ...req, from_device_id: "lap", from_name: "Laptop" }], outgoing: [] }
+          : { incoming: [], outgoing: [{ ...req, to_device_id: "lap", to_name: "Laptop" }] },
+    });
+    expect(await screen.findByTestId("account-code-q2")).toHaveTextContent("Code 654321");
+    fireEvent.click(screen.getByTestId(`account-${kind}-q2`));
+    await waitFor(() => {
+      const c = calls.find((x) => x.url === "/api/account/requests/q2");
+      expect(JSON.parse(c!.body!)).toEqual({ confirm: yes });
+    });
+  });
+
+  it("no Codes match button until the code is known", async () => {
+    setup({
+      account: { status: "online", device_name: "Desk" },
+      requests: { incoming: [], outgoing: [{ request_id: "q3", to_device_id: "lap", to_name: "Laptop", state: "accepted", code: "" }] },
+    });
+    expect(await screen.findByTestId("account-code-q3")).toHaveTextContent("Working out a code");
+    expect(screen.queryByTestId("account-match-q3")).toBeNull();
   });
 });

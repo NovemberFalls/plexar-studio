@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { beginLogin, callback, github, poll, signIn } from "./helpers";
+import { beginLogin, callback, confirmLogin, github, poll, signIn } from "./helpers";
 
-afterEach(() => Object.assign(github, { id: 1, tokenFails: false }));
+afterEach(() => Object.assign(github, { id: 1, tokenFails: false, down: false, revoked: [] }));
 
 async function ghSignIn(id: number) {
   github.id = id;
   const l = await beginLogin("computer", "box", "github");
   const cb = await callback(l.state, l.cookie, "c0de", "github");
   expect(cb.status).toBe(200);
+  expect((await confirmLogin(l.state, l.cookie)).status).toBe(200);
   return (await (await poll(l.poll_id, l.keys.privateKey)).json()) as { status: string; account_id: string; device_id: string };
 }
 
@@ -22,6 +23,7 @@ describe("github sign-in", () => {
     github.id = 42;
     expect((await callback(l.state, l.cookie, "c0de", "github")).status).toBe(200);
     expect(new URLSearchParams(github.lastTokenBody).get("code_verifier")).toBeTruthy();
+    expect((await confirmLogin(l.state, l.cookie)).status).toBe(200);
     const r = (await (await poll(l.poll_id, l.keys.privateKey)).json()) as any;
     expect(r.status).toBe("done");
     expect(r.account_id).toMatch(/^[0-9a-f]{64}$/);
@@ -63,6 +65,20 @@ describe("github sign-in", () => {
     const g = await signIn("123");
     const h = await ghSignIn(123);
     expect(g.account_id).not.toBe(h.account_id);
+  });
+
+  it("revokes the GitHub token after reading the id (finding 13)", async () => {
+    await ghSignIn(4242);
+    expect(github.revoked).toEqual(["gho_4242"]);
+  });
+
+  it("a provider network failure is provider_error, reported to the device (finding 13)", async () => {
+    github.down = true;
+    const l = await beginLogin("computer", "box", "github");
+    const r = await callback(l.state, l.cookie, "c0de", "github");
+    expect(r.status).toBe(502);
+    expect(((await r.json()) as any).error).toBe("provider_error");
+    expect(((await (await poll(l.poll_id, l.keys.privateKey)).json()) as any)).toMatchObject({ status: "failed", error: "provider_error" });
   });
 
   it("rejects an unknown provider", async () => {

@@ -1,6 +1,6 @@
 import { accountStub } from "./account";
 import type { Kind, Login, Refusal } from "./login";
-import { b64u, fail, fromB64u, hex, isHexId, LOGIN_TTL_MS, now, readJson, sha256 } from "./util";
+import { b64u, escapeHtml, fail, fromB64u, hmacHex, isHexId, LOGIN_TTL_MS, MAX_BODY, now, readBody, readJson, sha256 } from "./util";
 
 export { Account } from "./account";
 export { Login } from "./login";
@@ -20,6 +20,10 @@ export interface Env {
   GITHUB_TOKEN_URL: string;
   GITHUB_USER_URL: string;
   TRAFFIC_CAP_BYTES?: string;
+  /** Secret key for account ids (finding 10): account_id = HMAC-SHA256(key, provider + ":" + id). */
+  ACCOUNT_ID_KEY: string;
+  /** Workers rate-limit binding: sign-in start and OAuth routes, per client IP (finding 8). */
+  SIGNIN_LIMIT?: RateLimit;
 }
 
 const SERVICE = "plexar-studio-remote";
@@ -152,14 +156,28 @@ async function githubIdentity(env: Env, origin: string, code: string, c: { verif
     headers: { Authorization: `Bearer ${access}`, Accept: "application/vnd.github+json", "User-Agent": SERVICE },
   });
   const id = user.ok ? ((await user.json().catch(() => ({}))) as { id?: unknown }).id : undefined;
+  // Finding 13: the token was only needed for the id; revoke it now (best effort).
+  await fetch(new URL(`/applications/${env.GITHUB_CLIENT_ID}/token`, env.GITHUB_USER_URL), {
+    method: "DELETE",
+    headers: {
+      Authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": SERVICE,
+    },
+    body: JSON.stringify({ access_token: access }),
+  }).catch(() => {});
   return Number.isSafeInteger(id) && (id as number) > 0 ? String(id) : failed;
 }
+
+const cookieOf = (req: Request) => (req.headers.get("Cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+const providerError: Refusal = { status: 502, error: "provider_error", message: "Could not reach the sign-in provider." };
 
 const callbackFor = (provider: Provider) => async (req: Request, env: Env): Promise<Response> => {
   const url = new URL(req.url);
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
-  const cookie = (req.headers.get("Cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  const cookie = cookieOf(req);
   const poll = state.split(".")[0];
   if (!state || !POLL_ID.test(poll) || cookie !== state) return fail(400, "bad_state", "OAuth state is missing or does not match this browser.");
   if (!code) return fail(400, "bad_request", "Missing code.");
@@ -168,17 +186,53 @@ const callbackFor = (provider: Provider) => async (req: Request, env: Env): Prom
   if (isRefusal(c)) return refuse(c);
 
   const finish = async (r: Refusal) => (await lg.finish({ error: r.error, message: r.message }), refuse(r));
-  const who = await (provider === "google" ? googleIdentity : githubIdentity)(env, url.origin, code, c);
+  let who: string | Refusal;
+  try {
+    who = await (provider === "google" ? googleIdentity : githubIdentity)(env, url.origin, code, c);
+  } catch {
+    who = providerError; // network failure talking to the provider (finding 13)
+  }
   if (typeof who !== "string") return finish(who);
+  if (!env.ACCOUNT_ID_KEY) return finish({ status: 500, error: "server_error", message: "The service is not configured." });
 
-  const account_id = hex(await sha256(`${provider}:${who}`)); // D20: only a hash of the provider id is kept; D31: providers never merge
-  const reg = await accountStub(env, account_id).register(c.pubkey, c.name, c.kind);
-  if (isRefusal(reg)) return finish(reg);
-  await lg.finish({ account_id, device_id: reg.device_id });
-  return new Response("<!doctype html><title>Signed in</title><p>Signed in. You can close this window and return to Plexar Studio.</p>", {
-    headers: { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": `${COOKIE}=; Path=/auth; Max-Age=0` },
-  });
+  // D20: only a keyed hash of the provider id is kept; D31: providers never merge.
+  await lg.identify(state, await hmacHex(env.ACCOUNT_ID_KEY, `${provider}:${who}`));
+  // Finding 3: nothing is registered until the person confirms this device here.
+  const what = `${escapeHtml(c.name)} (${c.kind})`;
+  return page(
+    "Add this device?",
+    `<p>Add <strong>${what}</strong> to your account?</p>
+<p>Only continue if you just pressed Sign in in Plexar Studio on this computer.</p>
+<form method="post" action="/auth/confirm"><input type="hidden" name="state" value="${escapeHtml(state)}">
+<button type="submit" name="action" value="continue">Continue</button> <button type="submit" name="action" value="cancel">Cancel</button></form>`,
+  );
 };
+
+const page = (title: string, body: string, headers: Record<string, string> = {}) =>
+  new Response(`<!doctype html><meta charset="utf-8"><title>${title}</title>${body}`, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'", "X-Frame-Options": "DENY", ...headers },
+  });
+
+// POST from the confirmation page: same state + browser cookie as the callback.
+async function signinConfirm(req: Request, env: Env): Promise<Response> {
+  const raw = await readBody(req);
+  const form = new URLSearchParams(raw ? new TextDecoder().decode(raw) : "");
+  const state = form.get("state") ?? "";
+  const poll = state.split(".")[0];
+  if (!state || !POLL_ID.test(poll) || cookieOf(req) !== state) return fail(400, "bad_state", "OAuth state is missing or does not match this browser.");
+  const lg = login(env, poll);
+  const clear = { "Set-Cookie": `${COOKIE}=; Path=/auth; Max-Age=0` };
+  if (form.get("action") !== "continue") {
+    await lg.cancel(state);
+    return page("Cancelled", "<p>Cancelled. Nothing was added to your account.</p>", clear);
+  }
+  const c = await lg.confirm(state);
+  if (isRefusal(c)) return refuse(c);
+  const reg = await accountStub(env, c.account_id).register(c.pubkey, c.name, c.kind);
+  if (isRefusal(reg)) return (await lg.finish({ error: reg.error, message: reg.message }), refuse(reg));
+  await lg.finish({ account_id: c.account_id, device_id: reg.device_id });
+  return page("Signed in", "<p>Signed in. You can close this window and return to Plexar Studio.</p>", clear);
+}
 
 async function signinPoll(req: Request, env: Env): Promise<Response> {
   const b = await readJson(req);
@@ -190,8 +244,11 @@ async function signinPoll(req: Request, env: Env): Promise<Response> {
 
 // Signed device routes are answered by the account's Durable Object, which holds the public keys.
 function signed(req: Request, env: Env): Promise<Response> | Response {
-  const acct = req.headers.get("X-Plexar-Account");
-  if (!isHexId(acct, 64)) return fail(401, "unauthorized", "Missing X-Plexar-Account.");
+  const h = (n: string) => req.headers.get(n);
+  const acct = h("X-Plexar-Account");
+  // Shape-check every auth header before waking a Durable Object (finding 8).
+  if (!isHexId(acct, 64) || !isHexId(h("X-Plexar-Device"), 32) || !/^\d{1,16}$/.test(h("X-Plexar-Timestamp") ?? "") || !/^[A-Za-z0-9_-]{86}$/.test(h("X-Plexar-Signature") ?? ""))
+    return fail(401, "unauthorized", "Missing or malformed signature headers.");
   return accountStub(env, acct).fetch(req);
 }
 
@@ -204,14 +261,21 @@ const routes: Record<string, Handler> = {
   "GET /auth/google/callback": callbackFor("google"),
   "GET /auth/github/start": startFor("github"),
   "GET /auth/github/callback": callbackFor("github"),
+  "POST /auth/confirm": signinConfirm,
   "GET /v1/devices": signed,
   "POST /v1/connect": signed,
   "GET /v1/socket": signed,
 };
 
 export default {
-  fetch(req: Request, env: Env): Response | Promise<Response> {
+  async fetch(req: Request, env: Env): Promise<Response> {
     const path = new URL(req.url).pathname;
+    if (Number(req.headers.get("Content-Length") ?? 0) > MAX_BODY) return fail(413, "too_large", `Bodies are at most ${MAX_BODY} bytes.`);
+    // Finding 8: per-IP limit on everything that creates a login attempt or talks to a provider.
+    if (env.SIGNIN_LIMIT && (path === "/v1/signin/start" || path.startsWith("/auth/"))) {
+      const ip = req.headers.get("CF-Connecting-IP") ?? "unknown";
+      if (!(await env.SIGNIN_LIMIT.limit({ key: ip })).success) return fail(429, "rate_limited", "Too many sign-in attempts; wait a minute.");
+    }
     const handler = routes[`${req.method} ${path}`] ?? (req.method === "DELETE" && /^\/v1\/(devices|pairs)\/[0-9a-f]{32}$/.test(path) ? signed : undefined);
     return handler ? handler(req, env) : Response.json({ error: "not_found" }, { status: 404 }) // body fixed by test/health.test.ts;
   },

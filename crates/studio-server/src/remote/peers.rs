@@ -351,6 +351,15 @@ impl PeerStore {
         found
     }
 
+    /// Replace a peer's url (the account tunnel's listener moves each start). False for an unknown peer.
+    pub fn set_url(&self, peer_id: &str, url: &str) -> bool {
+        let _g = lock(&self.lock);
+        let mut rows = self.read_meta();
+        let Some(row) = rows.iter_mut().find(|r| r.get("id").and_then(Value::as_str) == Some(peer_id)) else { return false };
+        row["url"] = json!(url);
+        self.write_meta(rows).map_err(|e| tracing::warn!(target: LOG, "Could not write peers: {e}")).is_ok()
+    }
+
     pub fn remove(&self, peer_id: &str) -> bool {
         let _g = lock(&self.lock);
         let rows = self.read_meta();

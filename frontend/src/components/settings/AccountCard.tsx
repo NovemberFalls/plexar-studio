@@ -5,6 +5,10 @@
  * of the page). Everything else is live state from the sidecar's /api/account
  * routes, polled every 2 s while the card is mounted and the switch is on. With
  * the switch off nothing is fetched (the sidecar makes no network call either).
+ *
+ * Connecting is two steps on each computer: Accept (on the computer asked),
+ * then both screens show the same 6-digit code and each person clicks
+ * "Codes match" (or Cancel). Nothing is shared until both have.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { SettingsPageProps } from "./SettingsNav.tsx";
@@ -25,6 +29,7 @@ interface AccountDevice {
 interface Incoming {
   request_id: string;
   from_name: string;
+  state: string;
   code: string;
 }
 interface Outgoing {
@@ -121,7 +126,7 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
         ]);
         setDevices(d.devices || []);
         setIncoming(r.incoming || []);
-        setOutgoing((r.outgoing || []).filter((o) => o.state === "pending"));
+        setOutgoing((r.outgoing || []).filter((o) => ["pending", "accepted", "confirmed"].includes(o.state)));
       }
       setError(acc.error || null);
     } catch (e) {
@@ -157,6 +162,28 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
   const online = status === "online" || status === "offline";
   const others = devices.filter((d) => !d.this_device);
   const waitingOn = (id: string) => outgoing.find((o) => o.to_device_id === id);
+  const confirm = (id: string, yes: boolean) => act(() => api(`/api/account/requests/${id}`, "POST", { confirm: yes }));
+
+  // Step 2 on either side: the code, then "Codes match" or Cancel.
+  const codeCheck = (id: string, other: string, state: string, code: string) => (
+    <Notice key={id} testId={`account-code-${id}`}>
+      {state === "confirmed" ? (
+        <div>Codes confirmed here. Waiting for {other}.</div>
+      ) : !code ? (
+        <div>Working out a code with {other}…</div>
+      ) : (
+        <>
+          <div>
+            Code <strong>{code}</strong>. Check {other} shows the same code, then click Codes match there too.
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+            <Button label="Codes match" accent testId={`account-match-${id}`} onClick={() => confirm(id, true)} />
+            <Button label="Cancel" testId={`account-cancel-${id}`} onClick={() => confirm(id, false)} />
+          </div>
+        </>
+      )}
+    </Notice>
+  );
 
   return (
     <div style={CARD} data-testid="card-account">
@@ -204,10 +231,13 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
             <Button label="Sign out" testId="account-signout" onClick={() => act(() => api("/api/account/signout", "POST"))} />
           </div>
 
-          {incoming.map((r) => (
+          {incoming.filter((r) => r.state !== "pending").map((r) => codeCheck(r.request_id, r.from_name, r.state, r.code))}
+          {outgoing.filter((o) => o.state !== "pending").map((o) => codeCheck(o.request_id, o.to_name, o.state, o.code))}
+
+          {incoming.filter((r) => !r.state || r.state === "pending").map((r) => (
             <Notice key={r.request_id} testId={`account-incoming-${r.request_id}`}>
               <div>
-                {r.from_name} wants to connect. Code <strong>{r.code}</strong>. Check the same code shows on {r.from_name}.
+                {r.from_name} wants to connect. After you accept, both screens show a code to compare.
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                 <Button label="Accept" accent testId={`account-accept-${r.request_id}`} onClick={() => act(() => api(`/api/account/requests/${r.request_id}`, "POST", { accept: true }))} />
@@ -230,7 +260,7 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
                   <span style={{ flex: 1 }} />
                   {out ? (
                     <span style={{ fontSize: 11, color: "var(--cc-dim)" }}>
-                      Waiting for {out.to_name} to accept. Code {out.code}.
+                      {out.state === "pending" ? `Waiting for ${out.to_name} to accept.` : "Comparing codes…"}
                     </span>
                   ) : d.paired ? (
                     <span style={{ fontSize: 11, color: "var(--cc-idle)" }}>Connected</span>

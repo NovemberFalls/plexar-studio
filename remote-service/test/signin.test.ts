@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { now, setClock } from "../src/util";
-import { beginLogin, callback, claimsFor, idToken, issuer, newKeys, poll, signIn } from "./helpers";
+import { beginLogin, callback, claimsFor, confirmLogin, idToken, issuer, newKeys, poll, signIn } from "./helpers";
 
 afterEach(() => setClock(() => Date.now()));
 
@@ -89,6 +89,7 @@ describe("signin", () => {
     expect(((await (await poll(l.poll_id, l.keys.privateKey)).json()) as any).status).toBe("pending");
     issuer.nextIdToken = await idToken(claimsFor("s", l.nonce));
     await callback(l.state, l.cookie);
+    await confirmLogin(l.state, l.cookie);
     expect(((await (await poll(l.poll_id, l.keys.privateKey)).json()) as any).status).toBe("done");
     const again = await poll(l.poll_id, l.keys.privateKey);
     expect(again.status).toBe(404);
@@ -99,6 +100,7 @@ describe("signin", () => {
     const l = await beginLogin();
     issuer.nextIdToken = await idToken(claimsFor("s", l.nonce));
     await callback(l.state, l.cookie);
+    await confirmLogin(l.state, l.cookie);
     const r = await poll(l.poll_id, (await newKeys()).keys.privateKey);
     expect(r.status).toBe(401);
     expect(((await r.json()) as any).error).toBe("unauthorized");

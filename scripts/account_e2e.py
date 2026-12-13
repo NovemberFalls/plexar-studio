@@ -172,7 +172,17 @@ def browser_login(svc_port, login_url, sub):
     q = dict(urllib.parse.parse_qsl(loc.query))
     cookie = r.getheader("set-cookie").split(";")[0]
     cb = f"/auth/google/callback?code={sub}.{q['nonce']}&state={q['state']}"
-    return http(svc_port, "GET", cb, headers={"Cookie": cookie})[0] == 200
+    st, page, _ = http(svc_port, "GET", cb, headers={"Cookie": cookie})
+    if st != 200 or "Only continue if" not in str(page):
+        return False
+    # the confirmation page's Continue button
+    c = hc.HTTPConnection("127.0.0.1", svc_port, timeout=20)
+    try:
+        c.request("POST", "/auth/confirm", urllib.parse.urlencode({"state": q["state"], "action": "continue"}),
+                  {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
+        return c.getresponse().status == 200
+    finally:
+        c.close()
 
 
 def main():
@@ -198,7 +208,8 @@ def main():
         cmd = ["node", "node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--ip", "127.0.0.1", "--port", str(svc_port),
                "--inspector-port", str(free_port()), "--persist-to", str(work / "svc")]
         for v in ["GOOGLE_CLIENT_ID:test-client", "GOOGLE_CLIENT_SECRET:test-secret", f"GOOGLE_AUTH_URL:{fake}/auth",
-                  f"GOOGLE_TOKEN_URL:{fake}/token", f"GOOGLE_JWKS_URL:{fake}/jwks", "GOOGLE_ISSUER:https://issuer.test"]:
+                  f"GOOGLE_TOKEN_URL:{fake}/token", f"GOOGLE_JWKS_URL:{fake}/jwks", "GOOGLE_ISSUER:https://issuer.test",
+                  "ACCOUNT_ID_KEY:local-e2e-key"]:
             cmd += ["--var", v]
         env = dict(os.environ, WRANGLER_SEND_METRICS="false", CI="1")
         spawn(cmd, cwd=ROOT / "remote-service", env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -238,6 +249,12 @@ def main():
         rid = v["request_id"]
         inc = until("desktop sees the request", lambda: http(D, "GET", "/api/account/requests")[1]["incoming"])
         step("accept on desktop", http(D, "POST", f"/api/account/requests/{inc[0]['request_id']}", {"accept": True})[0] == 200)
+        # both screens show the same short code; each user clicks "Codes match"
+        lc = until("laptop shows the code", lambda: next((o["code"] for o in http(L, "GET", "/api/account/requests")[1]["outgoing"] if o["request_id"] == rid and o["code"]), None))
+        dc = until("desktop shows the code", lambda: next((i["code"] for i in http(D, "GET", "/api/account/requests")[1]["incoming"] if i["request_id"] == rid and i["code"]), None))
+        step("both screens show the same code", lc == dc and len(lc) == 6, f"{lc} / {dc}")
+        for p in (D, L):
+            step("codes match", http(p, "POST", f"/api/account/requests/{rid}", {"confirm": True})[0] == 200)
         peers = until("laptop lists the desktop as a peer", lambda: http(L, "GET", "/api/peers")[1]["peers"])
         pid = peers[0]["id"]
         step("accepted pair appears as a peer", True)

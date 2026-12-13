@@ -57,9 +57,18 @@ async fn requests(State(a): State<Arc<Account>>) -> Json<Value> {
     Json(a.requests())
 }
 
+/// `{"accept": bool}` answers a pending incoming request (target side).
+/// `{"confirm": bool}` on an accepted request, incoming or outgoing: true =
+/// "Codes match" (the desktop issues the pairing token only after its own
+/// true, the laptop adds the peer only after its own true), false = Cancel
+/// (tears the pair and channel down on both sides).
 async fn respond(State(a): State<Arc<Account>>, Path(id): Path<String>, body: Option<Json<Value>>) -> Res {
-    let accept = body.as_ref().and_then(|b| b["accept"].as_bool()).ok_or_else(|| bad("accept (bool) is required"))?;
-    a.respond(&id, accept)?;
+    let b = body.map(|Json(b)| b).unwrap_or_default();
+    match (b["accept"].as_bool(), b["confirm"].as_bool()) {
+        (Some(accept), None) => a.respond(&id, accept)?,
+        (None, Some(yes)) => a.confirm(&id, yes).await?,
+        _ => return Err(bad("send exactly one of accept (bool) or confirm (bool)")),
+    }
     Ok(Json(json!({"ok": true})))
 }
 

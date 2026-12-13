@@ -8,7 +8,7 @@ The contract Studio (B1) and the phone (C1) code against. Base URL: `https://stu
 
 | Name | Form |
 |---|---|
-| `account_id` | 64 lowercase hex = SHA-256 of `"google:" + sub` or `"github:" + <numeric GitHub user id>`. Google and GitHub sign-ins are always separate accounts (D31). The service stores no email or profile (D20). |
+| `account_id` | 64 lowercase hex = HMAC-SHA256 under the server secret `ACCOUNT_ID_KEY` of `"google:" + sub` or `"github:" + <numeric GitHub user id>` (not computable from public ids). Google and GitHub sign-ins are always separate accounts (D31). The service stores no email or profile (D20). |
 | `device_id` | 32 lowercase hex (16 random bytes), unique within the account. |
 | `poll_id` | b64u of 32 random bytes. |
 | `request_id` | 32 lowercase hex. |
@@ -32,6 +32,8 @@ Signed string (lines joined by `\n`, no trailing newline):
 
 ```
 plexar-v1
+<account_id, as in X-Plexar-Account>
+<device_id, as in X-Plexar-Device>
 <METHOD>
 <path, no query, e.g. /v1/devices/abc>
 <timestamp>
@@ -40,7 +42,10 @@ plexar-v1
 
 Replay protection: the timestamp must be within 60 s of the server clock **and strictly greater than
 the last timestamp accepted from that device**. A client sending two requests in the same
-millisecond must bump the second one.
+millisecond must bump the second one. The check and the update are atomic per device.
+
+Bodies are at most 4096 bytes (`too_large` 413, refused before reading). Signature headers are
+shape-checked before any account is touched.
 
 ## Errors
 
@@ -55,7 +60,10 @@ Every refusal is `{"error": "<code>", "message": "<human text>"}` with the statu
 | `login_unknown` | 404 | No such login attempt (never existed, or already collected by a poll) |
 | `login_expired` | 410 | Login attempt older than 10 minutes |
 | `login_used` | 409 | The OAuth callback for this login already ran |
-| `provider_error` | 502 | The code exchange with the provider failed |
+| `provider_error` | 502 | The code exchange with the provider failed, or the provider could not be reached |
+| `too_large` | 413 | Request body over 4096 bytes |
+| `rate_limited` | 429 | Too many sign-in starts / OAuth requests from this IP (20 per minute) |
+| `too_many_requests` | 429 | This device already has 5 live connect requests |
 | `bad_id_token` | 401 | id_token signature, `iss`, `aud`, `exp` or `nonce` check failed |
 | `device_limit` | 409 | Account already has 10 devices of that kind (D7) |
 | `device_not_found` | 404 | No such device on **your** account (other accounts' devices are invisible, D23) |
@@ -74,9 +82,13 @@ Every refusal is `{"error": "<code>", "message": "<human text>"}` with the statu
    Google with `state`, `nonce` and PKCE (`S256`), and sets an HttpOnly cookie `plexar_login` holding the state.
 3. Google redirects to `/auth/google/callback?code&state`. The service checks the state against the
    login and the cookie, exchanges the code (with the PKCE verifier), verifies the id_token (RS256 against
-   the JWKS, `iss`, `aud` = client id, `exp`, `nonce`), and keeps only `sub`. It registers the device on
-   the account → `200` HTML "Signed in", or a JSON error (`device_limit` 409 when the 11th device of a kind).
-   The callback completes once (`login_used` after).
+   the JWKS, `iss`, `aud` = client id, `exp`, `nonce`), and keeps only `sub`. It registers
+   nothing yet: it answers `200` HTML asking "Add <device name> (<kind>) to your account? Only continue if
+   you just pressed Sign in in Plexar Studio on this computer." with **Continue** and **Cancel**, a form
+   `POST /auth/confirm` (form-encoded `state`, `action` = `continue`|`cancel`) that must carry the same
+   browser cookie. Continue registers the device → `200` HTML "Signed in", or a JSON error
+   (`device_limit` 409 when the 11th device of a kind). Cancel deletes the login attempt (the poll then
+   gets `login_unknown`). The callback and Continue each complete once (`login_used` after).
 4. The device polls `POST /v1/signin/poll` body `{"poll_id", "ts": ms, "sig": b64u}` where `sig` is the
    device key's signature over `plexar-poll-v1\n<poll_id>\n<ts>` (ts within 60 s).
    → `200 {"status": "pending"}`
@@ -89,7 +101,8 @@ Every refusal is `{"error": "<code>", "message": "<human text>"}` with the statu
 cookie and once-only rules. GitHub is OAuth, not OIDC: there is no nonce or id_token. The service uses
 PKCE (`S256`, which GitHub supports for OAuth apps) plus state, requests no scopes (no email), exchanges
 the code at the token endpoint, calls the user endpoint with the access token, and keeps only the numeric
-`id`. A failed exchange or user lookup is `provider_error` 502 (and `failed` to the poll).
+`id`, then revokes that access token (`DELETE /applications/{client_id}/token`). A failed exchange or
+user lookup is `provider_error` 502 (and `failed` to the poll). The same confirmation page follows.
 
 Signing in again with an already-registered public key returns the same `device_id`.
 
@@ -105,7 +118,8 @@ Signing in again with an already-registered public key returns the same `device_
 ## Connect (A4)
 
 - `POST /v1/connect` (signed) body `{"to_device_id"}` → `201 {"request_id", "expires_in": 120}`.
-  Errors: `device_not_found`, `self_connect`, `already_paired`.
+  Errors: `device_not_found`, `self_connect`, `already_paired`, `too_many_requests` (5 live requests per
+  device; expired requests are deleted whenever requests are listed).
 - The target gets `connect_request` on its socket (immediately if online, otherwise when it next connects,
   while the request is live). It answers on the socket with `accept` or `reject`.
 - On accept the pair is recorded and both sides get each other's public key (D17 key exchange).
@@ -147,4 +161,21 @@ frame is dropped and the sender gets `traffic_cap`.
 
 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (secret), `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`,
 `GOOGLE_JWKS_URL`, `GOOGLE_ISSUER`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` (secret), `GITHUB_AUTH_URL`,
-`GITHUB_TOKEN_URL`, `GITHUB_USER_URL`, `TRAFFIC_CAP_BYTES`.
+`GITHUB_TOKEN_URL`, `GITHUB_USER_URL`, `TRAFFIC_CAP_BYTES`, `ACCOUNT_ID_KEY` (secret; never rotate, it
+names every account). Binding `SIGNIN_LIMIT`: a Workers rate-limit binding (20 per 60 s per
+`CF-Connecting-IP`) on `/v1/signin/start` and `/auth/*`.
+
+## Studio (sidecar API and the device side)
+
+- A device treats a pair as accepted only for a `connect_result` answering a request it sent, or one
+  its user accepted here (same device id and key as in the `connect_request`). Anything else is ignored.
+- After the pair exists, the two devices run a short-code exchange inside the end-to-end channel: each
+  sends `SHA-256("plexar-sas-commit-v1" || nonce || its Noise static || its device key)` and reveals its
+  32-byte nonce only after holding the other's commitment. The 6-digit code is SHA-256 over both
+  (device key, static, nonce) triples, sorted, first 4 bytes mod 10^6.
+- `POST /api/account/requests/{id}` with `{"accept": bool}` answers a pending incoming request;
+  with `{"confirm": bool}` on an accepted request (incoming or outgoing): `true` = "Codes match",
+  `false` = Cancel (removes the pair on both sides). The desktop issues the pairing token only after its
+  own `true`; the laptop adds the peer only after its own `true`. `GET /api/account/requests` lists
+  `state` (`pending`, `accepted`, `confirmed`, ...) and `code` ("" until known) on both lists.
+- `pair_removed`, Cancel and sign-out tear down the channel, the loopback listener and the stored peer.

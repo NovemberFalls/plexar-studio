@@ -20,6 +20,7 @@ export default defineConfig({
           GITHUB_TOKEN_URL: "https://github.test/login/oauth/access_token",
           GITHUB_USER_URL: "https://github.test/user",
           TRAFFIC_CAP_BYTES: "4096",
+          ACCOUNT_ID_KEY: "test-account-id-key",
         },
       },
     }),

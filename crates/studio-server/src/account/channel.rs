@@ -5,8 +5,13 @@
 //! travels with the static is the device key's signature over
 //! `BIND || static`, verified against the public key the service listed for
 //! that device at Accept. The relay can neither substitute a static nor read
-//! anything after the handshake. The confirm code (keys::confirm_code) is
-//! derived from the same two device keys.
+//! anything after the handshake.
+//!
+//! Short code (finding 2, ZRTP-style SAS): once the channel is up after an
+//! Accept, each side sends `commit = H(nonce || its Noise static || its device
+//! key)` and reveals its nonce only after it holds the peer's commitment. The
+//! 6-digit code covers both nonces and both key pairs, so a relay that swapped
+//! keys must fix its own nonces before seeing ours: one guess in 10^6 per try.
 //!
 //! Relay payload framing (the bytes after PROTOCOL.md's 16-byte device id):
 //! `[1][noise handshake msg]`, `[2][noise transport msg]`, `[3]` = reset
@@ -113,7 +118,31 @@ impl Handshake {
     }
 }
 
-fn x25519_public(private: &[u8]) -> Vec<u8> {
+const SAS_COMMIT: &[u8] = b"plexar-sas-commit-v1";
+const SAS_CODE: &[u8] = b"plexar-sas-v1";
+
+fn sha(parts: &[&[u8]]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    parts.iter().for_each(|p| h.update(p));
+    h.finalize().to_vec()
+}
+
+pub fn sas_commit(nonce: &[u8], static_pub: &[u8], device_pub: &[u8]) -> Vec<u8> {
+    sha(&[SAS_COMMIT, nonce, static_pub, device_pub])
+}
+
+/// One side's (device key, Noise static, nonce); the code is the same whichever side computes it.
+pub fn sas_code(a: [&[u8]; 3], b: [&[u8]; 3]) -> String {
+    let (mut x, mut y) = (a.concat(), b.concat());
+    if x > y {
+        std::mem::swap(&mut x, &mut y);
+    }
+    let d = sha(&[SAS_CODE, &x, &y]);
+    format!("{:06}", u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000)
+}
+
+pub fn x25519_public(private: &[u8]) -> Vec<u8> {
     use snow::resolvers::{CryptoResolver, DefaultResolver};
     let Some(mut dh) = DefaultResolver.resolve_dh(&snow::params::DHChoice::Curve25519) else { return Vec::new() };
     dh.set(private);
@@ -165,6 +194,21 @@ mod tests {
         let c = seal(&mut a.transport, b"hello").unwrap();
         assert!(!c.windows(5).any(|w| w == b"hello"));
         assert_eq!(open(&mut b.transport, &c[1..]).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn sas_code_is_symmetric_and_covers_every_input() {
+        let (a, b) = ([[1u8; 32]; 3], [[2u8; 32]; 3]);
+        let c = sas_code([&a[0], &a[1], &a[2]], [&b[0], &b[1], &b[2]]);
+        assert_eq!(c.len(), 6);
+        assert_eq!(c, sas_code([&b[0], &b[1], &b[2]], [&a[0], &a[1], &a[2]]));
+        for i in 0..3 {
+            let mut m = b;
+            m[i] = [3u8; 32];
+            assert_ne!(c, sas_code([&a[0], &a[1], &a[2]], [&m[0], &m[1], &m[2]]), "input {i} changes the code");
+        }
+        let commit = sas_commit(&a[2], &a[1], &a[0]);
+        assert_ne!(commit, sas_commit(&[9u8; 32], &a[1], &a[0]), "a different nonce does not open the commitment");
     }
 
     #[test]

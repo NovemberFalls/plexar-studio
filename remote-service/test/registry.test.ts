@@ -1,7 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { setClock } from "../src/util";
-import { beginLogin, callback, claimsFor, idToken, issuer, poll, signed, signIn } from "./helpers";
+import { beginLogin, callback, claimsFor, confirmLogin, idToken, issuer, poll, signed, signIn } from "./helpers";
 
 afterEach(() => setClock(() => Date.now()));
 const stub = (account: string) => env.ACCOUNT.get(env.ACCOUNT.idFromName(account));
@@ -34,7 +34,8 @@ describe("registry", () => {
     await signIn("reg-limit", "phone", "p");
     const l = await beginLogin("computer", "c11");
     issuer.nextIdToken = await idToken(claimsFor("reg-limit", l.nonce));
-    const r = await callback(l.state, l.cookie);
+    expect((await callback(l.state, l.cookie)).status).toBe(200);
+    const r = await confirmLogin(l.state, l.cookie);
     expect(r.status).toBe(409);
     expect(((await r.json()) as any).error).toBe("device_limit");
     expect(await (await poll(l.poll_id, l.keys.privateKey)).json()).toMatchObject({ status: "failed", error: "device_limit" });

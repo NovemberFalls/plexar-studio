@@ -52,9 +52,44 @@ export async function ed25519Verify(pubkeyB64u: string, sigB64u: string, message
   }
 }
 
+// Finding 8: no body is read past this many bytes, whatever Content-Length claims.
+export const MAX_BODY = 4096;
+
+// The body, or null when it is larger than `max` (stops reading at the limit).
+export async function readBody(req: Request, max = MAX_BODY): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(req.headers.get("Content-Length") ?? 0) > max) return null;
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) (out.set(p, at), (at += p.length));
+  return out;
+}
+
+export async function hmacHex(key: string, msg: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg)));
+}
+
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 export async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   try {
-    const v = await req.json();
+    const b = await readBody(req);
+    if (!b) return null;
+    const v = JSON.parse(new TextDecoder().decode(b));
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;

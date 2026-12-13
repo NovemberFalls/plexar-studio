@@ -19,6 +19,8 @@ interface Rec {
   nonce?: string;
   verifier?: string;
   used?: boolean;
+  account_id?: string; // set by the callback; the device is registered only on Continue (finding 3)
+  confirmed?: boolean;
   result?: Result;
 }
 
@@ -59,6 +61,32 @@ export class Login extends DurableObject {
     rec.used = true;
     await this.ctx.storage.put("login", rec);
     return { nonce: rec.nonce!, verifier: rec.verifier!, pubkey: rec.pubkey, name: rec.name, kind: rec.kind };
+  }
+
+  // Callback verified the person: remember whose account, wait for Continue.
+  async identify(state: string, account_id: string): Promise<void> {
+    const rec = await this.live();
+    if ("error" in rec || rec.state !== state) return;
+    await this.ctx.storage.put("login", { ...rec, account_id });
+  }
+
+  // Continue on the confirmation page: hands out the pending registration once.
+  async confirm(state: string): Promise<{ account_id: string; pubkey: string; name: string; kind: Kind } | Refusal> {
+    const rec = await this.live();
+    if ("error" in rec) return rec;
+    if (!rec.state || rec.state !== state || !rec.account_id) return { status: 400, error: "bad_state", message: "OAuth state does not match." };
+    if (rec.confirmed || rec.result) return { status: 409, error: "login_used", message: "This login was already completed." };
+    rec.confirmed = true;
+    await this.ctx.storage.put("login", rec);
+    return { account_id: rec.account_id, pubkey: rec.pubkey, name: rec.name, kind: rec.kind };
+  }
+
+  // Cancel on the confirmation page: the attempt is gone (the device's poll gets login_unknown).
+  async cancel(state: string): Promise<boolean> {
+    const rec = await this.ctx.storage.get<Rec>("login");
+    if (!rec?.state || rec.state !== state) return false;
+    await this.wipe();
+    return true;
   }
 
   async finish(result: Result): Promise<void> {

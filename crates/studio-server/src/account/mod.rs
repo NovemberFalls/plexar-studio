@@ -35,7 +35,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
 use crate::settings::SettingsStore;
-use keys::{confirm_code, signed_string, Keys};
+use keys::{signed_string, Keys};
 
 pub use routes::router;
 
@@ -43,6 +43,9 @@ const POLL_EVERY: Duration = Duration::from_secs(1);
 const LOGIN_TTL: Duration = Duration::from_secs(600);
 const REQUEST_TTL_MS: u64 = 120_000;
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// Outgoing socket messages queued at most (finding 6); a full queue refuses the send.
+const SOCK_QUEUE: usize = 1024;
+const LOG: &str = "studio.account";
 
 #[derive(Clone, Serialize, Debug)]
 pub struct Peer {
@@ -59,6 +62,10 @@ pub trait PairHook: Send + Sync {
     fn on_accepted(&self, _peer: &Peer, _i_asked: bool) {}
     /// A relay frame from an accepted peer (payload as received).
     fn on_frame(&self, _from_device_id: &str, _payload: &[u8]) {}
+    /// This device's user clicked "Codes match" for that peer.
+    fn on_confirmed(&self, _peer_device_id: &str, _i_asked: bool) {}
+    /// The pair is gone (pair_removed, Cancel, sign-out): tear everything down now.
+    fn on_removed(&self, _peer_device_id: &str) {}
 }
 
 #[derive(Debug)]
@@ -78,6 +85,9 @@ struct Incoming {
     request_id: String,
     from: Peer,
     expires_at: u64,
+    /// "pending" -> "accepted" (Accept clicked here) -> "confirmed" (Codes match clicked here).
+    state: &'static str,
+    code: String,
 }
 
 struct Outgoing {
@@ -100,7 +110,7 @@ struct Inner {
     names: HashMap<String, String>,
     incoming: Vec<Incoming>,
     outgoing: Vec<Outgoing>,
-    sock: Option<mpsc::UnboundedSender<Message>>,
+    sock: Option<mpsc::Sender<Message>>,
     last_ts: u64,
 }
 
@@ -196,10 +206,10 @@ impl Account {
             return Err(ApiErr::new(409, "signed_out", "Not signed in."));
         };
         Ok(vec![
+            ("X-Plexar-Signature", k.sign(&signed_string(&a, &d, method, path, ts, body))),
             ("X-Plexar-Account", a),
             ("X-Plexar-Device", d),
             ("X-Plexar-Timestamp", ts.to_string()),
-            ("X-Plexar-Signature", k.sign(&signed_string(method, path, ts, body))),
         ])
     }
 
@@ -338,6 +348,10 @@ impl Account {
         } else if !self.enabled() {
             self.gate()?;
         }
+        let peers: Vec<String> = self.lock().keys.as_ref().map(|k| k.stored.peers.keys().cloned().collect()).unwrap_or_default();
+        for p in peers {
+            self.removed(&p);
+        }
         let _ = std::fs::remove_file(&self.path);
         {
             let mut g = self.lock();
@@ -388,15 +402,14 @@ impl Account {
     pub fn requests(&self) -> Value {
         let now = now_ms();
         let mut g = self.lock();
-        g.incoming.retain(|r| r.expires_at > now);
+        g.incoming.retain(|r| r.state != "pending" || r.expires_at > now);
         for o in g.outgoing.iter_mut().filter(|o| o.state == "pending" && now > o.created + REQUEST_TTL_MS) {
             o.state = "expired";
         }
-        let mine = g.keys.as_ref().map(|k| k.pubkey()).unwrap_or_default();
         let incoming: Vec<Value> = g
             .incoming
             .iter()
-            .map(|r| json!({"request_id": r.request_id, "from_device_id": r.from.device_id, "from_name": r.from.name, "code": confirm_code(&r.from.pubkey, &mine)}))
+            .map(|r| json!({"request_id": r.request_id, "from_device_id": r.from.device_id, "from_name": r.from.name, "state": r.state, "code": r.code}))
             .collect();
         let outgoing: Vec<Value> = g
             .outgoing
@@ -409,16 +422,85 @@ impl Account {
     pub fn respond(&self, request_id: &str, accept: bool) -> Result<(), ApiErr> {
         self.gate()?;
         let mut g = self.lock();
-        if !g.incoming.iter().any(|r| r.request_id == request_id) {
+        if !g.incoming.iter().any(|r| r.request_id == request_id && r.state == "pending") {
             return Err(ApiErr::new(404, "request_not_found", "No such pending connect request."));
         }
         let msg = json!({"type": if accept { "accept" } else { "reject" }, "request_id": request_id}).to_string();
-        let sent = g.sock.as_ref().is_some_and(|tx| tx.send(Message::text(msg)).is_ok());
+        let sent = g.sock.as_ref().is_some_and(|tx| tx.try_send(Message::text(msg)).is_ok());
         if !sent {
             return Err(ApiErr::new(503, "offline", "Not connected to the service."));
         }
-        g.incoming.retain(|r| r.request_id != request_id);
+        if accept {
+            // Remembered: only this request's connect_result may create the pair (finding 1).
+            g.incoming.iter_mut().filter(|r| r.request_id == request_id).for_each(|r| r.state = "accepted");
+        } else {
+            g.incoming.retain(|r| r.request_id != request_id);
+        }
         Ok(())
+    }
+
+    /// "Codes match" (yes) or "Cancel" (no) for an accepted request, on either side.
+    /// The desktop issues the pairing only after its own yes; the laptop adds the
+    /// peer only after its own yes. No tears the pair down here and at the service.
+    pub async fn confirm(&self, request_id: &str, yes: bool) -> Result<(), ApiErr> {
+        self.gate()?;
+        let (peer, i_asked) = {
+            let mut g = self.lock();
+            if let Some(o) = g.outgoing.iter_mut().find(|o| o.request_id == request_id && o.state == "accepted") {
+                if o.code.is_empty() {
+                    return Err(ApiErr::new(409, "no_code", "The code is not ready yet."));
+                }
+                o.state = if yes { "confirmed" } else { "cancelled" };
+                (o.to_device_id.clone(), true)
+            } else if let Some(r) = g.incoming.iter_mut().find(|r| r.request_id == request_id && r.state == "accepted") {
+                if r.code.is_empty() {
+                    return Err(ApiErr::new(409, "no_code", "The code is not ready yet."));
+                }
+                r.state = "confirmed";
+                let p = r.from.device_id.clone();
+                if !yes {
+                    g.incoming.retain(|r| r.request_id != request_id);
+                }
+                (p, false)
+            } else {
+                return Err(ApiErr::new(404, "request_not_found", "No accepted connect request with that id."));
+            }
+        };
+        if yes {
+            let hook = self.hook.lock().unwrap().clone();
+            if let Some(h) = hook {
+                h.on_confirmed(&peer, i_asked);
+            }
+            return Ok(());
+        }
+        self.removed(&peer);
+        // Best effort: the other side then gets pair_removed and tears down too.
+        let _ = self.call(Method::DELETE, &format!("/v1/pairs/{peer}"), None, true).await;
+        Ok(())
+    }
+
+    /// B2: the short code for an accepted pair is known; both screens show it.
+    pub(crate) fn set_code(&self, peer_device_id: &str, code: &str) {
+        let mut g = self.lock();
+        g.outgoing.iter_mut().filter(|o| o.to_device_id == peer_device_id && o.state == "accepted").for_each(|o| o.code = code.into());
+        g.incoming.iter_mut().filter(|r| r.from.device_id == peer_device_id && r.state == "accepted").for_each(|r| r.code = code.into());
+    }
+
+    /// Forget a peer locally and tell the tunnel to tear it down.
+    fn removed(&self, peer: &str) {
+        {
+            let mut g = self.lock();
+            if let Some(k) = g.keys.as_mut() {
+                k.stored.peers.remove(peer);
+            }
+            self.save(&g);
+            g.incoming.retain(|r| r.from.device_id != peer || r.state == "pending");
+            g.outgoing.iter_mut().filter(|o| o.to_device_id == peer && matches!(o.state, "accepted" | "confirmed")).for_each(|o| o.state = "cancelled");
+        }
+        let hook = self.hook.lock().unwrap().clone();
+        if let Some(h) = hook {
+            h.on_removed(peer);
+        }
     }
 
     /// B2: one relay frame to an accepted, online peer. The payload must already be ciphertext.
@@ -432,7 +514,7 @@ impl Account {
             .ok_or_else(|| ApiErr::new(400, "bad_request", "device_id must be 32 hex"))?;
         let g = self.lock();
         let tx = g.sock.as_ref().ok_or_else(|| ApiErr::new(503, "offline", "Not connected to the service."))?;
-        tx.send(Message::binary([id, payload.to_vec()].concat())).map_err(|_| ApiErr::new(503, "offline", "Not connected to the service."))
+        tx.try_send(Message::binary([id, payload.to_vec()].concat())).map_err(|_| ApiErr::new(503, "offline", "Not connected to the service (or its queue is full)."))
     }
 
     /// B2/B3: run `f` on the stored identity and save it. None when there is none.
@@ -486,7 +568,7 @@ impl Account {
         }
         let (ws, _) = tokio_tungstenite::connect_async(req).await.map_err(|e| format!("socket: {e}"))?;
         let (mut sink, mut stream) = ws.split();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(SOCK_QUEUE);
         self.lock().sock = Some(tx);
         let mut hello = false;
         loop {
@@ -495,8 +577,10 @@ impl Account {
                     Some(Ok(Message::Text(t))) => hello |= self.on_text(&t),
                     Some(Ok(Message::Binary(b))) if b.len() >= 16 => {
                         let from: String = b[..16].iter().map(|x| format!("{x:02x}")).collect();
+                        // Only accepted peers reach the tunnel, whatever the relay sends (finding 4).
+                        let known = self.lock().keys.as_ref().is_some_and(|k| k.stored.peers.contains_key(&from));
                         let hook = self.hook.lock().unwrap().clone();
-                        if let Some(h) = hook { h.on_frame(&from, &b[16..]); }
+                        if let (true, Some(h)) = (known, hook) { h.on_frame(&from, &b[16..]); }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}
@@ -517,6 +601,7 @@ impl Account {
     fn on_text(&self, t: &str) -> bool {
         let Ok(m) = serde_json::from_str::<Value>(t) else { return false };
         let mut accepted = None;
+        let mut gone = None;
         let mut g = self.lock();
         match m["type"].as_str().unwrap_or_default() {
             "hello" => {
@@ -539,21 +624,25 @@ impl Account {
                 let request_id = s(&m["request_id"]);
                 if !g.incoming.iter().any(|r| r.request_id == request_id) {
                     g.names.insert(from.device_id.clone(), from.name.clone());
-                    g.incoming.push(Incoming { request_id, from, expires_at: m["expires_at"].as_u64().unwrap_or(0) });
+                    g.incoming.push(Incoming { request_id, from, expires_at: m["expires_at"].as_u64().unwrap_or(0), state: "pending", code: String::new() });
                 }
             }
             "connect_result" => {
                 let (request_id, peer) = (s(&m["request_id"]), peer_of(&m["peer"]));
                 let ok = m["result"] == "accepted";
-                let mine = g.keys.as_ref().map(|k| k.pubkey()).unwrap_or_default();
-                let asked = g.outgoing.iter().any(|o| o.request_id == request_id);
+                // Finding 1: only the answer to a request made here, or the pair
+                // for a request accepted here (same device and key as asked), counts.
+                let asked = g.outgoing.iter().any(|o| o.request_id == request_id && o.state == "pending" && o.to_device_id == peer.device_id);
+                let answered = g.incoming.iter().any(|r| {
+                    r.request_id == request_id && r.state == "accepted" && r.from.device_id == peer.device_id && r.from.pubkey == peer.pubkey
+                });
+                if !(asked || (ok && answered)) || peer.pubkey.is_empty() {
+                    tracing::warn!(target: LOG, "ignored a connect_result that matches no request made or accepted here");
+                    return false;
+                }
                 if let Some(o) = g.outgoing.iter_mut().find(|o| o.request_id == request_id) {
                     o.state = if ok { "accepted" } else { "rejected" };
-                    if ok {
-                        o.code = confirm_code(&peer.pubkey, &mine);
-                    }
                 }
-                g.incoming.retain(|r| r.request_id != request_id);
                 if ok {
                     if let Some(k) = g.keys.as_mut() {
                         k.stored.peers.insert(peer.device_id.clone(), peer.pubkey.clone());
@@ -562,12 +651,7 @@ impl Account {
                     accepted = Some((peer, asked));
                 }
             }
-            "pair_removed" => {
-                if let Some(k) = g.keys.as_mut() {
-                    k.stored.peers.remove(&s(&m["peer_device_id"]));
-                }
-                self.save(&g);
-            }
+            "pair_removed" => gone = Some(s(&m["peer_device_id"])),
             "error" => {
                 let rid = s(&m["request_id"]);
                 if m["error"] == "request_expired" {
@@ -580,6 +664,9 @@ impl Account {
             _ => {}
         }
         drop(g);
+        if let Some(p) = gone {
+            self.removed(&p);
+        }
         if let Some((p, asked)) = accepted {
             let hook = self.hook.lock().unwrap().clone();
             if let Some(h) = hook {

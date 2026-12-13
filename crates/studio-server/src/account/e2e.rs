@@ -25,7 +25,7 @@ pub(super) struct Relay {
 }
 
 impl Relay {
-    fn push(&self, to: &str, v: Value) {
+    pub(super) fn push(&self, to: &str, v: Value) {
         if let Some(tx) = self.socks.lock().unwrap().get(to) {
             let _ = tx.send(WsMsg::Text(v.to_string().into()));
         }
@@ -70,7 +70,7 @@ pub(super) struct Side {
     pub id: String,
     pub pubkey: String,
     pub dir: tempfile::TempDir,
-    _tun: Arc<Tunnel>,
+    pub tun: Arc<Tunnel>,
 }
 
 fn side(url: &str, name: &str, id: &str) -> Side {
@@ -89,7 +89,7 @@ fn side(url: &str, name: &str, id: &str) -> Side {
     let gw = RemoteGateway::new(core.clone(), terminals.clone(), dir.path(), Hooks::default());
     let peers = PeerService::new(core, dir.path());
     let tun = Tunnel::start(acct.clone(), gw.clone(), peers.clone());
-    Side { acct, gw, peers, terminals, id: id.into(), pubkey: k.pubkey(), dir, _tun: tun }
+    Side { acct, gw, peers, terminals, id: id.into(), pubkey: k.pubkey(), dir, tun }
 }
 
 pub(super) struct Rig {
@@ -99,7 +99,7 @@ pub(super) struct Rig {
     pub peer_id: String,
 }
 
-async fn until<F: Fn() -> bool>(what: &str, f: F) {
+pub(super) async fn until<F: Fn() -> bool>(what: &str, f: F) {
     for _ in 0..200 {
         if f() {
             return;
@@ -109,9 +109,9 @@ async fn until<F: Fn() -> bool>(what: &str, f: F) {
     panic!("timed out waiting for {what}");
 }
 
-/// Both sides online at the fake relay, the laptop's request accepted, and the
-/// laptop holding an ordinary peer for the desktop.
-pub(super) async fn connected() -> Rig {
+/// Both sides online at the fake relay, the laptop's request "r1" accepted on
+/// the desktop, and both screens showing the short code (nobody confirmed yet).
+pub(super) async fn accepted() -> Rig {
     let relay = Arc::new(Relay::default());
     let app = axum::Router::new().route("/v1/socket", get(socket)).with_state(relay.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -125,16 +125,34 @@ pub(super) async fn connected() -> Rig {
     s.meta.lock().unwrap().name = MARKER.into();
     desktop.terminals.insert(s);
 
-    laptop.acct.lock().outgoing.push(Outgoing { request_id: "r1".into(), to_device_id: desktop.id.clone(), to_name: "desktop".into(), code: String::new(), state: "pending", created: now_ms() });
     let peer = |x: &Side, name: &str| json!({"device_id": x.id, "name": name, "kind": "computer", "pubkey": x.pubkey});
+    // What connect() and respond() leave behind on each side.
+    laptop.acct.lock().outgoing.push(Outgoing { request_id: "r1".into(), to_device_id: desktop.id.clone(), to_name: "desktop".into(), code: String::new(), state: "pending", created: now_ms() });
+    desktop.acct.lock().incoming.push(Incoming { request_id: "r1".into(), from: peer_of(&peer(&laptop, "laptop")), expires_at: u64::MAX, state: "accepted", code: String::new() });
     relay.push(&desktop.id, json!({"type": "connect_result", "request_id": "r1", "result": "accepted", "peer": peer(&laptop, "laptop")}));
     relay.push(&laptop.id, json!({"type": "connect_result", "request_id": "r1", "result": "accepted", "peer": peer(&desktop, "desktop")}));
 
-    until("laptop peer added", || !laptop.peers.store.list().is_empty()).await;
-    let p = laptop.peers.store.list().remove(0);
+    let code = |x: &Side| {
+        let r = x.acct.requests();
+        let v = if r["outgoing"][0].is_null() { r["incoming"][0]["code"].clone() } else { r["outgoing"][0]["code"].clone() };
+        v.as_str().unwrap_or_default().to_string()
+    };
+    until("both codes", || !code(&laptop).is_empty() && !code(&desktop).is_empty()).await;
+    assert_eq!(code(&laptop), code(&desktop), "both screens show the same code");
+    Rig { peer_id: String::new(), laptop, desktop, relay }
+}
+
+/// `accepted()`, both users clicked "Codes match", and the laptop holds an ordinary peer for the desktop.
+pub(super) async fn connected() -> Rig {
+    let mut rig = accepted().await;
+    rig.desktop.acct.confirm("r1", true).await.unwrap();
+    rig.laptop.acct.confirm("r1", true).await.unwrap();
+    until("laptop peer added", || !rig.laptop.peers.store.list().is_empty()).await;
+    let p = rig.laptop.peers.store.list().remove(0);
     assert_eq!(p.label, "desktop");
     assert!(p.url.starts_with("http://127.0.0.1:"));
-    Rig { peer_id: p.id, laptop, desktop, relay }
+    rig.peer_id = p.id;
+    rig
 }
 
 /// The laptop's existing peer route: GET /api/peers/{id}/sessions.

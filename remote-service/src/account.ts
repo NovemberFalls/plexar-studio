@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
 import type { Kind, Refusal } from "./login";
-import { ed25519Verify, fail, hex, isHexId, now, randomBytes, sha256, SIG_WINDOW_MS } from "./util";
+import { ed25519Verify, fail, hex, isHexId, now, randomBytes, readBody, sha256, SIG_WINDOW_MS } from "./util";
 
 // One Durable Object per account (SQLite-backed). Holds only what PLAN 5 / D20 allow:
 // device names, kinds, public keys, last seen; pending requests; accepted pairs; byte counters.
@@ -23,6 +23,7 @@ interface ConnectRequest {
 export const MAX_PER_KIND = 10;
 export const UNSEEN_MS = 30 * 24 * 3600 * 1000;
 export const REQUEST_TTL_MS = 2 * 60 * 1000;
+export const MAX_PENDING = 5; // live connect requests one device may have out (finding 11)
 const HOUR = 3600 * 1000;
 
 const pairKey = (a: string, b: string) => `pair:${[a, b].sort().join(":")}`;
@@ -68,22 +69,36 @@ export class Account extends DurableObject<Env> {
     return { device_id };
   }
 
-  private async authenticate(req: Request, body: ArrayBuffer): Promise<Device | null> {
+  private async authenticate(req: Request, body: Uint8Array<ArrayBuffer>): Promise<Device | null> {
+    const acct = req.headers.get("X-Plexar-Account");
     const id = req.headers.get("X-Plexar-Device");
     const ts = Number(req.headers.get("X-Plexar-Timestamp"));
     const sig = req.headers.get("X-Plexar-Signature");
-    if (!isHexId(id, 32) || !Number.isSafeInteger(ts) || !sig) return null;
-    const dev = await this.store.get<Device>(`dev:${id}`);
-    if (!dev || ts <= dev.last_ts || Math.abs(now() - ts) > SIG_WINDOW_MS) return null;
-    const msg = `plexar-v1\n${req.method}\n${new URL(req.url).pathname}\n${ts}\n${hex(await sha256(body))}`;
-    if (!(await ed25519Verify(dev.pubkey, sig, msg))) return null;
-    const seen = { ...dev, last_ts: ts, last_seen: now() };
-    await this.store.put(`dev:${id}`, seen);
-    return seen;
+    if (!isHexId(acct, 64) || !isHexId(id, 32) || !Number.isSafeInteger(ts) || !sig) return null;
+    const msg = `plexar-v1\n${acct}\n${id}\n${req.method}\n${new URL(req.url).pathname}\n${ts}\n${hex(await sha256(body))}`;
+    // Finding 7: check, verify and record the timestamp with no other request in between.
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const dev = await this.store.get<Device>(`dev:${id}`);
+      if (!dev || ts <= dev.last_ts || Math.abs(now() - ts) > SIG_WINDOW_MS) return null;
+      if (!(await ed25519Verify(dev.pubkey, sig, msg))) return null;
+      const seen = { ...dev, last_ts: ts, last_seen: now() };
+      await this.store.put(`dev:${id}`, seen);
+      return seen;
+    });
+  }
+
+  // Live connect requests; expired ones are deleted on the way (finding 11).
+  private async liveRequests(): Promise<ConnectRequest[]> {
+    const all = [...(await this.store.list<ConnectRequest>({ prefix: "req:" })).entries()];
+    const t = now();
+    const dead = all.filter(([, r]) => r.expires_at < t).map(([k]) => k);
+    if (dead.length) await this.store.delete(dead);
+    return all.filter(([, r]) => r.expires_at >= t).map(([, r]) => r);
   }
 
   async fetch(req: Request): Promise<Response> {
-    const body = await req.arrayBuffer();
+    const body = await readBody(req);
+    if (!body) return fail(413, "too_large", "Request body too large.");
     const me = await this.authenticate(req, body);
     if (!me) return fail(401, "unauthorized", "Missing, invalid, stale or replayed device signature.");
     const path = new URL(req.url).pathname;
@@ -117,6 +132,8 @@ export class Account extends DurableObject<Env> {
       const target = await this.store.get<Device>(`dev:${to}`);
       if (!target) return fail(404, "device_not_found", "No such device on your account.");
       if (await this.store.get(pairKey(me.device_id, to))) return fail(409, "already_paired", "These devices are already paired.");
+      if ((await this.liveRequests()).filter((r) => r.from === me.device_id).length >= MAX_PENDING)
+        return fail(429, "too_many_requests", `At most ${MAX_PENDING} connect requests may wait at once.`);
       const r: ConnectRequest = { request_id: hex(randomBytes(16)), from: me.device_id, to, expires_at: now() + REQUEST_TTL_MS };
       await this.store.put(`req:${r.request_id}`, r);
       this.send(to, { type: "connect_request", request_id: r.request_id, from: pub(me), expires_at: r.expires_at });
@@ -129,8 +146,8 @@ export class Account extends DurableObject<Env> {
       this.ctx.acceptWebSocket(server, [me.device_id]);
       const online = [...new Set(this.ctx.getWebSockets().flatMap((w) => this.ctx.getTags(w)))];
       server.send(JSON.stringify({ type: "hello", device_id: me.device_id, online }));
-      for (const r of (await this.store.list<ConnectRequest>({ prefix: "req:" })).values()) {
-        if (r.to !== me.device_id || r.expires_at < now()) continue;
+      for (const r of await this.liveRequests()) {
+        if (r.to !== me.device_id) continue;
         const from = await this.store.get<Device>(`dev:${r.from}`);
         if (from) server.send(JSON.stringify({ type: "connect_request", request_id: r.request_id, from: pub(from), expires_at: r.expires_at }));
       }

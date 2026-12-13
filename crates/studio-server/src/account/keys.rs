@@ -36,14 +36,26 @@ pub struct TunnelRec {
     /// b64u of the peer's verified Noise static, pinned after the first handshake.
     #[serde(default)]
     pub static_key: Option<String>,
-    /// Requester side: the loopback listener port and the peers.rs peer id.
+    /// Requester side: the loopback listener port (fresh each start) and the peers.rs peer id.
     #[serde(default)]
     pub port: u16,
     #[serde(default)]
     pub peer_id: Option<String>,
-    /// Target side: one pairing may be issued per Accept.
+    /// Requester side: the secret the peer client sends on every request to the listener.
+    #[serde(default)]
+    pub secret: Option<String>,
+    /// Target side: one pairing may be issued, after this user confirmed the code.
     #[serde(default)]
     pub pair_allowed: bool,
+    /// An Accept is waiting for its short code.
+    #[serde(default)]
+    pub sas_pending: bool,
+    /// The short code both screens showed.
+    #[serde(default)]
+    pub sas_code: Option<String>,
+    /// This side's user clicked "Codes match".
+    #[serde(default)]
+    pub confirmed: bool,
 }
 
 pub struct Keys {
@@ -78,19 +90,7 @@ impl Keys {
 }
 
 /// PROTOCOL.md "Signed string".
-pub fn signed_string(method: &str, path: &str, ts: u64, body: &[u8]) -> String {
+pub fn signed_string(account_id: &str, device_id: &str, method: &str, path: &str, ts: u64, body: &[u8]) -> String {
     let h: String = Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect();
-    format!("plexar-v1\n{method}\n{path}\n{ts}\n{h}")
-}
-
-/// The 6-digit confirm code both screens show: SHA-256 over the two raw public
-/// keys in sorted order, first 4 bytes big-endian mod 10^6, zero-padded.
-/// "" if either key is not valid b64u.
-pub fn confirm_code(a: &str, b: &str) -> String {
-    let (Ok(mut x), Ok(mut y)) = (B64.decode(a), B64.decode(b)) else { return String::new() };
-    if x > y {
-        std::mem::swap(&mut x, &mut y);
-    }
-    let d = Sha256::digest([x, y].concat());
-    format!("{:06}", u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000)
+    format!("plexar-v1\n{account_id}\n{device_id}\n{method}\n{path}\n{ts}\n{h}")
 }
