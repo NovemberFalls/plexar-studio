@@ -2,7 +2,7 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { hmacHex, hex, now, setClock, sha256 } from "../src/util";
-import { beginLogin, callback, claimsFor, confirmLogin, idToken, issuer, ORIGIN, poll, post, sign, signed, signIn } from "./helpers";
+import { beginLogin, callback, claimsFor, confirmLogin, idToken, ip, issuer, ORIGIN, poll, post, sign, signed, signIn } from "./helpers";
 
 afterEach(() => setClock(() => Date.now()));
 
@@ -50,12 +50,13 @@ describe("finding 8: limits before work", () => {
     const { newKeys } = await import("./helpers");
     const pk = (await newKeys()).pubkey;
     const codes: number[] = [];
+    const burstIp = ip();
     for (let i = 0; i < 22; i++)
-      codes.push((await post("/v1/signin/start", { device_pubkey: pk, device_name: "a", kind: "computer" }, { "CF-Connecting-IP": "192.0.2.8" })).status);
+      codes.push((await post("/v1/signin/start", { device_pubkey: pk, device_name: "a", kind: "computer" }, { "CF-Connecting-IP": burstIp })).status);
     expect(codes.slice(0, 20).every((c) => c === 200)).toBe(true);
     expect(codes[21]).toBe(429);
     // another IP is unaffected
-    expect((await post("/v1/signin/start", { device_pubkey: pk, device_name: "a", kind: "computer" }, { "CF-Connecting-IP": "192.0.2.9" })).status).toBe(200);
+    expect((await post("/v1/signin/start", { device_pubkey: pk, device_name: "a", kind: "computer" }, { "CF-Connecting-IP": ip() })).status).toBe(200);
   });
 });
 
