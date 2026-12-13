@@ -502,6 +502,21 @@ macro_rules! authed {
     };
 }
 
+/// One INFO line per gateway request (`studio.remote`): method, matched route
+/// template (raw path without its query when unmatched), status, latency.
+/// Never headers, bodies or query strings.
+async fn request_log_mw(req: axum::extract::Request, next: middleware::Next) -> Response {
+    let method = req.method().clone();
+    let target = match req.extensions().get::<axum::extract::MatchedPath>() {
+        Some(m) => m.as_str().to_string(),
+        None => req.uri().path().to_string(),
+    };
+    let started = std::time::Instant::now();
+    let resp = next.run(req).await;
+    tracing::info!(target: LOG, "remote {method} {target} -> {} in {}ms", resp.status().as_u16(), started.elapsed().as_millis());
+    resp
+}
+
 /// The phone's surface plus the stream WebSocket (origin-exempt, bearer-token).
 pub fn router(gw: Arc<RemoteGateway>) -> Router {
     phone_router(gw.clone()).merge(admin_router(gw))
@@ -533,7 +548,7 @@ pub fn phone_router(gw: Arc<RemoteGateway>) -> Router {
         .with_state(gw.clone());
     // WebSocket: the device token authenticates it (no browser Origin rule).
     let ws = Router::new().route("/remote/v1/sessions/{terminal_id}/stream", get(ws_stream)).with_state(gw);
-    http.merge(ws)
+    http.merge(ws).route_layer(middleware::from_fn(request_log_mw))
 }
 
 pub fn admin_router(gw: Arc<RemoteGateway>) -> Router {
@@ -546,6 +561,7 @@ pub fn admin_router(gw: Arc<RemoteGateway>) -> Router {
         .route("/api/remote/cloudflared", get(cloudflared_status))
         .route("/api/remote/probe", post(probe_public_url))
         .layer(middleware::from_fn(crate::api_guard::origin_guard_mw))
+        .route_layer(middleware::from_fn(request_log_mw))
         .with_state(gw)
 }
 
@@ -554,7 +570,7 @@ pub fn admin_router(gw: Arc<RemoteGateway>) -> Router {
 /// `routes.rs` own the M1 stub of this path; replace that route with this
 /// router (axum cannot merge two handlers for one path).
 pub fn handshake_router(gw: Arc<RemoteGateway>) -> Router {
-    Router::new().route("/.well-known/plexar", get(plexar_handshake)).with_state(gw)
+    Router::new().route("/.well-known/plexar", get(plexar_handshake)).route_layer(middleware::from_fn(request_log_mw)).with_state(gw)
 }
 
 /// The handshake body. Never raises: any failure is `authenticated: false`.
@@ -1683,3 +1699,50 @@ async fn probe_public_url(State(gw): Gw, body: Bytes) -> Response {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod request_log_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request as HttpRequest;
+    use std::io::Write;
+    use tower::ServiceExt;
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_requests_are_logged_without_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Arc::new(AppState::new(crate::settings::SettingsStore::new(dir.path())));
+        core.settings.update(&json!({"remote": {"enabled": true}})).unwrap();
+        let terminals = Arc::new(PtyManager::new(dir.path(), 8520));
+        let gw = RemoteGateway::new(core, terminals, dir.path(), Hooks::default()).with_home(dir.path().join("home"));
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let sub = tracing_subscriber::fmt().with_writer(move || writer.clone()).with_ansi(false).finish();
+        let _guard = tracing::subscriber::set_default(sub);
+        let req = HttpRequest::builder()
+            .uri("/remote/v1/sessions/t1/messages?code=123456")
+            .header("host", "studio.example.com")
+            .header("authorization", "Bearer SECRETTOKEN")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router(gw).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<&str> = out.lines().filter(|l| l.contains("studio.remote")).collect();
+        assert_eq!(lines.len(), 1, "{out}");
+        assert!(lines[0].contains("GET /remote/v1/sessions/{terminal_id}/messages -> 401"), "{out}");
+        assert!(!out.contains("SECRETTOKEN") && !out.contains("123456"), "{out}");
+    }
+}
