@@ -29,6 +29,12 @@ other. The relay that carries the connection cannot read it.
 - Each request from a phone or another computer is written to Studio's log as one line
   (route, result, time); never its contents, codes or tokens.
 
+### Changed
+- **A quieter look.** Sentence-case labels instead of heavy capitals, no blurred glows,
+  steady state rings, and settings pages on one type and spacing scale.
+- **Settings > Remote** shows Sign in with Google and Sign in with GitHub buttons; there is
+  no separate switch or Save step for the account.
+
 ### Fixed
 - **Closing the pane of a session on another machine ended that session.** It now only hides
   the pane; the session keeps running and stays in the sidebar. Ending it is the sidebar's
