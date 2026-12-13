@@ -1,6 +1,7 @@
 name = "plexar-studio-remote"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
+routes = [{ pattern = "studio-remote.plexar.tech", custom_domain = true }]
 
 [[durable_objects.bindings]]
 name = "ACCOUNT"
@@ -36,3 +37,4 @@ GITHUB_AUTH_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_USER_URL = "https://api.github.com/user"
 TRAFFIC_CAP_BYTES = "1073741824"
+GITHUB_CLIENT_ID = "Ov23liv4xYkdMgNqhv5E"
