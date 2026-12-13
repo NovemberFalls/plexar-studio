@@ -282,6 +282,8 @@ struct Inner {
     last_error: Option<String>,
     child: Option<std::process::Child>,
     worker: Option<JoinHandle<()>>,
+    /// Asked to run (enabled, autostart, token) while cloudflared was not installed yet.
+    waiting_for_binary: bool,
 }
 
 type ArgvBuilder = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
@@ -339,6 +341,7 @@ impl TunnelManager {
                 last_error: None,
                 child: None,
                 worker: None,
+                waiting_for_binary: false,
             }),
             cv: Condvar::new(),
         })
@@ -505,8 +508,23 @@ impl TunnelManager {
             }
             return self.status();
         }
-        if autostart && self.get_token().is_some() && self.binary().is_some() && (state == "stopped" || state == "crashed") {
+        let wanted = autostart && self.get_token().is_some() && (state == "stopped" || state == "crashed");
+        let have_binary = self.binary().is_some();
+        lock(&self.inner).waiting_for_binary = wanted && !have_binary;
+        if wanted && have_binary {
             self.start();
+        }
+        self.status()
+    }
+
+    /// Status for the UI's poll. If the connector was wanted before cloudflared was
+    /// installed, start it now that the binary exists (once; a manual stop clears the wait).
+    pub fn poll_status(self: &Arc<Self>) -> Value {
+        let waiting = lock(&self.inner).waiting_for_binary;
+        if waiting && self.binary().is_some() {
+            lock(&self.inner).waiting_for_binary = false;
+            tracing::info!(target: LOG, "cloudflared is installed now; starting the connector");
+            return self.reconcile();
         }
         self.status()
     }
@@ -732,7 +750,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 async fn tunnel_status(State(m): State<Arc<TunnelManager>>) -> Response {
-    match blocking(move || m.status()).await {
+    match blocking(move || m.poll_status()).await {
         Ok(v) => Json(v).into_response(),
         Err(r) => r,
     }
@@ -963,6 +981,21 @@ mod tests {
         assert_eq!(st["state"], "stopped", "no token: nothing starts");
         core.settings.update(&json!({"remote": {"tunnel": {"enabled": false}}})).unwrap();
         assert_eq!(m.reconcile()["state"], "stopped");
+    }
+
+    #[test]
+    fn starts_once_the_binary_appears() {
+        let d = tempfile::tempdir().unwrap();
+        let (core, m) = fixture(d.path(), true);
+        core.settings.update(&json!({"remote": {"tunnel": {"enabled": true, "autostart": true}}})).unwrap();
+        // As if reconcile ran while cloudflared was missing: wanted, but nothing started.
+        lock(&m.inner).waiting_for_binary = true;
+        assert_eq!(m.status()["state"], "stopped");
+        let st = m.poll_status();
+        assert_ne!(st["state"], "stopped", "the poll starts the connector once the binary is there");
+        assert!(!lock(&m.inner).waiting_for_binary);
+        m.stop();
+        assert_eq!(m.poll_status()["state"], "stopped", "a manual stop is not undone by the poll");
     }
 
     #[test]
