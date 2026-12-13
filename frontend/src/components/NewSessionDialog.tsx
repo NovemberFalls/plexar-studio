@@ -402,6 +402,8 @@ interface NewSessionDialogProps {
   defaultHarness?: string;
   machines?: Machine[];
   initialMachine?: string;
+  /** Folder to preselect on the chosen machine (a remote folder's "+"). */
+  initialWorkdir?: string;
   onConfirm: (name: string, workdir: string, bypassPermissions: boolean, overrides: NewSessionOverrides) => void;
   onCancel: () => void;
 }
@@ -422,6 +424,7 @@ export default function NewSessionDialog({
   // Peer id to open the Machine select on (the sidebar's "+" on a machine group).
   // Absent, or not a paired machine, means "This computer".
   initialMachine = "",
+  initialWorkdir = "",
   onConfirm,
   onCancel,
 }: NewSessionDialogProps) {
@@ -604,7 +607,7 @@ export default function NewSessionDialog({
       const workdirs = wd.ok && Array.isArray(wd.data?.workdirs) ? wd.data.workdirs : [];
       const roots = wd.ok && Array.isArray(wd.data?.roots) ? wd.data.roots : [];
       setPeerInfo({ state: "ready", catalog: cat.data as PeerCatalog, workdirs, roots, error: wd.ok ? "" : wd.error });
-      const first = workdirs[0]?.path || roots[0] || "";
+      const first = initialWorkdir || workdirs[0]?.path || roots[0] || "";
       setWorkdir(first);
       setBrowsePath(first ? (parentOf(first) || first) : "");
     })();

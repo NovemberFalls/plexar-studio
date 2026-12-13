@@ -16,6 +16,7 @@ import Sidebar from "./components/Sidebar";
 import TerminalPane from "./components/TerminalPane";
 import NewSessionDialog from "./components/NewSessionDialog";
 import { useToast, ToastContainer } from "./components/Toast";
+import AccountRequestPrompt from "./components/AccountRequestPrompt";
 import { toggleDictation, cancelDictation, useDictationState } from "./hooks/useDictation";
 import OnboardingModal from "./components/OnboardingModal";
 import BridgeModal from "./components/BridgeModal";
@@ -513,6 +514,7 @@ export default function App() {
   const [recentLocations, setRecentLocations] = useState<string[]>(() => lsLoad<string[]>(RECENTS_KEY));
   const [showNewDialog, setShowNewDialog] = useState(false);
   const [newDialogMachine, setNewDialogMachine] = useState("");
+  const [newDialogWorkdir, setNewDialogWorkdir] = useState("");
   const [gitStatuses, setGitStatuses] = useState<Dyn>({});
   const [bridgeModal, setBridgeModal] = useState<{ open: boolean; fromSessionId: string | number | null }>({ open: false, fromSessionId: null });
   const [mailboxes, setMailboxes] = useState<Dyn[]>([]); // array of V4 mailbox-bridge dicts from /api/bridge/mb
@@ -1058,15 +1060,11 @@ export default function App() {
     const session = sessions.find((s) => s.id === localId);
     if (!session) return;
 
-    // A session on another machine is ended through the peer route. There is no
-    // quick-resume undo for it: that path resumes a LOCAL conversation.
+    // Closing a pane of another machine's session only hides it here: the session
+    // keeps running there and stays in the sidebar. Ending it is endPeerSession.
     if (session.machine) {
       setSessions((prev) => prev.filter((s) => s.id !== localId));
       setActiveIds((prev) => prev.map((id) => id === localId ? null : id));
-      if (session.remoteId) {
-        const r = await peersApi.endSession(session.machine, session.remoteId);
-        if (!r.ok && r.status !== 404) toast(`Could not end "${session.name}" on ${session.machineLabel || session.machine}: ${r.error}`, "error");
-      }
       return;
     }
 
@@ -1570,12 +1568,11 @@ export default function App() {
     selectSession(adoptPeerSession(peerId, remote));
   }, [adoptPeerSession, selectSession]);
 
-  // End one session on a paired machine from the sidebar. A session with a local
-  // record goes through removeSession (its peer branch ends it and drops the pane);
-  // one never opened here is ended directly. A 404 counts as already ended.
+  // End one session on a paired machine from the sidebar (the explicit action):
+  // drop its pane here if open, then end it there. A 404 counts as already ended.
   const endPeerSession = useCallback(async (peerId: string, remote: RemoteSessionRow) => {
     const rec = sessionsRef.current.find((s) => s.machine === peerId && s.remoteId === remote.id);
-    if (rec) { await removeSession(rec.id); return; }
+    if (rec) await removeSession(rec.id); // drop the pane, then end it there
     const r = await peersApi.endSession(peerId, remote.id);
     if (!r.ok && r.status !== 404) {
       const peer = peersRef.current.find((p) => p.id === peerId);
@@ -3253,7 +3250,7 @@ export default function App() {
                   onDeleteWorkspace={deleteWorkspace}
                   peers={sidebarPeers}
                   onSelectPeerSession={openPeerSession}
-                  onNewPeerSession={(peerId: string) => { setNewDialogMachine(peerId); setShowNewDialog(true); }}
+                  onNewPeerSession={(peerId: string, path?: string) => { setNewDialogMachine(peerId); setNewDialogWorkdir(path || ""); setShowNewDialog(true); }}
                   onEndPeerSession={endPeerSession}
                   onRenamePeer={async (peerId: string, label: string) => {
                     const r = await peersApi.rename(peerId, label);
@@ -3608,15 +3605,17 @@ export default function App() {
             defaultHarness={harness}
             machines={peers}
             initialMachine={newDialogMachine}
+            initialWorkdir={newDialogWorkdir}
             onConfirm={(name: string, workdir: string, bypassPermissions: boolean, overrides?: CreateOptions) => {
               setShowNewDialog(false);
               setNewDialogMachine("");
+              setNewDialogWorkdir("");
               // The dialog's Model/Permission/Effort/Harness selects used to be
               // decorative. They are wired now, so the dialog's choice — not the
               // TopBar's — is what this session spawns on.
               createSession(name, workdir, overrides?.model, { bypassPermissions, ...overrides });
             }}
-            onCancel={() => { setShowNewDialog(false); setNewDialogMachine(""); }}
+            onCancel={() => { setShowNewDialog(false); setNewDialogMachine(""); setNewDialogWorkdir(""); }}
           />
         )}
 
@@ -3655,6 +3654,7 @@ export default function App() {
         {showOnboarding && <OnboardingModal onDismiss={() => setShowOnboarding(false)} />}
         <DictationOverlay />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        <AccountRequestPrompt />
       </div>
   );
 }

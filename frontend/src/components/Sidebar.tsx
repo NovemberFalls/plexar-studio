@@ -726,6 +726,41 @@ function PeerSessionBranch({ peerId, remote, workers, agents, activeKeys, onSele
   );
 }
 
+/** Compare remote folder paths ignoring case, slash direction and trailing slashes. */
+const peerDirKey = (p?: string | null) => (p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+
+/** One folder on a paired machine: same look as a local folder, sessions nested. */
+function PeerFolder({ peerId, path, name, count, onNew, children }: { peerId: string; path: string; name: string; count: number; onNew?: (peerId: string, path?: string) => void; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div data-testid="peer-folder" data-path={path}>
+      <div className="group flex items-center gap-1 rounded-md hover-bg-surface" style={{ height: "23px", color: "var(--cc-dim)", paddingRight: "6px" }}>
+        <button onClick={() => setOpen(!open)} className="p-0.5 flex-shrink-0" style={{ color: "var(--cc-muted)" }} aria-expanded={open} aria-label={`Toggle ${name}`}>
+          {open ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+        </button>
+        <button className="flex items-center gap-1.5 flex-1 min-w-0 text-left" onClick={() => setOpen(!open)} title={path}>
+          <FolderOpen size={12} style={{ color: "var(--cc-accent)", flexShrink: 0 }} />
+          <span className="text-xs truncate" style={{ color: "var(--cc-fg)", fontWeight: 700 }}>{name}</span>
+        </button>
+        {count > 0 && <span className="text-[9px] flex-shrink-0" style={{ color: "var(--cc-muted)" }}>{count}</span>}
+        {onNew && (
+          <button
+            data-testid="peer-folder-new"
+            onClick={() => onNew(peerId, path)}
+            className="p-1 rounded flex-shrink-0 hover-bg-surface"
+            style={{ color: "var(--cc-muted)" }}
+            title={`New session in ${name}`}
+            aria-label={`New session in ${name}`}
+          >
+            <Plus size={12} />
+          </button>
+        )}
+      </div>
+      {open && <div style={{ paddingLeft: "12px", display: "flex", flexDirection: "column", gap: "1px" }}>{children}</div>}
+    </div>
+  );
+}
+
 /** A paired machine's group. An error renders its reason and remedy, never an
  *  empty list that would read as "no sessions there". */
 interface PeerGroupProps {
@@ -733,7 +768,7 @@ interface PeerGroupProps {
   activeKeys: Set<string>;
   filter: string;
   onSelect: (peerId: string, remote: RemoteSessionRow) => void;
-  onNewSession?: (peerId: string) => void;
+  onNewSession?: (peerId: string, path?: string) => void;
   onEnd?: (peerId: string, remote: RemoteSessionRow) => void;
   onRename?: (peerId: string, label: string) => Promise<string | null>;
 }
@@ -758,6 +793,23 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
   };
   const d = describePeerStatus(peer.status);
   const failed = peer.status && !d.ok;
+  // The machine's saved folders; null (never fetched, or the call failed) keeps the flat list.
+  const [folders, setFolders] = useState<{ path: string; name: string }[] | null>(null);
+  // Refetch when the session set changes, not on a timer of its own.
+  const sessionKey = (peer.sessions || []).map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!expanded || failed || !peer.status) return undefined;
+    let cancelled = false;
+    peersApi.workdirs(peer.id).then((r) => {
+      if (cancelled) return;
+      const list = r.ok ? (r.data as { workdirs?: { path?: unknown; name?: unknown; source?: unknown }[] } | null)?.workdirs : null;
+      setFolders(Array.isArray(list)
+        ? list.filter((w) => w.source === "saved" && typeof w.path === "string" && w.path)
+            .map((w) => ({ path: w.path as string, name: (typeof w.name === "string" && w.name) || shortPath(w.path as string) }))
+        : null);
+    });
+    return () => { cancelled = true; };
+  }, [peer.id, expanded, !!failed, !!peer.status, sessionKey]);
   const visible = (peer.sessions || []).filter((r) => r.alive !== false
     && (!filter || (r.name || "").toLowerCase().includes(filter) || (r.working_dir || "").toLowerCase().includes(filter)));
   // Workers nest under their parent; one whose parent is not listed (filtered out,
@@ -770,6 +822,20 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
     if (parentId && present.has(parentId)) (workersOf[parentId] ||= []).push(r);
     else sessions.push(r);
   }
+  const branch = (r: RemoteSessionRow) => (
+    <PeerSessionBranch key={r.id} peerId={peer.id} remote={r} workers={workersOf[r.id] || []} agents={peer.subagents} activeKeys={activeKeys} onSelect={onSelect} onEnd={onEnd} />
+  );
+  // Saved folders first (even empty), then a group per unsaved folder that has sessions.
+  const groups: { key: string; path: string; name: string; rows: RemoteSessionRow[] }[] = (folders || []).map((f) => ({ key: peerDirKey(f.path), path: f.path, name: f.name, rows: [] }));
+  if (folders) {
+    for (const r of sessions) {
+      const k = peerDirKey(r.working_dir);
+      let g = groups.find((x) => x.key === k);
+      if (!g) { g = { key: k, path: r.working_dir || "", name: shortPath(r.working_dir) || "Other", rows: [] }; groups.push(g); }
+      g.rows.push(r);
+    }
+  }
+  const shownGroups = filter ? groups.filter((g) => g.rows.length > 0) : groups;
   return (
     <div data-testid={`peer-group-${peer.id}`}>
       {draft !== null && (
@@ -838,12 +904,16 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
             </p>
           ) : !peer.status || peer.sessions == null ? (
             <p className="text-[10px]" style={{ color: "var(--cc-muted)", padding: "2px 6px" }}>Checking…</p>
+          ) : folders && shownGroups.length > 0 ? (
+            shownGroups.map((g) => (
+              <PeerFolder key={g.key} peerId={peer.id} path={g.path} name={g.name} count={g.rows.length} onNew={d.ok && g.path ? onNewSession : undefined}>
+                {g.rows.map(branch)}
+              </PeerFolder>
+            ))
           ) : sessions.length === 0 ? (
             <p className="text-[10px]" style={{ color: "var(--cc-muted)", padding: "2px 6px" }}>No sessions on this machine</p>
           ) : (
-            sessions.map((r) => (
-              <PeerSessionBranch key={r.id} peerId={peer.id} remote={r} workers={workersOf[r.id] || []} agents={peer.subagents} activeKeys={activeKeys} onSelect={onSelect} onEnd={onEnd} />
-            ))
+            sessions.map(branch)
           )}
         </div>
       )}
@@ -879,7 +949,7 @@ export interface SidebarProps {
   onDeleteWorkspace?: (name: string) => void;
   peers?: SidebarPeer[];
   onSelectPeerSession?: (peerId: string, remote: RemoteSessionRow) => void;
-  onNewPeerSession?: (peerId: string) => void;
+  onNewPeerSession?: (peerId: string, path?: string) => void;
   onEndPeerSession?: (peerId: string, remote: RemoteSessionRow) => void;
   onRenamePeer?: (peerId: string, label: string) => Promise<string | null>;
   orchRows?: OrchestratorRow<SessionRow>[];
