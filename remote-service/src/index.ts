@@ -1,21 +1,175 @@
+import { accountStub } from "./account";
+import type { Kind, Login, Refusal } from "./login";
+import { b64u, fail, fromB64u, hex, isHexId, LOGIN_TTL_MS, now, readJson, sha256 } from "./util";
+
 export { Account } from "./account";
+export { Login } from "./login";
 
 export interface Env {
-  ACCOUNT: DurableObjectNamespace;
+  ACCOUNT: DurableObjectNamespace<import("./account").Account>;
+  LOGIN: DurableObjectNamespace<Login>;
+  GOOGLE_CLIENT_ID: string;
+  GOOGLE_CLIENT_SECRET: string;
+  GOOGLE_AUTH_URL: string;
+  GOOGLE_TOKEN_URL: string;
+  GOOGLE_JWKS_URL: string;
+  GOOGLE_ISSUER: string;
+  TRAFFIC_CAP_BYTES?: string;
 }
 
 const SERVICE = "plexar-studio-remote";
+const COOKIE = "plexar_login";
+const POLL_ID = /^[A-Za-z0-9_-]{43}$/;
 
 type Handler = (req: Request, env: Env) => Response | Promise<Response>;
 
-// "METHOD /path" -> handler. Later nodes add routes here.
+const refuse = (r: Refusal) => fail(r.status, r.error, r.message);
+const isRefusal = <T extends object>(r: T | Refusal): r is Refusal => "error" in r && "status" in r && typeof (r as Refusal).status === "number";
+const login = (env: Env, pollId: string) => env.LOGIN.get(env.LOGIN.idFromName(pollId));
+
+async function signinStart(req: Request, env: Env): Promise<Response> {
+  const b = await readJson(req);
+  const pk = typeof b?.device_pubkey === "string" ? fromB64u(b.device_pubkey) : null;
+  const name = b?.device_name;
+  const kind = b?.kind;
+  if (!pk || pk.length !== 32 || typeof name !== "string" || !name.trim() || name.length > 64 || (kind !== "computer" && kind !== "phone"))
+    return fail(400, "bad_request", "Need device_pubkey (32-byte Ed25519, base64url), device_name (1..64) and kind computer|phone.");
+  const poll_id = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  await login(env, poll_id).create(b!.device_pubkey as string, name.trim(), kind as Kind);
+  const login_url = `${new URL(req.url).origin}/auth/google/start?poll=${poll_id}`;
+  return Response.json({ login_url, poll_id, expires_in: LOGIN_TTL_MS / 1000 });
+}
+
+async function googleStart(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const poll = url.searchParams.get("poll") ?? "";
+  if (!POLL_ID.test(poll)) return fail(400, "bad_request", "Missing poll id.");
+  const r = await login(env, poll).begin(poll);
+  if (isRefusal(r)) return refuse(r);
+  const to = new URL(env.GOOGLE_AUTH_URL);
+  to.search = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    redirect_uri: `${url.origin}/auth/google/callback`,
+    response_type: "code",
+    scope: "openid",
+    state: r.state,
+    nonce: r.nonce,
+    code_challenge: b64u(await sha256(r.verifier)),
+    code_challenge_method: "S256",
+  }).toString();
+  return new Response(null, {
+    status: 302,
+    headers: { Location: to.toString(), "Set-Cookie": `${COOKIE}=${r.state}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=${LOGIN_TTL_MS / 1000}` },
+  });
+}
+
+function jsonPart(s: string): Record<string, unknown> | null {
+  const b = fromB64u(s);
+  try {
+    return b ? JSON.parse(new TextDecoder().decode(b)) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Verifies an RS256 id_token against the provider JWKS; returns `sub` or null.
+async function verifyIdToken(env: Env, token: string, nonce: string): Promise<string | null> {
+  const [h, p, s] = token.split(".");
+  const head = jsonPart(h ?? "");
+  const claims = jsonPart(p ?? "");
+  const sig = fromB64u(s ?? "");
+  if (!head || !claims || !sig || head.alg !== "RS256") return null;
+  const jwks = (await (await fetch(env.GOOGLE_JWKS_URL)).json()) as { keys?: (JsonWebKey & { kid?: string })[] };
+  const jwk = jwks.keys?.find((k) => k.kid === head.kid);
+  if (!jwk) return null;
+  try {
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, new TextEncoder().encode(`${h}.${p}`)))) return null;
+  } catch {
+    return null;
+  }
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const ok =
+    claims.iss === env.GOOGLE_ISSUER &&
+    aud.includes(env.GOOGLE_CLIENT_ID) &&
+    typeof claims.exp === "number" &&
+    claims.exp * 1000 > now() &&
+    claims.nonce === nonce &&
+    typeof claims.sub === "string" &&
+    claims.sub.length > 0;
+  return ok ? (claims.sub as string) : null;
+}
+
+async function googleCallback(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const state = url.searchParams.get("state") ?? "";
+  const code = url.searchParams.get("code") ?? "";
+  const cookie = (req.headers.get("Cookie") ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  const poll = state.split(".")[0];
+  if (!state || !POLL_ID.test(poll) || cookie !== state) return fail(400, "bad_state", "OAuth state is missing or does not match this browser.");
+  if (!code) return fail(400, "bad_request", "Missing code.");
+  const lg = login(env, poll);
+  const c = await lg.claim(state);
+  if (isRefusal(c)) return refuse(c);
+
+  const finish = async (r: Refusal) => (await lg.finish({ error: r.error, message: r.message }), refuse(r));
+  const tok = await fetch(env.GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: `${url.origin}/auth/google/callback`,
+      code_verifier: c.verifier,
+    }),
+  });
+  const idToken = tok.ok ? ((await tok.json()) as { id_token?: unknown }).id_token : undefined;
+  if (typeof idToken !== "string") return finish({ status: 502, error: "provider_error", message: "Could not exchange the sign-in code." });
+  const sub = await verifyIdToken(env, idToken, c.nonce);
+  if (!sub) return finish({ status: 401, error: "bad_id_token", message: "The provider's identity token did not verify." });
+
+  const account_id = hex(await sha256(`google:${sub}`)); // D20: only a hash of the provider id is kept
+  const reg = await accountStub(env, account_id).register(c.pubkey, c.name, c.kind);
+  if (isRefusal(reg)) return finish(reg);
+  await lg.finish({ account_id, device_id: reg.device_id });
+  return new Response("<!doctype html><title>Signed in</title><p>Signed in. You can close this window and return to Plexar Studio.</p>", {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": `${COOKIE}=; Path=/auth; Max-Age=0` },
+  });
+}
+
+async function signinPoll(req: Request, env: Env): Promise<Response> {
+  const b = await readJson(req);
+  if (typeof b?.poll_id !== "string" || !POLL_ID.test(b.poll_id) || !Number.isSafeInteger(b.ts) || typeof b.sig !== "string")
+    return fail(400, "bad_request", "Need poll_id, ts and sig.");
+  const r = await login(env, b.poll_id).poll(b.poll_id, b.ts as number, b.sig);
+  return "body" in r ? Response.json(r.body) : refuse(r);
+}
+
+// Signed device routes are answered by the account's Durable Object, which holds the public keys.
+function signed(req: Request, env: Env): Promise<Response> | Response {
+  const acct = req.headers.get("X-Plexar-Account");
+  if (!isHexId(acct, 64)) return fail(401, "unauthorized", "Missing X-Plexar-Account.");
+  return accountStub(env, acct).fetch(req);
+}
+
+// "METHOD /path" -> handler.
 const routes: Record<string, Handler> = {
   "GET /health": () => Response.json({ ok: true, service: SERVICE }),
+  "POST /v1/signin/start": signinStart,
+  "POST /v1/signin/poll": signinPoll,
+  "GET /auth/google/start": googleStart,
+  "GET /auth/google/callback": googleCallback,
+  "GET /v1/devices": signed,
+  "POST /v1/connect": signed,
+  "GET /v1/socket": signed,
 };
 
 export default {
   fetch(req: Request, env: Env): Response | Promise<Response> {
-    const handler = routes[`${req.method} ${new URL(req.url).pathname}`];
-    return handler ? handler(req, env) : Response.json({ error: "not_found" }, { status: 404 });
+    const path = new URL(req.url).pathname;
+    const handler = routes[`${req.method} ${path}`] ?? (req.method === "DELETE" && /^\/v1\/(devices|pairs)\/[0-9a-f]{32}$/.test(path) ? signed : undefined);
+    return handler ? handler(req, env) : Response.json({ error: "not_found" }, { status: 404 }) // body fixed by test/health.test.ts;
   },
 };

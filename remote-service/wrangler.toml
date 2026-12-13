@@ -9,3 +9,19 @@ class_name = "Account"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Account"]
+
+[[durable_objects.bindings]]
+name = "LOGIN"
+class_name = "Login"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Login"]
+
+# GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set as secrets (P1); never committed.
+[vars]
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_ISSUER = "https://accounts.google.com"
+TRAFFIC_CAP_BYTES = "1073741824"
