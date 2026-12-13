@@ -458,7 +458,7 @@ impl Tunnel {
     fn register(&self, peer: &str, sid: Option<u32>) -> Option<Registered> {
         // Both sides open streams on one channel: the lower device id takes odd ids, the other even ones.
         // An unknown own id would give both sides the same parity: no streams then.
-        let odd = self.account.with_keys(|k| k.stored.device_id.clone()).flatten()? < peer.to_string();
+        let odd = self.account.with_keys(|k| k.stored.device_id.clone()).flatten()?.as_str() < peer;
         let mut chans = self.chans();
         let c = chans.get_mut(peer).filter(|c| c.transport.is_some() && c.streams.len() < MAX_STREAMS)?;
         // A peer-chosen id must be of the peer's parity and free, so it can never claim one of ours.

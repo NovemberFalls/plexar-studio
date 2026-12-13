@@ -33,6 +33,9 @@ fn builder() -> snow::Builder<'static> {
     snow::Builder::new(PARAMS.parse().expect("noise params"))
 }
 
+/// One handshake step: the reply to send (if any), then the transport once done or the next state.
+pub type Step = (Option<Vec<u8>>, Result<Done, Handshake>);
+
 /// A fresh Noise static keypair: (private, public).
 pub fn new_static() -> (Vec<u8>, Vec<u8>) {
     let k = builder().generate_keypair().expect("noise keypair");
@@ -85,7 +88,7 @@ impl Handshake {
 
     /// Feed one peer message. Returns the reply to send (if any) and, once the
     /// handshake is complete, the transport.
-    pub fn step(mut self, msg: &[u8]) -> Result<(Option<Vec<u8>>, Result<Done, Handshake>), &'static str> {
+    pub fn step(mut self, msg: &[u8]) -> Result<Step, &'static str> {
         let mut payload = vec![0u8; 1024];
         let n = self.state.read_message(msg, &mut payload).map_err(|_| "noise read")?;
         if let Some(rs) = self.state.get_remote_static().map(<[u8]>::to_vec) {
