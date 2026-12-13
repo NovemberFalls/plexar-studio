@@ -95,7 +95,7 @@ struct Proc(std::process::Child);
 impl Drop for Proc {
     fn drop(&mut self) {
         #[cfg(windows)]
-        let _ = std::process::Command::new("taskkill").args(["/PID", &self.0.id().to_string(), "/T", "/F"]).output();
+        let _ = crate::process::hidden_command("taskkill").args(["/PID", &self.0.id().to_string(), "/T", "/F"]).output();
         let _ = self.0.kill();
     }
 }
@@ -134,7 +134,7 @@ async fn browser_login(svc: &str, login_url: &str, sub: &str) {
 async fn two_sidecars_meet_through_the_local_service() {
     let svc_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../remote-service");
     let issuer_js = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/account/fake_issuer.mjs");
-    let mut issuer = std::process::Command::new("node").arg(&issuer_js).stdout(std::process::Stdio::piped()).spawn().expect("node");
+    let mut issuer = crate::process::hidden_command("node").arg(&issuer_js).stdout(std::process::Stdio::piped()).spawn().expect("node");
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(issuer.stdout.take().unwrap()), &mut line).unwrap();
     let _issuer = Proc(issuer);
@@ -149,7 +149,7 @@ async fn two_sidecars_meet_through_the_local_service() {
         format!("GOOGLE_JWKS_URL:{f}/jwks"),
         "GOOGLE_ISSUER:https://issuer.test".to_string(),
     ];
-    let mut cmd = std::process::Command::new("node");
+    let mut cmd = crate::process::hidden_command("node");
     cmd.current_dir(&svc_dir)
         .args(["node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--ip", "127.0.0.1", "--port", &port.to_string()])
         .args(["--inspector-port", &free_port().to_string(), "--persist-to"])
