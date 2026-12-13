@@ -65,3 +65,4 @@ docs/
 # The sidecar is copied here by scripts/build-dev.ps1 before the Tauri build.
 /app/binaries/
 /app/gen/
+.dev.vars
