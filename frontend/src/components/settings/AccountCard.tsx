@@ -1,10 +1,11 @@
 /**
  * AccountCard: the "Plexar account" card at the top of Settings > Remote.
  *
- * The switch is the `remote.account.enabled` setting (draft/save like the rest
- * of the page). Everything else is live state from the sidecar's /api/account
- * routes, polled every 2 s while the card is mounted and the switch is on. With
- * the switch off nothing is fetched (the sidecar makes no network call either).
+ * There is no switch: "Sign in with Google/GitHub" saves `remote.account.enabled`
+ * = true at once (its own PUT /api/settings, no Save step) and starts sign-in;
+ * Sign out turns it off. Live state comes from the sidecar's /api/account
+ * routes, polled every 3 s while the card is mounted and the account is on.
+ * With it off nothing is fetched (the sidecar makes no network call either).
  *
  * Connecting is two steps on each computer: Accept (on the computer asked),
  * then both screens show the same 6-digit code and each person clicks
@@ -40,7 +41,7 @@ interface Outgoing {
   state: string;
 }
 
-const POLL_MS = 2000;
+const POLL_MS = 3000;
 const CARD = { borderRadius: 12, background: "var(--cc-surface)", border: "1px solid var(--cc-border)", padding: 16 };
 
 /** Open a URL in the system browser (Tauri-safe), falling back to a new tab. */
@@ -152,10 +153,25 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
     refresh();
   };
 
+  // Save remote.account.enabled right away (like the tunnel autostart toggle).
+  const saveEnabled = async (on: boolean) => {
+    setField("remote.account.enabled", on);
+    await api("/api/settings", "PUT", { remote: { account: { enabled: on } } });
+  };
+
   const signIn = (provider: "google" | "github") =>
     act(async () => {
+      await saveEnabled(true);
       const { login_url } = await api<{ login_url: string }>("/api/account/signin", "POST", { provider });
       openExternal(login_url);
+    });
+
+  const signOut = () =>
+    act(async () => {
+      await api("/api/account/signout", "POST");
+      await saveEnabled(false);
+      setAccount(null);
+      setDevices([]);
     });
 
   const status = enabled ? account?.status : "off";
@@ -174,7 +190,7 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
       ) : (
         <>
           <div>
-            Code <strong>{code}</strong>. Check {other} shows the same code, then click Codes match there too.
+            Code <strong style={{ fontSize: 22, letterSpacing: 3, color: "var(--cc-fg)" }}>{code}</strong>. Check {other} shows the same code, then click Codes match there too.
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
             <Button label="Codes match" accent testId={`account-match-${id}`} onClick={() => confirm(id, true)} />
@@ -192,31 +208,18 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
         Sign in with Google or GitHub to reach your own computers from anywhere. No setup, and the relay can't read your traffic.
       </p>
 
-      <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0 4px", cursor: "pointer" }}>
-        <input
-          type="checkbox"
-          role="switch"
-          data-testid="account-enabled-toggle"
-          checked={enabled}
-          onChange={(e) => setField("remote.account.enabled", e.target.checked)}
-        />
-        <span style={{ fontSize: 12, color: "var(--cc-fg)" }}>Use my Plexar account</span>
-      </label>
+      {(!enabled || status === "signed_out") && (
+        <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Button label="Sign in with Google" accent testId="account-signin" onClick={() => signIn("google")} />
+          <Button label="Sign in with GitHub" testId="account-signin-github" onClick={() => signIn("github")} />
+        </div>
+      )}
 
-      {enabled && account?.status === "off" && <Notice testId="account-save-hint">Save changes to turn this on.</Notice>}
-
-      {enabled && (status === "signed_out" || status === "signing_in") && (
-        <div style={{ marginTop: 8 }}>
-          {status === "signing_in" ? (
-            <span data-testid="account-waiting-browser" style={{ fontSize: 12, color: "var(--cc-dim)" }}>
-              Waiting for you to finish in the browser…
-            </span>
-          ) : (
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <Button label="Sign in with Google" accent testId="account-signin" onClick={() => signIn("google")} />
-              <Button label="Sign in with GitHub" testId="account-signin-github" onClick={() => signIn("github")} />
-            </div>
-          )}
+      {enabled && status === "signing_in" && (
+        <div style={{ marginTop: 10 }}>
+          <span data-testid="account-waiting-browser" role="status" style={{ fontSize: 12, color: "var(--cc-dim)" }}>
+            Finish signing in in your browser…
+          </span>
         </div>
       )}
 
@@ -228,7 +231,7 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
               {status === "offline" && <span style={{ color: "var(--cc-muted)" }}> (offline)</span>}
             </span>
             <span style={{ flex: 1 }} />
-            <Button label="Sign out" testId="account-signout" onClick={() => act(() => api("/api/account/signout", "POST"))} />
+            <Button label="Sign out" testId="account-signout" onClick={signOut} />
           </div>
 
           {incoming.filter((r) => r.state !== "pending").map((r) => codeCheck(r.request_id, r.from_name, r.state, r.code))}
@@ -246,6 +249,12 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
             </Notice>
           ))}
 
+          {others.some((d) => d.paired) && (
+            <div data-testid="account-two-way" style={{ marginTop: 8, fontSize: 11, color: "var(--cc-dim)" }}>
+              Connected — each machine can control the other.
+            </div>
+          )}
+
           <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
             {others.length === 0 && <span style={{ fontSize: 11, color: "var(--cc-muted)" }}>No other devices yet. Sign in on another computer to see it here.</span>}
             {others.map((d) => {
@@ -260,10 +269,10 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
                   <span style={{ flex: 1 }} />
                   {out ? (
                     <span style={{ fontSize: 11, color: "var(--cc-dim)" }}>
-                      {out.state === "pending" ? `Waiting for ${out.to_name} to accept.` : "Comparing codes…"}
+                      {out.state === "pending" ? `Waiting for ${out.to_name} to accept…` : "Comparing codes…"}
                     </span>
                   ) : d.paired ? (
-                    <span style={{ fontSize: 11, color: "var(--cc-idle)" }}>Connected</span>
+                    <span style={{ fontSize: 11, color: "var(--cc-idle)" }}>Connected to {d.name}</span>
                   ) : (
                     <Button
                       label="Connect"
