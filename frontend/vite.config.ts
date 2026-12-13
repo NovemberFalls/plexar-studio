@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import pkg from "./package.json" with { type: "json" };
 
 export default defineConfig({
@@ -9,6 +10,8 @@ export default defineConfig({
   // never report a version that disagrees with the build it came from.
   define: {
     "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
+    // The What's New dialog shows this version's entry; CHANGELOG.md lives outside frontend/.
+    "import.meta.env.VITE_CHANGELOG": JSON.stringify(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8")),
   },
   server: {
     port: 5175,

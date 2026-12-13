@@ -189,10 +189,9 @@ describe("UpdatesSettings — no controls that persist nothing", () => {
     render(<UpdatesSettings />);
     await screen.findByTestId("check-updates");
 
-    // The only button on the page is the check itself.
+    // The only buttons on the page are the check and "What's new" (which opens a dialog, persists nothing).
     const buttons = screen.getAllByRole("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveAttribute("data-testid", "check-updates");
+    expect(buttons.map((x) => x.getAttribute("data-testid")).sort()).toEqual(["check-updates", "whats-new"]);
 
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();

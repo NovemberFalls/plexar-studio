@@ -39,6 +39,7 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ComponentType, type ReactNode } from "react";
 import { CircleCheck, Download, RefreshCw, TriangleAlert } from "lucide-react";
 import { isTauriRuntime } from "../folderPath.ts";
+import WhatsNewDialog from "../WhatsNewDialog.tsx";
 
 // ── tokens / shared style fragments (same idiom as ProvidersSettings) ──
 const ACCENT_FG = "#0f1216"; // the one permitted literal: accent-button foreground
@@ -335,6 +336,7 @@ export default function UpdatesSettings() {
   const [info, setInfo] = useState<VersionInfo | null | undefined>(undefined); // undefined = reading, null = unreachable
   const [result, setResult] = useState<UpdateCheckResult>({ kind: IDLE });
   const desktop = isTauriRuntime();
+  const [showNew, setShowNew] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -365,6 +367,7 @@ export default function UpdatesSettings() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16, minWidth: 0 }}>
+      {showNew && <WhatsNewDialog onClose={() => setShowNew(false)} />}
       {/* ── This build ─────────────────────────────────── */}
       <div style={CARD} data-testid="card-version">
         <CardHeader icon={CircleCheck} token="var(--cc-accent)" name="This build" />
@@ -444,6 +447,11 @@ export default function UpdatesSettings() {
             onClick={desktop ? check : undefined}
             disabled={!desktop || result.kind === CHECKING}
             title={desktop ? "Ask GitHub Releases whether a newer build exists" : DISABLED_REASON}
+          />
+          <ActionButton
+            label={appVersion ? `What's new in v${appVersion}` : "What's new"}
+            testId="whats-new"
+            onClick={() => setShowNew(true)}
           />
           {result.kind === IDLE && (
             <span data-testid="check-idle" style={{ fontSize: 11, color: "var(--cc-muted)" }}>

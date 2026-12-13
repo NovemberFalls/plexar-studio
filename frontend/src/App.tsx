@@ -19,6 +19,7 @@ import { useToast, ToastContainer } from "./components/Toast";
 import AccountRequestPrompt from "./components/AccountRequestPrompt";
 import { toggleDictation, cancelDictation, useDictationState } from "./hooks/useDictation";
 import OnboardingModal from "./components/OnboardingModal";
+import WhatsNewDialog, { shouldOpenWhatsNew } from "./components/WhatsNewDialog";
 import BridgeModal from "./components/BridgeModal";
 import FleetView, { dailyTotalTokens } from "./components/FleetView";
 // One boundary PER full-area view. The root ErrorBoundary in main.jsx is
@@ -705,6 +706,7 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try { return localStorage.getItem(ONBOARDING_KEY) !== "true"; } catch (_) { return true; }
   });
+  const [showWhatsNew, setShowWhatsNew] = useState(() => !showOnboarding && shouldOpenWhatsNew(import.meta.env?.VITE_APP_VERSION));
   const [workspacePresets, setWorkspacePresets] = useState<Dyn[]>(() => lsLoad<Dyn[]>(WORKSPACES_KEY, []));
   const paneRefs = useRef<(TerminalPaneHandle | null)[]>([]);
   const prevStatesRef = useRef<Record<string, string>>({});
@@ -3652,6 +3654,7 @@ export default function App() {
         })()}
 
         {showOnboarding && <OnboardingModal onDismiss={() => setShowOnboarding(false)} />}
+        {showWhatsNew && !showOnboarding && <WhatsNewDialog onClose={() => setShowWhatsNew(false)} />}
         <DictationOverlay />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
         <AccountRequestPrompt />
