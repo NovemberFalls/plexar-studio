@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-13
+
+Reach your own computers from anywhere by signing in with Google or GitHub. No tunnel, no
+router setup, no domain: sign in on each computer, connect once, and each can control the
+other. The relay that carries the connection cannot read it.
+
+### Added
+- **Plexar account (Settings > Remote).** Sign in with Google or GitHub on each of your
+  computers. Pick one, click Connect, accept on the other, and check that both screens show
+  the same 6-digit code. From then on each machine can open, watch and type into the other's
+  sessions. The link is end-to-end encrypted between your machines, and the service only
+  passes the encrypted bytes along. The account is off until you sign in; while it is off,
+  Studio makes no network calls for it. Google and GitHub sign-ins are separate accounts.
+- **Connection requests reach you anywhere in Studio,** with Accept and the code check in a
+  prompt, not only in Settings.
+- **A remote machine's sessions are grouped under its project folders** in the sidebar,
+  including saved folders with nothing running yet. The + on a folder starts a session there
+  on that machine.
+- **Cohere Transcribe 2 and Cohere Transcribe 2 Nano** dictation models, on a second speech
+  engine (transcribe.cpp 0.6.0) that ships beside the sidecar.
+- **What's new** opens once after an update, and again from Settings > Updates.
+- Each request from a phone or another computer is written to Studio's log as one line
+  (route, result, time); never its contents, codes or tokens.
+
+### Fixed
+- **Closing the pane of a session on another machine ended that session.** It now only hides
+  the pane; the session keeps running and stays in the sidebar. Ending it is the sidebar's
+  explicit End.
+- **The Cohere dictation models could not be saved.** Settings accepted only the Whisper
+  models, so choosing a Cohere model silently fell back to the default.
+- **A session that resumed an older conversation showed no history** on a phone or another
+  computer. Studio now links it once that conversation is written to while the session runs.
+- **The Cloudflare tunnel did not start when cloudflared was installed after the token was
+  saved;** Studio now starts it once the program appears.
+- **The 2.x remote setup is carried into 3.x** on first start, once.
+- An unreadable device list is refused instead of treated as empty, and no pairing code is
+  offered without an address a device could reach.
+- The LAN port default is 8521 in the settings and the guide.
+
+### Security
+- Removing a connected machine also revokes the access it was given.
+- A connection is granted only after the person at each machine confirms the code, once per
+  connection; a computer never asks a phone for access.
+
 ## [3.0.4] - 2026-12-07
 
 Dictation runs on the GPU. In 3.0.0 it never could: the GPU backend was not compiled in, so
