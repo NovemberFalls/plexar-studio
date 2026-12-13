@@ -33,6 +33,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Comp
 import { Cloud, Copy, RadioTower, QrCode, ShieldOff, Smartphone, TriangleAlert } from "lucide-react";
 import QRCode from "qrcode";
 import PeersCard from "./PeersCard";
+import AccountCard from "./AccountCard.tsx";
 import type { SettingsPageProps } from "./SettingsNav.tsx";
 
 /** One paired device in GET /api/remote/status. */
@@ -1021,6 +1022,7 @@ export default function RemoteSettings({ get, setField }: SettingsPageProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: 16, minWidth: 0 }}>
+      <AccountCard get={get} setField={setField} />
       <div role="tablist" aria-label="Remote" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {[
           { id: "host", label: "Let devices in" },
