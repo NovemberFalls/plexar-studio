@@ -36,6 +36,9 @@ other. The relay that carries the connection cannot read it.
   no separate switch or Save step for the account.
 
 ### Fixed
+- **Uninstall with "Delete app data" now really starts you fresh.** It also removes
+  `~/.plexar-studio-rust` (account, sessions, settings, logs), not only the webview folders.
+  Updates never touch it.
 - **Closing the pane of a session on another machine ended that session.** It now only hides
   the pane; the session keeps running and stays in the sidebar. Ending it is the sidebar's
   explicit End.
