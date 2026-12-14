@@ -59,6 +59,3 @@ cuda = ["whisper", "whisper-rs/cuda"]
 [dev-dependencies]
 http-body-util = "0.1"
 proptest = "1"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }

@@ -192,7 +192,6 @@ digits. Both users must confirm that the codes match.
 | 6 | PAIR_RESP | JSON `{"device_id","token"}` or `{"error"}` |
 | 7 | SAS_COMMIT | the commit above |
 | 8 | SAS_REVEAL | the nonce |
-| 16 | VAULT | stream id 0; opaque Vault message (plexar-vault SPEC 9.7), at most 65 514 bytes. Accepted only from a peer whose code this user confirmed; on Windows Studio hands it to the Vault app over `\\.\pipe\plexar-vault-studio` (current user only), dropped when Vault is not connected |
 
 A stream is a raw byte pipe carrying ordinary HTTP/1.1, so a `/remote/v1` request, the
 session WebSocket upgrade and a multipart upload each ride one stream unchanged; the target
