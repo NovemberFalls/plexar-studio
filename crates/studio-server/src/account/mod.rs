@@ -21,6 +21,7 @@ mod routes;
 #[cfg(test)]
 mod tests;
 pub mod tunnel;
+pub mod vault_pipe;
 
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;

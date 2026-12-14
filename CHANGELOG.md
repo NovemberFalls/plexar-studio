@@ -36,6 +36,9 @@ other. The relay that carries the connection cannot read it.
   no separate switch or Save step for the account.
 
 ### Fixed
+- **Vault phone pairing had no way through Studio.** Studio now carries Vault's messages
+  between a phone you connected and confirmed and the Vault app on this PC, over a local
+  channel only you can open. Vault still checks every message itself.
 - **Uninstall with "Delete app data" now really starts you fresh.** It also removes
   `~/.plexar-studio-rust` (account, sessions, settings, logs), not only the webview folders.
   Updates never touch it.

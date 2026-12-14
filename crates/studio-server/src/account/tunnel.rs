@@ -37,6 +37,7 @@ use tokio::task::AbortHandle;
 
 use super::channel::{self, Handshake};
 use super::keys::TunnelRec;
+use super::vault_pipe::{self, VaultPipe};
 use super::{Account, PairHook, Peer};
 use crate::remote::gateway::{self, RemoteGateway};
 use crate::remote::peers::PeerService;
@@ -104,6 +105,7 @@ pub struct Tunnel {
     chans: Mutex<HashMap<String, Chan>>,
     listeners: Mutex<HashMap<String, AbortHandle>>,
     serve_tx: mpsc::UnboundedSender<DuplexStream>,
+    vault: Arc<VaultPipe>,
     me: Weak<Tunnel>,
 }
 
@@ -193,6 +195,7 @@ impl Tunnel {
             chans: Mutex::default(),
             listeners: Mutex::default(),
             serve_tx,
+            vault: VaultPipe::start(me.clone()),
             me: me.clone(),
         });
         account.set_hook(t.clone());
@@ -378,6 +381,8 @@ impl Tunnel {
                     s.credit.close();
                 }
             }
+            // Only from a peer whose code this user confirmed (SPEC 9.7: confirmed channels).
+            vault_pipe::VAULT if sid == 0 && self.rec(peer).confirmed => self.vault.deliver(peer, body),
             SAS_COMMIT => self.on_sas_commit(peer, body),
             SAS_REVEAL => self.on_sas_reveal(peer, body),
             PAIR_REQ => {
@@ -394,6 +399,18 @@ impl Tunnel {
             }
             _ => {}
         }
+    }
+
+    /// Pipe -> channel: one Vault frame to a confirmed peer; dropped otherwise.
+    pub(super) fn vault_out(self: Arc<Self>, peer: String, body: Vec<u8>) {
+        if body.len() > vault_pipe::MAX_BODY || !self.rec(&peer).confirmed {
+            return;
+        }
+        tokio::spawn(async move {
+            if self.ensure_channel(&peer).await {
+                self.send(&peer, &frame(vault_pipe::VAULT, 0, &body));
+            }
+        });
     }
 
     // ---- short code (finding 2) ----
@@ -781,6 +798,23 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(rig.desktop.gw.devices.list_devices().len(), 1);
         assert_eq!(rig.laptop.gw.devices.list_devices().len(), 1);
+    }
+
+    /// Vault frames cross a confirmed channel to the other side's pipe client, peer id attached.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn vault_frames_reach_the_pipe_only_over_a_confirmed_channel() {
+        let rig = connected().await;
+        let mut rx = rig.desktop.tun.vault.attach_test_client();
+        rig.laptop.tun.clone().vault_out(rig.desktop.id.clone(), b"{\"t\":\"x\"}".to_vec());
+        let f = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+        assert_eq!(vault_pipe::decode(&f[4..]), Some((rig.laptop.id.to_ascii_lowercase(), b"{\"t\":\"x\"}".to_vec())));
+
+        let rig = accepted().await; // channel possible, codes not confirmed
+        let mut rx = rig.desktop.tun.vault.attach_test_client();
+        rig.desktop.tun.on_plain(&rig.laptop.id, &frame(vault_pipe::VAULT, 0, b"{}"));
+        rig.laptop.tun.clone().vault_out(rig.desktop.id.clone(), b"{}".to_vec());
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(rx.try_recv().is_err(), "an unconfirmed peer reaches nothing");
     }
 
     #[tokio::test(flavor = "multi_thread")]
