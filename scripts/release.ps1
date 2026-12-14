@@ -1,9 +1,9 @@
 # SIGNED release build of Plexar Studio (NSIS + updater signature + latest.json).
 # It builds and verifies only: it NEVER creates tags or GitHub releases and never pushes.
 #
-# Caller sets the signing key password in the environment first (never in this file):
-#   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<password>"
-# The private key is read from the key FILE below.
+# Signing happens OUTSIDE this script: the build is unsigned, and the Vault action
+# "sign-studio-update" (phone-approved) signs the staged updater zip with the key in
+# C:\Code\.tauri\plexar-studio-updater.key. No password ever enters this script or the build.
 #
 # Order: frontend -> release sidecar + CLI (sidecar embeds frontend/dist) -> copy externalBin
 # sidecars into app/binaries -> tauri build --bundles nsis (signed, v1Compatible) -> copy setup
@@ -23,7 +23,8 @@ param([switch]$DryRun, [string]$NotesFile, [switch]$NoDictation, [switch]$CpuDic
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $triple = "x86_64-pc-windows-msvc"
-$keyFile = "C:/Code/.tauri/claude-cockpit.key"
+$stageZip = "C:/ProgramData/PlexarRelease/to-sign/Plexar-Studio-setup.nsis.zip"
+$pvault = if ($env:PVAULT) { $env:PVAULT } elseif (Get-Command pvault -ErrorAction SilentlyContinue) { "pvault" } else { "C:/Program Files/PlexarVault/pvault.exe" }
 $conf = Get-Content "$root/app/tauri.conf.json" -Raw | ConvertFrom-Json
 $version = $conf.version
 $product = $conf.productName
@@ -37,14 +38,14 @@ Write-Host "Plan:"
 Write-Host "  1. frontend: npm run build"
 Write-Host "  2. cargo build --release -p studio-server -p studio-cli (whisper + CUDA, or it stops)"
 Write-Host "  3. copy plexar-studio-rust-server / plexar-studio-cli -> app/binaries/*-$triple.exe"
-Write-Host "  4. tauri build --bundles nsis, signed with key file $keyFile$(if ($DryRun) { '  [SKIPPED: dry run]' })"
+Write-Host "  4. tauri build --bundles nsis, unsigned, then zip -> $stageZip -> '$pvault action run sign-studio-update'$(if ($DryRun) { '  [SKIPPED: dry run]' })"
 Write-Host "  5. copy $setupName, $zipName + .sig -> $releaseDir"
 Write-Host "  6. latest.json (url $url) via scripts/create_updater_manifest.py"
 Write-Host "  7. verify via scripts/verify_updater_signature.py against app/tauri.conf.json pubkey"
 Write-Host "  No tag, no GitHub release, no push."
 
 # Preconditions, checked in both modes.
-if (-not (Test-Path $keyFile)) { throw "signing key file not found: $keyFile" }
+if (-not $DryRun -and -not (Get-Command $pvault -ErrorAction SilentlyContinue)) { throw "Vault CLI not found: $pvault (set `$env:PVAULT to its path)" }
 if (-not $conf.plugins.updater.pubkey) { throw "tauri.conf.json has no updater pubkey" }
 if ($conf.bundle.createUpdaterArtifacts -ne "v1Compatible") { Write-Host "REFUSED: tauri.conf.json bundle.createUpdaterArtifacts must be v1Compatible"; exit 1 }
 
@@ -74,9 +75,6 @@ if ($distinct.Count -ne 1 -or -not $distinct[0]) {
     Write-Host "REFUSED: versions disagree:"; $versions.GetEnumerator() | ForEach-Object { Write-Host "  $($_.Key) = $($_.Value)" }; exit 1
 }
 Write-Host "Checks: clean tracked tree; all five versions = $version"
-if (-not $DryRun -and -not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
-    throw "set `$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD before a real release build"
-}
 
 # 1. Frontend
 Push-Location "$root/frontend"; npm run build; $rc = $LASTEXITCODE; Pop-Location
@@ -208,35 +206,55 @@ if ($DryRun) {
     exit 0
 }
 
-# 4. Signed Tauri build. Key from the FILE; password only from the caller's environment.
-# try/finally: the key and its password leave the environment however the build ends.
+# 4. UNSIGNED Tauri build. Nothing secret is in this process: any key left in the
+# environment is removed, and the updater zip is made below instead of by tauri.
 $rc = 1
+Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 try {
-    $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw).Trim()
     Push-Location "$root/app"
     try {
         # A FILE: PowerShell mangles the quotes of inline JSON on its way to a native exe.
         $resources = @{ "binaries/transcribe/" = "transcribe/" }
         if ($gpuDll) { $resources["binaries/cudart64_12.dll"] = "cudart64_12.dll" }
         $gpuConf = Join-Path ([System.IO.Path]::GetTempPath()) "plexar-release-gpu.json"
-        [System.IO.File]::WriteAllText($gpuConf, (@{ bundle = @{ resources = $resources } } | ConvertTo-Json -Depth 5 -Compress))
+        [System.IO.File]::WriteAllText($gpuConf, (@{ bundle = @{ resources = $resources; createUpdaterArtifacts = $false } } | ConvertTo-Json -Depth 5 -Compress))
         $extra = @("--config", $gpuConf)
         & "$root/frontend/node_modules/.bin/tauri.cmd" build --bundles nsis @extra; $rc = $LASTEXITCODE
     } finally {
         Pop-Location
     }
-} finally {
-    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
-    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
-}
+} finally {}
 if ($rc) { throw "tauri build failed" }
 
 # 5. Collect artifacts
 $setup = "$bundleDir/$setupName"
 if (-not (Test-Path $setup)) { throw "expected installer missing: $setup" }
+# The v1Compatible updater archive is a zip holding the setup exe at its root.
 $zip = "$bundleDir/$zipName"
-if (-not (Test-Path $zip)) { throw "expected updater archive missing: $zip (is createUpdaterArtifacts v1Compatible?)" }
-if (-not (Test-Path "$zip.sig")) { throw "expected signature missing: $zip.sig (was the key loaded?)" }
+Remove-Item $zip, "$zip.sig" -ErrorAction SilentlyContinue
+Compress-Archive -Path $setup -DestinationPath $zip -Force
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+
+# 4b. Vault signs the staged copy (phone approval). The signature is then verified (step 7)
+# against OUR zip, so a staged file swapped before signing fails the release.
+New-Item -ItemType Directory -Force (Split-Path $stageZip) | Out-Null
+Copy-Item $zip $stageZip -Force
+$sigOut = Join-Path ([IO.Path]::GetTempPath()) "plexar-release-sig-$version"
+Remove-Item $sigOut -Recurse -ErrorAction SilentlyContinue; New-Item -ItemType Directory $sigOut | Out-Null
+Write-Host ""
+Write-Host "Updater zip SHA-256: $hash"
+Write-Host "Approve 'sign-studio-update' only if you started this release."
+Write-Host "The phone shows the hash Vault computed on its own copy; it must equal the line above."
+$out = & $pvault action run sign-studio-update --out-dir $sigOut 2>&1 | ForEach-Object { "$_" }
+$rc = $LASTEXITCODE
+$out | ForEach-Object { Write-Host "  vault: $_" }
+if ($rc) { throw "Vault signing failed or was denied" }
+# Vault hashed its own private copy: it must be the zip we built, byte for byte.
+$vaultHash = ($out | Select-String -Pattern 'input sha256 ([0-9a-fA-F]{64})' | Select-Object -First 1).Matches.Groups[1].Value
+if (-not $vaultHash -or $vaultHash.ToLower() -ne $hash) { throw "Vault signed a different file (vault sha256 '$vaultHash', built $hash): do not publish" }
+$sig = Join-Path $sigOut "Plexar-Studio-setup.nsis.zip.sig"
+if (-not (Test-Path $sig)) { throw "Vault signed nothing: $sig missing" }
+Copy-Item $sig "$zip.sig" -Force
 New-Item -ItemType Directory -Force $releaseDir | Out-Null
 Copy-Item $setup "$releaseDir/$setupName" -Force
 Copy-Item $zip "$releaseDir/$zipName" -Force
