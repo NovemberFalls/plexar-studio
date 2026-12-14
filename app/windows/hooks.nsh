@@ -23,3 +23,14 @@
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro PLEXAR_STOP_INSTALLED_PROCESSES
 !macroend
+
+; The stock "Delete app data" box only clears the webview folders under
+; com.claude-cockpit.app; the sidecar keeps its state in ~/.plexar-studio-rust
+; (app_paths.rs), so a "clean" reinstall still saw the old account and sessions.
+; Same opt-in as the stock box, and never on an update.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    RmDir /r "$PROFILE\.plexar-studio-rust"
+  ${EndIf}
+!macroend
