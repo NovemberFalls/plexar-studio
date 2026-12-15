@@ -114,6 +114,25 @@ have one size. The pane you are using sets it. On the other computer the same se
 at that size with a small **Sized for another screen. Click to fit here.** chip; click or
 type there to take the size back. Both computers need version 2.2.1 or later (3.0.0 or later for the Rust app) for this.
 
+## Pending prompts
+
+When a session waits on you (a permission, a question, a plan to accept), Studio reads the prompt
+off the terminal screen and a paired device can show and answer it.
+
+- `GET /remote/v1/sessions` (each entry) and `GET /remote/v1/sessions/{id}/messages` carry
+  `pending`: `null`, or `{"id", "kind": "permission"|"question"|"plan", "tool": string|null,
+  "detail": string|null, "question": string, "options": [{"key": "1", "label": "Yes"}, ...],
+  "allow_text": bool, "text_key": string|null}`. `id` changes when the prompt changes, not when
+  the highlighted option moves.
+- The session stream sends `{"type": "pending", "pending": <same or null>}` whenever it changes.
+- `POST /remote/v1/sessions/{id}/answer` with `{"pending_id", "choice"?: key, "text"?: string,
+  "request_id"?: string}`. `choice` picks an option; `text` alone picks the typed-reply option
+  (`text_key`) and submits the text. `409` when `pending_id` is no longer the waiting prompt,
+  `400` for an unknown choice, and a repeated `request_id` is answered `{"duplicate": true}`.
+
+The prompt is read from the screen, so a CLI that redraws its prompt differently may show no
+`pending` until Studio learns the new layout; the terminal itself always works.
+
 ## What a paired device can do
 
 See your sessions, start and end them, read their output and type into them. It cannot

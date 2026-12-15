@@ -5,6 +5,7 @@ pub mod agents;
 pub mod api_guard;
 pub mod app_paths;
 pub mod importer;
+pub mod pending;
 pub mod injection;
 pub mod instance_guard;
 pub mod jsonl_discovery;

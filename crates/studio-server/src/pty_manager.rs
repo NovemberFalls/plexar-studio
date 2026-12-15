@@ -110,6 +110,8 @@ pub struct TerminalSession {
     pub meta: Mutex<SessionMeta>,
     pub tracker: Mutex<SessionStateTracker>,
     pub history: Mutex<TerminalHistory>,
+    /// The rendered screen, for reading a waiting prompt (`crate::pending`).
+    pub screen: Mutex<vt100::Parser>,
     /// Bumped on every history append, size change and death. Subscribe for wake-ups.
     pub changed: watch::Sender<u64>,
     /// "Latest connection wins" generation for /ws/terminal.
@@ -118,6 +120,10 @@ pub struct TerminalSession {
     pub write_lock: tokio::sync::Mutex<()>,
     pub output_queue: Mutex<VecDeque<String>>,
     pub output_notify: Notify,
+}
+
+fn nz(n: u16) -> std::num::NonZeroU16 {
+    std::num::NonZeroU16::new(n.max(1)).unwrap_or(std::num::NonZeroU16::MIN)
 }
 
 impl TerminalSession {
@@ -141,6 +147,7 @@ impl TerminalSession {
             meta: Mutex::new(SessionMeta { name_source: "studio".into(), cols: 120, rows: 30, ..Default::default() }),
             tracker: Mutex::new(SessionStateTracker::new()),
             history: Mutex::new(TerminalHistory::default()),
+            screen: Mutex::new(vt100::Parser::new(nz(30), nz(120), 0)),
             changed: watch::channel(0).0,
             active_consumer: AtomicU64::new(0),
             write_lock: tokio::sync::Mutex::new(()),
@@ -179,6 +186,19 @@ impl TerminalSession {
 
     pub fn activity_state(&self) -> &'static str {
         lock(&self.tracker).state
+    }
+
+    /// The prompt this session waits on, if the screen shows one (REMOTE.md "Pending prompts").
+    pub fn pending(&self) -> Option<serde_json::Value> {
+        if lock(&self.tracker).tick() != "waiting" {
+            return None;
+        }
+        let rows: Vec<String> = {
+            let sc = lock(&self.screen);
+            let cols = sc.screen().size().1;
+            sc.screen().rows(0, cols.get()).collect()
+        };
+        crate::pending::parse(&rows)
     }
 
     pub fn last_user_input(&self) -> Option<Instant> {
@@ -241,6 +261,14 @@ impl TerminalSession {
             t.effort.clone()
         };
         lock(&self.history).append(data);
+        {
+            let (cols, rows) = self.dims();
+            let mut sc = lock(&self.screen);
+            if sc.screen().size() != (nz(rows), nz(cols)) {
+                sc.set_size(nz(rows), nz(cols));
+            }
+            sc.process(data.as_bytes());
+        }
         {
             let mut m = lock(&self.meta);
             m.last_output = Some(Instant::now());

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- The phone shows a prompt a session is waiting on (permission, question, plan) and answers it,
+  and a tap on a prompt that has already changed is refused instead of answering the next one.
+
 ## [3.1.0] - 2026-12-13
 
 Reach your own computers from anywhere by signing in with Google or GitHub. No tunnel, no

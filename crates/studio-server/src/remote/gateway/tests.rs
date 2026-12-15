@@ -488,7 +488,7 @@ async fn a_broken_device_store_still_answers_200() {
 // ------------------------------------------------------------------ sessions
 
 #[tokio::test]
-async fn sessions_carry_fourteen_fields_in_order_and_derive_the_rest() {
+async fn sessions_carry_fifteen_fields_in_order_and_derive_the_rest() {
     let dir_repo = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir_repo.path().join(".git")).unwrap();
     std::fs::write(dir_repo.path().join(".git").join("HEAD"), "ref: refs/heads/feature/x\n").unwrap();
@@ -504,7 +504,7 @@ async fn sessions_carry_fourteen_fields_in_order_and_derive_the_rest() {
     assert_eq!(list.len(), 2);
     for v in list {
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, SESSION_FIELDS, "exactly the 14 fields, in order");
+        assert_eq!(keys, SESSION_FIELDS, "exactly the 15 fields, in order");
         assert_eq!(v["origin"], "desktop");
         assert_eq!(v["updated_at"], v["created_at"], "no transcript: created_at is the honest answer");
         assert!(v["preview"].is_null());
@@ -1441,4 +1441,25 @@ fn registry_close_device_only_touches_that_device() {
 fn qr_payload_is_python_json_dumps_shaped() {
     assert_eq!(qr_payload("http://h:1", "ABCD-EFGH", false), r#"{"v": 1, "url": "http://h:1", "code": "ABCD-EFGH"}"#);
     assert_eq!(qr_payload("u", "c", true), r#"{"v": 1, "url": "u", "code": "c", "access": true}"#);
+}
+
+// ------------------------------------------------------------------ pending prompts
+
+#[tokio::test]
+async fn a_waiting_prompt_is_listed_and_a_stale_answer_is_refused() {
+    let r = rig();
+    let s = r.add_session("p1", "claude-code", "");
+    s.on_output("Bash command\r\n\r\n  rm -rf build\r\n\r\nDo you want to proceed?\r\n\u{276f} 1. Yes\r\n  2. No, and tell Claude what to do differently (esc)\r\n");
+    lock(&s.tracker).last_output_time -= Duration::from_secs(2);
+    let (_, list) = r.call("GET", "/remote/v1/sessions", None).await;
+    let p = list["sessions"][0]["pending"].clone();
+    assert_eq!((p["kind"].clone(), p["tool"].clone(), p["text_key"].clone()), (json!("permission"), json!("Bash command"), json!("2")), "{p}");
+    let (st, _) = r.call("POST", "/remote/v1/sessions/p1/answer", Some(json!({"pending_id": "stale", "choice": "1"}))).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    let (st, _) = r.call("POST", "/remote/v1/sessions/p1/answer", Some(json!({"pending_id": p["id"], "choice": "9"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "not an option");
+    let (st, b) = r.call("POST", "/remote/v1/sessions/p1/answer", Some(json!({"pending_id": p["id"], "choice": "1", "request_id": "r1"}))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (_, b) = r.call("POST", "/remote/v1/sessions/p1/answer", Some(json!({"pending_id": p["id"], "choice": "1", "request_id": "r1"}))).await;
+    assert_eq!(b["duplicate"], true);
 }

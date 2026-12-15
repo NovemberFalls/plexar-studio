@@ -54,8 +54,8 @@ const LOG: &str = "studio.remote";
 pub const PROTOCOL_VERSION: u64 = 1;
 
 /// The only session fields a phone is given. No jsonl_path, no cost, no tokens.
-pub const SESSION_FIELDS: [&str; 14] =
-    ["id", "name", "harness", "model", "working_dir", "alive", "activity_state", "created_at", "updated_at", "preview", "branch", "effort", "parent_id", "origin"];
+pub const SESSION_FIELDS: [&str; 15] =
+    ["id", "name", "harness", "model", "working_dir", "alive", "activity_state", "created_at", "updated_at", "preview", "branch", "effort", "parent_id", "origin", "pending"];
 
 /// Per-row fields of a folder listing. `entry_count`, `dirty` and `skipped` are
 /// the desktop picker's affordances and are deliberately dropped.
@@ -373,6 +373,7 @@ impl RemoteGateway {
                 "branch" => branch.clone(),
                 "effort" => self.session_effort(entry),
                 "origin" => json!(origin),
+                "pending" => entry.get("id").and_then(Value::as_str).and_then(|id| self.terminals.get_terminal(id)).and_then(|t| t.pending()).unwrap_or(Value::Null),
                 k => entry.get(k).cloned().unwrap_or(Value::Null),
             };
             out.insert(key.to_string(), v);
@@ -530,6 +531,7 @@ pub fn phone_router(gw: Arc<RemoteGateway>) -> Router {
         .route("/remote/v1/sessions/{terminal_id}", delete(close_session))
         .route("/remote/v1/sessions/{terminal_id}/input", post(send_input))
         .route("/remote/v1/sessions/{terminal_id}/interrupt", post(interrupt))
+        .route("/remote/v1/sessions/{terminal_id}/answer", post(answer))
         .route("/remote/v1/subagents", get(list_subagents))
         .route("/remote/v1/sessions/{terminal_id}/subagents/{agent_id}", get(subagent_report))
         .route("/remote/v1/sessions/{terminal_id}/resize", post(resize))
@@ -812,6 +814,55 @@ async fn send_input(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): Url
         Some(v) => truthy(v),
     };
     let accepted = if submit { paste_and_submit(&gw.terminals, &terminal_id, text).await } else { gw.terminals.write_pty_async(&terminal_id, text).await };
+    Json(json!({"accepted": accepted, "duplicate": false})).into_response()
+}
+
+/// Answer the session's waiting prompt (REMOTE.md "Pending prompts"). 409 when
+/// `pending_id` is no longer what the screen shows, so a stale tap answers nothing.
+async fn answer(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): UrlPath<String>, body: Bytes) -> Response {
+    let device = authed!(gw, headers);
+    let Some(session) = gw.terminals.get_terminal(&terminal_id) else { return error(404, "unknown session") };
+    let b = read_json(&body);
+    let Some(pid) = b.get("pending_id").and_then(Value::as_str) else { return error(400, "pending_id must be a string") };
+    let choice = b.get("choice").and_then(Value::as_str);
+    let text = b.get("text").and_then(Value::as_str).filter(|t| !t.is_empty());
+    if choice.is_none() && text.is_none() {
+        return error(400, "give choice or text");
+    }
+    if let Some(Value::String(rid)) = b.get("request_id") {
+        if !rid.is_empty() && !gw.remember_request(&device.id, rid) {
+            return Json(json!({"accepted": true, "duplicate": true})).into_response();
+        }
+    }
+    let s2 = session.clone();
+    let Ok(current) = tokio::task::spawn_blocking(move || {
+        lock(&s2.tracker).tick();
+        s2.pending()
+    })
+    .await
+    else {
+        return error(500, "pending check failed");
+    };
+    let Some(p) = current.filter(|p| p["id"] == pid) else { return error(409, "that prompt is no longer waiting") };
+    let key = match (choice, text) {
+        (Some(c), _) => {
+            if !p["options"].as_array().into_iter().flatten().any(|o| o["key"] == c) {
+                return error(400, "choice is not one of the options");
+            }
+            c.to_string()
+        }
+        (None, Some(_)) => match p["text_key"].as_str() {
+            Some(k) => k.to_string(),
+            None => return error(400, "this prompt takes no typed reply"),
+        },
+        (None, None) => unreachable!(),
+    };
+    let mut accepted = gw.terminals.write_pty_async(&terminal_id, &key).await;
+    if let (true, Some(t)) = (accepted, text) {
+        // The CLI swaps the menu for a text field after the key; give it a beat.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        accepted = paste_and_submit(&gw.terminals, &terminal_id, t).await;
+    }
     Json(json!({"accepted": accepted, "duplicate": false})).into_response()
 }
 
@@ -1186,7 +1237,7 @@ async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
         page = mapped;
         complete = done;
     }
-    let mut body = json!({"messages": page, "harness": harness, "activity_state": activity_state, "complete": complete});
+    let mut body = json!({"messages": page, "harness": harness, "activity_state": activity_state, "complete": complete, "pending": session.pending()});
     if cursor_reset {
         body["cursor_reset"] = json!(true);
     }
@@ -1390,6 +1441,7 @@ async fn run_stream(gw: Arc<RemoteGateway>, socket: WebSocket, session: Arc<Term
     // The dims this socket last told the phone about.
     let mut last_dims: Option<(u16, u16)> = None;
     let mut closing_code: Option<u16> = None;
+    let mut last_pending: Option<Value> = None;
     'outer: loop {
         // Marked seen BEFORE the snapshot: an append racing the sends below
         // re-arms the watch and is picked up next iteration (no lost wakeup).
@@ -1424,6 +1476,13 @@ async fn run_stream(gw: Arc<RemoteGateway>, socket: WebSocket, session: Arc<Term
             if sink.send(frame(json!({"type": "resize", "cols": dims.0, "rows": dims.1}))).await.is_err() {
                 break;
             }
+        }
+        let pending = session.pending().unwrap_or(Value::Null);
+        if last_pending.as_ref() != Some(&pending) {
+            if (last_pending.is_some() || !pending.is_null()) && sink.send(frame(json!({"type": "pending", "pending": pending}))).await.is_err() {
+                break;
+            }
+            last_pending = Some(pending);
         }
         tokio::select! {
             // The 0.5 s timeout is a liveness re-check for the branch above ONLY.
