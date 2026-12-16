@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The phone shows a prompt a session is waiting on (permission, question, plan) and answers it,
   and a tap on a prompt that has already changed is refused instead of answering the next one.
 
+### Fixed
+- A session resumed inside another pane no longer shows up under the pane that had it before:
+  Studio follows Claude Code's own record of which conversation each process is on.
+
 ## [3.1.0] - 2026-12-13
 
 Reach your own computers from anywhere by signing in with Google or GitHub. No tunnel, no

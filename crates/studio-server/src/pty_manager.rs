@@ -126,6 +126,16 @@ fn nz(n: u16) -> std::num::NonZeroU16 {
     std::num::NonZeroU16::new(n.max(1)).unwrap_or(std::num::NonZeroU16::MIN)
 }
 
+/// The conversation id Claude Code records for its process `pid`, if any.
+pub(crate) fn live_claude_session(home: &Path, pid: u32) -> Option<String> {
+    let raw = std::fs::read_to_string(home.join(".claude").join("sessions").join(format!("{pid}.json"))).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    if v.get("pid").and_then(serde_json::Value::as_u64) != Some(pid as u64) {
+        return None;
+    }
+    v.get("sessionId").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty() && !s.contains(['/', '\\', '.'])).map(str::to_string)
+}
+
 impl TerminalSession {
     /// A session record with no process behind it (tests, and the shape spawn fills).
     pub fn bare(id: &str, harness: &str, working_dir: &str) -> TerminalSession {
@@ -826,6 +836,25 @@ impl PtyManager {
             return None;
         }
         let dir = claude_projects_dir(&self.home, &session.working_dir);
+        // Strategy 0: Claude Code's own record of which conversation its process
+        // is on (~/.claude/sessions/<pid>.json), which follows an in-terminal /resume.
+        if let Some(live) = session.pty.as_ref().and_then(|p| p.pid()).and_then(|pid| live_claude_session(&self.home, pid)) {
+            let path = dir.join(format!("{live}.jsonl"));
+            if path.is_file() {
+                let mut m = lock(&session.meta);
+                m.jsonl_ids_held.insert(live.clone());
+                m.claude_session_id = Some(live);
+                return Some(path);
+            }
+        }
+        // A conversation another pane's live process is on is never this pane's,
+        // even if this pane held it before its own Claude exited.
+        if let Some(held) = lock(&session.meta).claude_session_id.clone() {
+            let taken = self.others(session).iter().any(|o| o.pty.as_ref().and_then(|p| p.pid()).and_then(|pid| live_claude_session(&self.home, pid)).as_deref() == Some(held.as_str()));
+            if taken {
+                return None;
+            }
+        }
         let (sid, resume_at, last_output, pre) = {
             let mut m = lock(&session.meta);
             if let Some(id) = m.claude_session_id.clone() {
@@ -1547,5 +1576,24 @@ mod tests {
         lock(&s.meta).cli_title_checked = None;
         assert_eq!(m.refresh_cli_title(&s).as_deref(), Some("Renamed"));
         assert_eq!(lock(&s.meta).name_source, "cli");
+    }
+}
+
+#[cfg(test)]
+mod live_session_tests {
+    use super::live_claude_session;
+
+    #[test]
+    fn reads_claude_pid_record_and_rejects_mismatch_or_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let d = home.path().join(".claude").join("sessions");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("42.json"), r#"{"pid":42,"sessionId":"31e5184a-c94f"}"#).unwrap();
+        std::fs::write(d.join("43.json"), r#"{"pid":99,"sessionId":"x"}"#).unwrap();
+        std::fs::write(d.join("44.json"), r#"{"pid":44,"sessionId":"..\\evil"}"#).unwrap();
+        assert_eq!(live_claude_session(home.path(), 42).as_deref(), Some("31e5184a-c94f"));
+        assert_eq!(live_claude_session(home.path(), 43), None, "pid in file must match");
+        assert_eq!(live_claude_session(home.path(), 44), None, "no path characters");
+        assert_eq!(live_claude_session(home.path(), 45), None);
     }
 }
