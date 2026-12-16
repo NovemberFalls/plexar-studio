@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.1.1] - 2026-12-16
 
 ### Added
 - The phone shows a prompt a session is waiting on (permission, question, plan) and answers it,
@@ -524,7 +524,7 @@ A live audit ran against the running instance and its real 94MB store (150,879 u
 - **Renamed: Claude Cockpit → Plexar Studio**, including the repository (`claude-cockpit` → `plexar-studio`) and the Plexar mark across every icon slot.
 - Repository slimmed for publication: internal planning, QA and architecture-rationale documents are no longer tracked.
 
-## [Unreleased]
+## [3.1.1] - 2026-12-16
 
 ### Removed
 - **Chat, entirely.** The embedded Chat destination is gone: `components/chat/` (14 components), `chat_runner.py`, `chat_store.py`, `chat_boundary.py`, `chat_boundary_check.py`, every `/api/chat/*` route, the `chat` rail destination, the `chat.{root, root_choice}` settings keys, and 28 test modules. This is a removal, not a deprecation — no flag and no stub. Chat ran the same `claude` CLI that Studio's terminals run, with a read-only tool set, so it was a strictly weaker version of the surface next to it; the interaction belongs to `plexar-chat`, a separate product with a separate trust model.
