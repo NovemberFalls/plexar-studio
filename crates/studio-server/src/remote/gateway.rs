@@ -325,8 +325,8 @@ impl RemoteGateway {
         v
     }
 
-    fn session_updated_at(entry: &Value) -> Value {
-        if let Some(path) = entry.get("jsonl_path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+    fn session_updated_at(entry: &Value, live: Option<&str>) -> Value {
+        if let Some(path) = live.or_else(|| entry.get("jsonl_path").and_then(Value::as_str)).filter(|p| !p.is_empty()) {
             if let Ok(m) = std::fs::metadata(path).and_then(|m| m.modified()) {
                 if let Ok(d) = m.duration_since(std::time::UNIX_EPOCH) {
                     return json!(iso_from_epoch(d.as_secs_f64()));
@@ -351,9 +351,16 @@ impl RemoteGateway {
 
     /// The 14-field phone view of a desktop record. BLOCKING.
     pub fn session_view(&self, entry: &Value) -> Value {
-        let preview = entry
-            .get("jsonl_path")
+        // The pane's LIVE conversation (follows /resume, restart, fork); else the stored path.
+        let live = entry
+            .get("id")
             .and_then(Value::as_str)
+            .and_then(|id| self.terminals.get_terminal(id))
+            .and_then(|t| self.terminals.get_jsonl_path(&t))
+            .map(|p| p.to_string_lossy().into_owned());
+        let preview = live
+            .as_deref()
+            .or_else(|| entry.get("jsonl_path").and_then(Value::as_str))
             .filter(|p| !p.is_empty())
             .and_then(|p| self.hooks.latest_preview.as_ref().and_then(|f| f(p)))
             .unwrap_or(Value::Null);
@@ -368,7 +375,7 @@ impl RemoteGateway {
         let mut out = Map::new();
         for key in SESSION_FIELDS {
             let v = match key {
-                "updated_at" => Self::session_updated_at(entry),
+                "updated_at" => Self::session_updated_at(entry, live.as_deref()),
                 "preview" => preview.clone(),
                 "branch" => branch.clone(),
                 "effort" => self.session_effort(entry),
