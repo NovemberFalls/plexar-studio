@@ -1463,3 +1463,16 @@ async fn a_waiting_prompt_is_listed_and_a_stale_answer_is_refused() {
     let (_, b) = r.call("POST", "/remote/v1/sessions/p1/answer", Some(json!({"pending_id": p["id"], "choice": "1", "request_id": "r1"}))).await;
     assert_eq!(b["duplicate"], true);
 }
+
+#[tokio::test]
+async fn fork_of_unknown_is_404_and_a_pane_without_a_conversation_is_409() {
+    let r = rig();
+    let (st, _) = r.call("POST", "/remote/v1/sessions", Some(json!({"fork_of": "nope"}))).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    r.add_session("sh1", "shell", "");
+    let (st, b) = r.call("POST", "/remote/v1/sessions", Some(json!({"fork_of": "sh1"}))).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{b}");
+    r.add_session("c1", "claude-code", "");
+    let (st, _) = r.call("POST", "/remote/v1/sessions", Some(json!({"fork_of": "c1"}))).await;
+    assert_eq!(st, StatusCode::CONFLICT, "no transcript: nothing to fork");
+}

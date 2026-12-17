@@ -630,6 +630,11 @@ impl PtyManager {
         s.fast = req.fast;
         s.resumed_at_spawn = plan.resumed_at_spawn;
         s.session_id_assigned = plan.session_id_assigned;
+        if s.harness == "claude-code" {
+            if let Some(pid) = pty.pid() {
+                s.tracker.get_mut().unwrap_or_else(|p| p.into_inner()).claude_status_file = Some(self.home.join(".claude").join("sessions").join(format!("{pid}.json")));
+            }
+        }
         s.pty = Some(pty);
         {
             let m = s.meta.get_mut().unwrap_or_else(|p| p.into_inner());

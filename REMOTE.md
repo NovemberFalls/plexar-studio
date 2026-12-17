@@ -133,6 +133,13 @@ off the terminal screen and a paired device can show and answer it.
 The prompt is read from the screen, so a CLI that redraws its prompt differently may show no
 `pending` until Studio learns the new layout; the terminal itself always works.
 
+## Forking a session
+
+`POST /remote/v1/sessions` with `{"fork_of": "<session id>"}` starts a new session on that
+session's exact conversation (`claude --resume <its conversation> --fork-session`), in the same
+folder with the same model and permissions; the name defaults to `<name> (fork)`. `404` for an
+unknown id, `409` when there is nothing to fork (not a Claude session, or no conversation yet).
+
 ## What a paired device can do
 
 See your sessions, start and end them, read their output and type into them. It cannot

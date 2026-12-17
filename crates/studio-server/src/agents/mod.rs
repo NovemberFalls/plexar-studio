@@ -426,6 +426,8 @@ async fn spawn_via_manager(
         permission_mode: s_field(&b, "permissionMode", "default"),
         effort: s_field(&b, "effort", ""),
         fast: false,
+        fork_of: String::new(),
+        fork_session: false,
     };
     let m2 = mgr.clone();
     let spawned = tokio::task::spawn_blocking(move || m2.create_terminal(&req, 120, 30, Some(parent_id))).await;

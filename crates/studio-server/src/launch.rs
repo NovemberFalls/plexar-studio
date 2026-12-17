@@ -112,6 +112,10 @@ pub struct LaunchRequest {
     pub permission_mode: String,
     pub effort: String,
     pub fast: bool,
+    /// Terminal id whose live conversation the new session forks (`resolve_fork`).
+    pub fork_of: String,
+    /// `--fork-session` with `--resume`: a new conversation from that one.
+    pub fork_session: bool,
 }
 
 impl Default for LaunchRequest {
@@ -129,6 +133,8 @@ impl Default for LaunchRequest {
             permission_mode: "default".into(),
             effort: String::new(),
             fast: false,
+            fork_of: String::new(),
+            fork_session: false,
         }
     }
 }
@@ -487,6 +493,9 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
     } else if !req.resume_session_id.is_empty() {
         argv.push("--resume".into());
         argv.push(req.resume_session_id.clone());
+        if req.fork_session && harness == "claude-code" {
+            argv.push("--fork-session".into());
+        }
     } else if req.continue_last {
         argv.push("--continue".into());
     } else if harness == "claude-code" {
@@ -563,7 +572,8 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
     } else {
         model.to_string()
     };
-    let rid = (!req.resume_session_id.is_empty()).then(|| req.resume_session_id.clone());
+    // A fork gets a NEW conversation id; it is discovered from Claude's pid record.
+    let rid = (!req.resume_session_id.is_empty() && !req.fork_session).then(|| req.resume_session_id.clone());
     Ok(LaunchPlan {
         name,
         workdir,
@@ -728,6 +738,17 @@ mod tests {
         assert_eq!(e["PLEXAR_SESSION_ID"], "abcd1234");
         assert_eq!(e["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"], "1");
         assert_eq!(e["DISABLE_AUTOUPDATER"], "1");
+    }
+
+    #[test]
+    fn fork_resumes_with_fork_session_and_claims_no_id() {
+        let mut r = req("claude-code");
+        r.resume_session_id = "abcdef12-3456".into();
+        r.fork_session = true;
+        let p = build_plan(&r, &ctx()).unwrap();
+        let i = p.argv.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(&p.argv[i..i + 3], s(&["--resume", "abcdef12-3456", "--fork-session"]).as_slice());
+        assert_eq!(p.claude_session_id, None, "a fork's new id is discovered, never the source's");
     }
 
     #[test]

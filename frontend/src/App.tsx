@@ -151,6 +151,8 @@ interface CreateOptions {
   bypassPermissions?: boolean;
   continueSession?: boolean;
   resumeSessionId?: string | null;
+  /** Terminal id to fork: the server resumes that pane's exact conversation with --fork-session. */
+  forkOf?: string;
 }
 
 interface SavedLocation { path: string; name?: string; bypassPermissions?: boolean; [extra: string]: unknown }
@@ -1025,6 +1027,7 @@ export default function App() {
         ...(options.continueSession ? { continue: true } : {}),
         ...(options.bypassPermissions ? { bypassPermissions: true } : {}),
         ...(options.resumeSessionId ? { resume_session_id: options.resumeSessionId } : {}),
+        ...(options.forkOf ? { fork_of: options.forkOf } : {}),
       };
 
       const res = await fetch("/api/terminals", {
@@ -2068,7 +2071,7 @@ export default function App() {
     }
   }, []);
 
-  // Fork a session: create a new session in the same workdir with continue
+  // Fork a session: a new pane on that pane's exact conversation (server resolves it)
   const forkSession = useCallback((sessionId: string | number) => {
     const session = sessions.find((s) => s.id === sessionId);
     if (!session) return;
@@ -2076,7 +2079,9 @@ export default function App() {
       `${session.name} (fork)`,
       session.workdir,
       session.model,
-      { continueSession: true, bypassPermissions: session.bypassPermissions }
+      session.terminalId
+        ? { forkOf: String(session.terminalId), bypassPermissions: session.bypassPermissions }
+        : { continueSession: true, bypassPermissions: session.bypassPermissions }
     );
   }, [sessions, createSession]);
 

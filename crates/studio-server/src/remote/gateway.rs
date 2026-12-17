@@ -728,6 +728,23 @@ async fn create_session(State(gw): Gw, headers: HeaderMap, body: Bytes) -> Respo
         Some(Value::Bool(v)) => req.bypass_permissions = *v,
         Some(_) => return error(400, "bypass must be a boolean"),
     }
+    match b.get("fork_of") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(id)) => {
+            if gw.terminals.get_terminal(id).is_none() {
+                return error(404, "unknown session to fork");
+            }
+            req.fork_of = id.clone();
+            let (t, mut r) = (gw.terminals.clone(), req.clone());
+            match tokio::task::spawn_blocking(move || crate::terminal_routes::resolve_fork(&t, &mut r).map(|_| r)).await {
+                Ok(Ok(r)) => req = r,
+                Ok(Err(m)) => return error(409, &m),
+                Err(e) => return error(500, &e.to_string()),
+            }
+            req.fork_of.clear(); // resolved here; the spawn path must not resolve it again
+        }
+        Some(_) => return error(400, "fork_of must be a session id"),
+    }
     if let Some(spawn) = gw.hooks.spawn_session.clone() {
         let session = match spawn(req).await {
             Ok(s) => s,

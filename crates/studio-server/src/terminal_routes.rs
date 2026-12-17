@@ -149,9 +149,44 @@ pub fn launch_request_from_body(b: &Map<String, Value>) -> (LaunchRequest, u16, 
         permission_mode: str_field(b, "permissionMode", "default"),
         effort: str_field(b, "effort", ""),
         fast: truthy(b.get("fast")),
+        fork_of: str_field(b, "fork_of", ""),
+        fork_session: false,
     };
     let dim = |k: &str, d: u16| b.get(k).and_then(Value::as_u64).map(|n| n.clamp(1, u16::MAX as u64) as u16).unwrap_or(d);
     (req, dim("cols", 120), dim("rows", 30))
+}
+
+/// Fill a `fork_of` request from the source pane: its live conversation (exactly,
+/// not "latest in the folder"), workdir, model and permissions. Err is the refusal text.
+pub fn resolve_fork(mgr: &crate::pty_manager::PtyManager, req: &mut LaunchRequest) -> Result<(), String> {
+    if req.fork_of.is_empty() {
+        return Ok(());
+    }
+    let Some(src) = mgr.get_terminal(&req.fork_of) else { return Err("unknown session to fork".into()) };
+    if src.harness != "claude-code" {
+        return Err("nothing to fork: not a Claude session".into());
+    }
+    let Some(conv) = mgr.get_jsonl_path(&src).and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string())) else {
+        return Err("nothing to fork: the session has no conversation".into());
+    };
+    let (name, model) = {
+        let m = crate::m3_support::lock(&src.meta);
+        (m.name.clone(), m.model.clone())
+    };
+    if req.name.is_empty() {
+        req.name = format!("{name} (fork)");
+    }
+    req.workdir = src.working_dir.clone();
+    req.harness = "claude-code".into();
+    if !model.is_empty() {
+        req.model = model;
+    }
+    req.bypass_permissions = src.bypass_permissions;
+    req.permission_mode = src.permission_mode.clone();
+    req.resume_session_id = conv;
+    req.continue_last = false;
+    req.fork_session = true;
+    Ok(())
 }
 
 /// THE single spawn path (`server._create_terminal_from_body`), shared by
@@ -175,6 +210,18 @@ pub async fn spawn_session(
             return Err(SpawnFailure::Spend(payload));
         }
     }
+    let mut req = req;
+    let (m0, r0) = (mgr.clone(), req.clone());
+    req = match tokio::task::spawn_blocking(move || {
+        let mut r = r0;
+        resolve_fork(&m0, &mut r).map(|_| r)
+    })
+    .await
+    {
+        Ok(Ok(r)) => r,
+        Ok(Err(m)) => return Err(SpawnFailure::Refused(m)),
+        Err(e) => return Err(SpawnFailure::Failed(format!("Failed to spawn terminal: {e}"))),
+    };
     if let Some(m) = mgr.codex_local_refusal(&req).await {
         return Err(SpawnFailure::Refused(m));
     }

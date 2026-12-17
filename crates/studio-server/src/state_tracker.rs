@@ -71,6 +71,10 @@ pub struct SessionStateTracker {
     pub derived_context_percent: Option<i64>,
     pub effort: Option<String>,
     pub osc_title: Option<String>,
+    /// Claude Code's own record for this process (~/.claude/sessions/<pid>.json).
+    /// Its "idle" overrides a stale on-screen "busy" (a partial redraw can leave
+    /// "esc to interrupt" as the newest text long after the turn ended).
+    pub claude_status_file: Option<std::path::PathBuf>,
 }
 
 impl Default for SessionStateTracker {
@@ -95,6 +99,7 @@ impl SessionStateTracker {
             derived_context_percent: None,
             effort: None,
             osc_title: None,
+            claude_status_file: None,
         }
     }
 
@@ -160,6 +165,20 @@ impl SessionStateTracker {
     }
 
     pub fn tick_at(&mut self, now: Instant) -> &'static str {
+        let st = self.tick_screen(now);
+        if st == "busy" && self.claude_says_idle() {
+            self.state = "idle";
+        }
+        self.state
+    }
+
+    fn claude_says_idle(&self) -> bool {
+        let Some(f) = &self.claude_status_file else { return false };
+        let Ok(raw) = std::fs::read_to_string(f) else { return false };
+        serde_json::from_str::<serde_json::Value>(&raw).ok().and_then(|v| v.get("status").and_then(|s| s.as_str()).map(|s| s == "idle")).unwrap_or(false)
+    }
+
+    fn tick_screen(&mut self, now: Instant) -> &'static str {
         let elapsed = now.saturating_duration_since(self.last_output_time).as_secs_f64();
         if elapsed < 1.0 {
             return self.state;
@@ -260,6 +279,20 @@ mod tests {
         t.feed("thinking");
         assert_eq!(t.tick_at(later(&t, 5)), "busy");
         assert_eq!(t.tick_at(later(&t, 11)), "idle");
+    }
+
+    #[test]
+    fn claude_idle_record_beats_a_stale_busy_footer() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("7.json");
+        let mut t = SessionStateTracker::new();
+        t.feed("running Stop hooks 0/2\r\nbypass permissions on (shift+tab to cycle) \u{b7} esc to interrupt\r\n");
+        assert_eq!(t.tick_at(later(&t, 2)), "busy");
+        t.claude_status_file = Some(f.clone());
+        std::fs::write(&f, r#"{"status":"busy"}"#).unwrap();
+        assert_eq!(t.tick_at(later(&t, 2)), "busy");
+        std::fs::write(&f, r#"{"status":"idle"}"#).unwrap();
+        assert_eq!(t.tick_at(later(&t, 2)), "idle");
     }
 
     #[test]
