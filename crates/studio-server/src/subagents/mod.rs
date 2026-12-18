@@ -9,6 +9,9 @@
 //! ~/.claude/projects/<proj>/<session-id>/subagents/agent-<id>.jsonl
 //! ```
 //!
+//! `codex exec` runs a pane leads have no such directory; [`codex_exec`] finds
+//! them by process lineage and lists them in the same rows (`agent_type: "codex"`).
+//!
 //! OBSERVE ONLY: nothing here writes, removes or signals anything.
 //!
 //! WIRING: `subagents::router(mgr.clone())`. Remote v1 reuses
@@ -30,6 +33,8 @@ use std::time::SystemTime;
 
 use crate::agents::json_resp;
 use crate::pty_manager::PtyManager;
+
+mod codex_exec;
 
 pub const TAIL_BYTES: u64 = 64 * 1024;
 /// Windows a tail read grows through. Measured 2026-10-01: a trailing "attachment"
@@ -198,7 +203,8 @@ pub fn latest_text(jsonl_path: Option<&Path>, agent_id: &str) -> Option<String> 
     })
 }
 
-/// `{terminal_id: [rows]}` for every live Claude Code session that has any.
+/// `{terminal_id: [rows]}` for every live session that has any: a Claude Code
+/// session's own agents, then the `codex exec` runs any pane leads.
 /// BLOCKING (lists dirs, reads transcript tails): call from `spawn_blocking`.
 pub fn snapshot(mgr: &PtyManager) -> Value {
     let mut out = serde_json::Map::new();
@@ -212,6 +218,11 @@ pub fn snapshot(mgr: &PtyManager) -> Value {
             out.insert(s.id.clone(), Value::Array(rows));
         }
     }
+    for (pane, rows) in codex_exec::rows() {
+        if let Value::Array(a) = out.entry(pane).or_insert_with(|| json!([])) {
+            a.extend(rows);
+        }
+    }
     Value::Object(out)
 }
 
@@ -221,6 +232,9 @@ pub fn snapshot(mgr: &PtyManager) -> Value {
 /// the desktop route keeps its 200-with-null. BLOCKING.
 pub fn subagent_report(mgr: &PtyManager, terminal_id: &str, agent_id: &str, require_known: bool) -> Option<Value> {
     let session = mgr.get_terminal(terminal_id)?;
+    if let Some(run) = codex_exec::report(terminal_id, agent_id) {
+        return Some(run);
+    }
     let path = mgr.get_jsonl_path(&session);
     if require_known {
         if agent_id.is_empty() || !agent_id.chars().all(char::is_alphanumeric) {
@@ -236,6 +250,7 @@ pub fn subagent_report(mgr: &PtyManager, terminal_id: &str, agent_id: &str, requ
 }
 
 pub fn router(mgr: Arc<PtyManager>) -> Router {
+    codex_exec::start(mgr.clone());
     Router::new()
         .route("/api/subagents", get(list_route))
         .route("/api/terminals/{terminal_id}/subagents/{agent_id}", get(report_route))

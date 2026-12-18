@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Codex runs an orchestrator starts with `codex exec` now show under the session that leads
+  them, next to Claude's own agents: prompt, model, running/done, and the answer on click.
+  Read-only; also on the phone and on paired machines.
+
 ## [3.1.3] - 2026-12-17
 
 ### Fixed

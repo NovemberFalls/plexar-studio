@@ -21,7 +21,8 @@ interface LocationTreeNode {
   children: LocationTreeNode[];
 }
 
-/** One of Claude Code's in-process subagents (GET /api/subagents). */
+/** One of Claude Code's in-process subagents, or a `codex exec` run the pane
+ *  leads (`agent_type: "codex"`). GET /api/subagents. */
 export interface SubagentRow {
   id: string;
   status?: string;
@@ -380,7 +381,7 @@ function AgentRow({ agent, terminalId, loadReport = null }: AgentRowProps) {
         onClick={toggle}
         className="flex items-center gap-1.5 w-full text-left hover-bg-surface"
         style={{ height: "22px", paddingLeft: "6px", borderRadius: "6px" }}
-        title={`${agent.description}\n${agent.agent_type}${agent.model ? ` · ${agent.model}` : ""} · ${agent.status} (Claude Code agent, read-only)`}
+        title={`${agent.description}\n${agent.agent_type}${agent.model ? ` · ${agent.model}` : ""} · ${agent.status} (${agent.agent_type === "codex" ? "Codex exec run" : "Claude Code agent"}, read-only)`}
         aria-expanded={open}
       >
         <span

@@ -344,7 +344,7 @@ fn normcase(p: &Path) -> String {
 }
 
 /// `os.path.normcase(os.path.abspath(a)) == ...(b)`.
-fn same_directory(a: &str, b: &str) -> bool {
+pub(crate) fn same_directory(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
         let abs = std::path::absolute(s).map(clean).unwrap_or_else(|_| PathBuf::from(s));
         let n = normcase(&abs);
@@ -440,6 +440,45 @@ fn read_first_line(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// `sessions_root`, else `$CODEX_HOME/sessions`, else `~/.codex/sessions`.
+fn sessions_dir(sessions_root: Option<&Path>) -> Option<PathBuf> {
+    match sessions_root {
+        Some(r) => Some(resolve(r)),
+        None => {
+            let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".codex")))?;
+            Some(resolve(&home.join("sessions")))
+        }
+    }
+}
+
+/// `(path, session_meta payload)` of every rollout written at or after `since`.
+/// With `id` (a `codex exec resume <id>` rollout predates its process), the
+/// rollouts named for that id in the newest history days instead. For
+/// `subagents::codex_exec`, which binds `codex exec` runs rather than panes.
+pub(crate) fn session_metas(sessions_root: Option<&Path>, since: f64, id: Option<&str>) -> Vec<(PathBuf, Value)> {
+    let Some(root) = sessions_dir(sessions_root) else { return Vec::new() };
+    let mut out = Vec::new();
+    for candidate in candidate_files(&root, since, id.is_some()) {
+        let path = resolve(&candidate);
+        if !path.starts_with(&root) {
+            continue;
+        }
+        let fresh = match id {
+            Some(id) => path.file_name().is_some_and(|n| n.to_string_lossy().contains(id)),
+            None => std::fs::metadata(&path).is_ok_and(|m| creation_time(&m).max(mtime(&m)) >= since),
+        };
+        if !fresh {
+            continue;
+        }
+        let Ok(line) = read_first_line(&path) else { continue };
+        let Ok(mut entry) = serde_json::from_slice::<Value>(&line) else { continue };
+        if entry.get("type").and_then(Value::as_str) == Some("session_meta") {
+            out.push((path, entry.get_mut("payload").map(Value::take).unwrap_or(Value::Null)));
+        }
+    }
+    out
+}
+
 /// This pane's root CLI rollout, found by scanning the sessions tree.
 ///
 /// A candidate is a `rollout-*.jsonl` whose first record is a `session_meta`
@@ -465,13 +504,7 @@ pub fn discover_rollout(
     if pid <= 0 {
         return None;
     }
-    let root = match sessions_root {
-        Some(r) => resolve(r),
-        None => {
-            let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".codex")))?;
-            resolve(&home.join("sessions"))
-        }
-    };
+    let root = sessions_dir(sessions_root)?;
     let claimed: HashSet<String> = claimed_paths.iter().map(|p| normcase(&resolve(p))).collect();
     let timed = matches!(spawned_at, Some(s) if s.is_finite() && s > 0.0);
     let now = epoch_secs(std::time::SystemTime::now());
