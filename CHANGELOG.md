@@ -5,7 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.1.4] - 2026-12-18
+
+### Fixed
+- A pane whose Claude is parked on a background job (Claude Code daemon) shows that job's
+  conversation on the phone and in chat, instead of an empty one. The job is matched by the
+  pane's title and folder.
 
 ### Added
 - Codex runs an orchestrator starts with `codex exec` now show under the session that leads

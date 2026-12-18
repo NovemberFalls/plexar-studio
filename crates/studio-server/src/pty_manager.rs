@@ -127,6 +127,33 @@ fn nz(n: u16) -> std::num::NonZeroU16 {
 }
 
 /// The conversation id Claude Code records for its process `pid`, if any.
+/// The conversation a pane's claude is showing. Like `live_claude_session`, but
+/// when that session is parked (`parkedJobId`: the foreground claude is attached
+/// to a daemon background job), the job whose name is the pane's title and whose
+/// cwd matches, if exactly one does. Claude Code records no other link.
+pub(crate) fn shown_claude_session(home: &Path, pid: u32, title: Option<&str>) -> Option<String> {
+    let live = live_claude_session(home, pid)?;
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok());
+    let claude = home.join(".claude");
+    let Some(me) = read(claude.join("sessions").join(format!("{pid}.json"))) else { return Some(live) };
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    let (Some(title), false) = (title.map(str::trim).filter(|t| !t.is_empty()), s(&me, "parkedJobId").is_empty()) else { return Some(live) };
+    let cwd = s(&me, "cwd");
+    let jobs: Vec<String> = std::fs::read_dir(claude.join("jobs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| read(e.path().join("state.json")))
+        .filter(|j| s(j, "name") == title && crate::codex::usage::same_directory(&s(j, "cwd"), &cwd))
+        .map(|j| s(&j, "sessionId"))
+        .filter(|id| !id.is_empty() && !id.contains(['/', '\\', '.']))
+        .collect();
+    match jobs.as_slice() {
+        [one] => Some(one.clone()),
+        _ => Some(live),
+    }
+}
+
 pub(crate) fn live_claude_session(home: &Path, pid: u32) -> Option<String> {
     let raw = std::fs::read_to_string(home.join(".claude").join("sessions").join(format!("{pid}.json"))).ok()?;
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
@@ -843,7 +870,8 @@ impl PtyManager {
         let dir = claude_projects_dir(&self.home, &session.working_dir);
         // Strategy 0: Claude Code's own record of which conversation its process
         // is on (~/.claude/sessions/<pid>.json), which follows an in-terminal /resume.
-        if let Some(live) = session.pty.as_ref().and_then(|p| p.pid()).and_then(|pid| live_claude_session(&self.home, pid)) {
+        let title = lock(&session.meta).cli_title.clone();
+        if let Some(live) = session.pty.as_ref().and_then(|p| p.pid()).and_then(|pid| shown_claude_session(&self.home, pid, title.as_deref())) {
             let path = dir.join(format!("{live}.jsonl"));
             if path.is_file() {
                 let mut m = lock(&session.meta);
@@ -1600,5 +1628,26 @@ mod live_session_tests {
         assert_eq!(live_claude_session(home.path(), 43), None, "pid in file must match");
         assert_eq!(live_claude_session(home.path(), 44), None, "no path characters");
         assert_eq!(live_claude_session(home.path(), 45), None);
+    }
+
+    #[test]
+    fn parked_session_shows_the_background_job_named_like_the_pane() {
+        use super::shown_claude_session;
+        let home = tempfile::tempdir().unwrap();
+        let c = home.path().join(".claude");
+        std::fs::create_dir_all(c.join("sessions")).unwrap();
+        std::fs::write(c.join("sessions").join("7.json"), r#"{"pid":7,"sessionId":"e8c8","cwd":"C:\\w","parkedJobId":"0608"}"#).unwrap();
+        std::fs::write(c.join("sessions").join("8.json"), r#"{"pid":8,"sessionId":"plain","cwd":"C:\\w"}"#).unwrap();
+        let job = |id: &str, name: &str, cwd: &str| {
+            std::fs::create_dir_all(c.join("jobs").join(id)).unwrap();
+            std::fs::write(c.join("jobs").join(id).join("state.json"), serde_json::json!({"name": name, "cwd": cwd, "sessionId": format!("{id}-full")}).to_string()).unwrap();
+        };
+        job("5d89", "modeling pipeline", "C:\\w");
+        job("aaaa", "modeling pipeline", "C:\\other");
+        assert_eq!(shown_claude_session(home.path(), 7, Some("modeling pipeline")).as_deref(), Some("5d89-full"));
+        assert_eq!(shown_claude_session(home.path(), 7, Some("something else")).as_deref(), Some("e8c8"), "no match keeps own id");
+        assert_eq!(shown_claude_session(home.path(), 8, Some("modeling pipeline")).as_deref(), Some("plain"), "not parked: own id");
+        job("bbbb", "modeling pipeline", "C:\\w");
+        assert_eq!(shown_claude_session(home.path(), 7, Some("modeling pipeline")).as_deref(), Some("e8c8"), "ambiguous keeps own id");
     }
 }
