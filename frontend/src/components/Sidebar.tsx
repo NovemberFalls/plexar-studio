@@ -1,4 +1,5 @@
 import { Plus, X, FolderOpen, ChevronRight, ChevronDown, GitBranch, ShieldOff, Save, Trash2, Play, LifeBuoy, Search, Monitor, Pencil } from "lucide-react";
+import { VendorIcon, vendorOf } from "./VendorIcon";
 import OrchestratorsList from "./OrchestratorsList";
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -307,6 +308,7 @@ function SessionItem({ session, isActive, onSelect, onDelete }: SessionItemProps
         >
           {session.name}
         </span>
+        <VendorIcon vendor={vendorOf(session.harness)} />
         {session.fromPhone && (
           <span className="text-[9px] flex-shrink-0" style={{ color: "var(--cc-muted)" }} title="Started from the phone">phone</span>
         )}
@@ -389,6 +391,7 @@ function AgentRow({ agent, terminalId, loadReport = null }: AgentRowProps) {
                    animation: agent.status === "running" ? "cc-pulse 1.5s infinite" : "none" }}
         />
         <span className="text-[11px] truncate flex-1" style={{ color: "var(--cc-dim)" }}>{agent.description || agent.agent_type}</span>
+        <VendorIcon vendor={vendorOf(agent.agent_type, true)} size={9} />
         {agent.model && <span className="text-[9px] flex-shrink-0 mr-1" style={{ color: "var(--cc-muted)" }}>{agent.model}</span>}
       </button>
       {open && (
@@ -486,6 +489,11 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
   const [expanded, setExpanded] = useState(true);
 
   const git = gitStatuses[norm(node.path)];
+  // Every vendor at work in this folder: its sessions, and the agents they lead.
+  const vendors = [...new Set(sessionsHere.flatMap((s) => [
+    vendorOf(s.harness),
+    ...(s.terminalId ? agentsOf[s.terminalId] || [] : []).map((a) => vendorOf(a.agent_type, true)),
+  ]))].filter(Boolean).sort();
 
   return (
     <div>
@@ -540,6 +548,7 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
           )}
         </button>
 
+        {vendors.map((v) => <VendorIcon key={v} vendor={v} size={9} />)}
         {git?.git && (
           <span
             className="flex items-center gap-0.5 flex-shrink-0"

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Codex runs an orchestrator starts with `codex exec` now show under the session that leads
   them, next to Claude's own agents: prompt, model, running/done, and the answer on click.
   Read-only; also on the phone and on paired machines.
+- A tiny vendor mark (Claude, OpenAI, Plexar) on session rows, nested agent rows, and on each
+  folder next to its git branch.
 
 ## [3.1.3] - 2026-12-17
 

@@ -118,6 +118,22 @@ describe("Sidebar: Claude Code's in-process agents (read-only)", () => {
     expect(screen.getByText("1/2a")).toBeInTheDocument();
   });
 
+  it("marks each row with its vendor: Claude's own agents, a codex exec run, and the folder's mix", () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const mixed = { p6: [...agents.p6, { id: "50-1", agent_type: "codex", description: "Read TASK.md", status: "running" }] };
+    render(
+      <Sidebar sessions={[parent3]} subagentsByTerminal={mixed} activeIds={[]} onSelect={vi.fn()} onNew={vi.fn()}
+        onNewAt={vi.fn()} onDelete={vi.fn()} open savedLocations={[{ path: parent3.workdir }]} onAddLocations={vi.fn()}
+        onRemoveLocation={vi.fn()} onToggleLocationBypass={vi.fn()} />,
+    );
+    const rows = screen.getAllByTestId("agent-row");
+    expect(rows.map((r) => !!within(r).queryByTestId("vendor-openai"))).toEqual([false, false, true]);
+    expect(within(rows[0]).getByTestId("vendor-claude")).toBeInTheDocument();
+    // 2 Claude agents + the session itself + the folder row; 1 Codex run + the folder row.
+    expect(screen.getAllByTestId("vendor-claude")).toHaveLength(4);
+    expect(screen.getAllByTestId("vendor-openai")).toHaveLength(2);
+  });
+
   it("clicking an agent shows its latest text and never selects or opens a pane", async () => {
     const onSelect = vi.fn();
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ text: "STATUS: DONE" }) })));
