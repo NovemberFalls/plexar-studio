@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.5] - 2026-12-19
+
+### Fixed
+- A pane showing a background job follows the job through /clear: the job's own process record
+  (sessions/<pid>.json with its jobId) decides the conversation, then resumeSessionId, and only
+  then the job's first sessionId. Before, the phone and chat kept the conversation from before /clear.
+- After /clear in an ordinary pane, the pane is empty until the new conversation's first message,
+  instead of showing the one before.
+
 ## [3.1.4] - 2026-12-18
 
 ### Fixed

@@ -143,15 +143,37 @@ pub(crate) fn shown_claude_session(home: &Path, pid: u32, title: Option<&str>) -
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| read(e.path().join("state.json")))
-        .filter(|j| s(j, "name") == title && crate::codex::usage::same_directory(&s(j, "cwd"), &cwd))
-        .map(|j| s(&j, "sessionId"))
+        .filter_map(|e| Some((e.file_name().to_string_lossy().to_string(), read(e.path().join("state.json"))?)))
+        .filter(|(_, j)| s(j, "name") == title && crate::codex::usage::same_directory(&s(j, "cwd"), &cwd))
+        .map(|(short, j)| {
+            // state.json's sessionId keeps the job's first conversation after a /clear. The job's
+            // live process record follows it; resumeSessionId is the next best.
+            job_process_session(&claude, &short)
+                .or_else(|| Some(s(&j, "resumeSessionId")).filter(|x| !x.is_empty()))
+                .unwrap_or_else(|| s(&j, "sessionId"))
+        })
         .filter(|id| !id.is_empty() && !id.contains(['/', '\\', '.']))
         .collect();
     match jobs.as_slice() {
         [one] => Some(one.clone()),
         _ => Some(live),
     }
+}
+
+/// The conversation background job `short` is on now: its process's sessions/<pid>.json, the most
+/// recently updated one if a respawned job left an older record behind.
+fn job_process_session(claude: &Path, short: &str) -> Option<String> {
+    std::fs::read_dir(claude.join("sessions"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            (v.get("jobId").and_then(serde_json::Value::as_str) == Some(short)).then_some(())?;
+            let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
+            Some((v.get("updatedAt").and_then(serde_json::Value::as_u64).unwrap_or(0), live_claude_session(claude.parent()?, pid)?))
+        })
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, id)| id)
 }
 
 pub(crate) fn live_claude_session(home: &Path, pid: u32) -> Option<String> {
@@ -860,6 +882,13 @@ impl PtyManager {
 
     // ------------------------------------------------------------- JSONL discovery
 
+    /// The Claude conversation id a pane is showing now, from Claude Code's own records.
+    pub(crate) fn shown_conversation(&self, session: &TerminalSession) -> Option<String> {
+        let pid = session.pty.as_ref()?.pid()?;
+        let title = lock(&session.meta).cli_title.clone();
+        shown_claude_session(&self.home, pid, title.as_deref())
+    }
+
     /// Claude Code's transcript for this session, or None. Strategy 1 (known
     /// id, re-locked when stale after an in-terminal /resume), 2 (new file since
     /// spawn), 3 (resume fallback). Non-claude harnesses always None. BLOCKING.
@@ -878,6 +907,11 @@ impl PtyManager {
                 m.jsonl_ids_held.insert(live.clone());
                 m.claude_session_id = Some(live);
                 return Some(path);
+            }
+            // After /clear the new conversation has no file until its first message:
+            // it is empty, not the one this pane held before.
+            if lock(&session.meta).claude_session_id.as_deref().is_some_and(|held| held != live) {
+                return None;
             }
         }
         // A conversation another pane's live process is on is never this pane's,
@@ -1649,5 +1683,25 @@ mod live_session_tests {
         assert_eq!(shown_claude_session(home.path(), 8, Some("modeling pipeline")).as_deref(), Some("plain"), "not parked: own id");
         job("bbbb", "modeling pipeline", "C:\\w");
         assert_eq!(shown_claude_session(home.path(), 7, Some("modeling pipeline")).as_deref(), Some("e8c8"), "ambiguous keeps own id");
+    }
+
+    #[test]
+    fn a_background_job_after_clear_shows_its_new_conversation() {
+        use super::shown_claude_session;
+        let home = tempfile::tempdir().unwrap();
+        let c = home.path().join(".claude");
+        std::fs::create_dir_all(c.join("sessions")).unwrap();
+        std::fs::create_dir_all(c.join("jobs").join("5d89")).unwrap();
+        std::fs::write(c.join("sessions").join("7.json"), r#"{"pid":7,"sessionId":"e8c8","cwd":"C:\\w","parkedJobId":"0608"}"#).unwrap();
+        let state = |extra: &str| std::fs::write(c.join("jobs").join("5d89").join("state.json"), format!(r#"{{"name":"modeling pipeline","cwd":"C:\\w","sessionId":"old"{extra}}}"#)).unwrap();
+        state(r#","resumeSessionId":"resumed""#);
+        assert_eq!(shown_claude_session(home.path(), 7, Some("modeling pipeline")).as_deref(), Some("resumed"), "no job process: resumeSessionId");
+        std::fs::write(c.join("sessions").join("9.json"), r#"{"pid":9,"sessionId":"cleared","jobId":"5d89","updatedAt":2}"#).unwrap();
+        std::fs::write(c.join("sessions").join("3.json"), r#"{"pid":3,"sessionId":"stale","jobId":"5d89","updatedAt":1}"#).unwrap();
+        assert_eq!(shown_claude_session(home.path(), 7, Some("modeling pipeline")).as_deref(), Some("cleared"), "the job's newest process record wins");
+        state("");
+        std::fs::remove_file(c.join("sessions").join("9.json")).unwrap();
+        std::fs::remove_file(c.join("sessions").join("3.json")).unwrap();
+        assert_eq!(shown_claude_session(home.path(), 7, Some("modeling pipeline")).as_deref(), Some("old"), "nothing newer: sessionId");
     }
 }
