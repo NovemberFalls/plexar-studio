@@ -55,6 +55,14 @@ pub mod pricing;
 pub mod spend;
 #[allow(clippy::type_complexity)]
 pub mod usage;
+pub mod attention;
+pub mod runlog;
+pub mod review;
+pub mod fleet;
+pub mod harness_config;
+pub mod profiles;
+pub mod cli_health;
+pub mod harness_registry;
 
 use axum::{middleware, Router};
 use std::path::PathBuf;
@@ -438,6 +446,16 @@ pub fn app(svc: &Services) -> Router {
         logs::router(svc.logs.clone()),
         background_image::router(Arc::new(background_image::BackgroundApi::new(svc.data_dir.clone()))),
         dictation::router(svc.dictation.clone()),
+        attention::router(Arc::new(attention::AttentionApi::new(svc.terminals.clone(), svc.agents.clone(), svc.mailbox.clone()))),
+        runlog::router(Arc::new(runlog::RunlogApi::global())),
+        review::router(Arc::new(review::ReviewApi::new(svc.terminals.clone()))),
+        fleet::router(Arc::new(fleet::FleetApi::new(svc.terminals.clone()))),
+        harness_config::router(Arc::new(harness_config::HarnessConfigApi::new(svc.home.clone()))),
+        profiles::router(Arc::new(profiles::ProfilesApi::new(&svc.data_dir))),
+        cli_health::router(Arc::new(cli_health::CliHealthApi::new())),
+        harness_registry::router(Arc::new(harness_registry::HarnessRegistryApi {
+            registry: harness_registry::HarnessRegistry::new(&svc.data_dir),
+        })),
     ];
     {
         let mgr = svc.terminals.clone();

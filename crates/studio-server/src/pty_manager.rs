@@ -379,6 +379,7 @@ pub struct PtyManager {
     pub port: u16,
     pid_track_file: PathBuf,
     pid_lock: Mutex<()>,
+    data_dir: PathBuf,
     home: PathBuf,
     settings: SettingsStore,
     max_sessions: usize,
@@ -433,6 +434,7 @@ impl PtyManager {
             port,
             pid_track_file: data_dir.join(format!(".plexar-studio-rust-child-pids-{port}")),
             pid_lock: Mutex::new(()),
+            data_dir: data_dir.to_path_buf(),
             home: dirs::home_dir().unwrap_or_default(),
             settings,
             max_sessions,
@@ -618,7 +620,13 @@ impl PtyManager {
         let terminal_id = new_terminal_id();
         let spawn_token = token_urlsafe(24);
         let ctx = self.base_ctx(&terminal_id, &spawn_token, orch);
-        let mut plan = launch::build_plan(req, &ctx)?;
+        let custom = (!launch::ALLOWED_HARNESSES.contains(&req.harness.as_str()))
+            .then(|| crate::harness_registry::HarnessRegistry::new(&self.data_dir).get(&req.harness))
+            .flatten();
+        let mut plan = match &custom {
+            Some(d) => launch::build_custom_plan(req, d, &ctx)?,
+            None => launch::build_plan(req, &ctx)?, // builtins + unknown ids (still "Invalid harness")
+        };
         let cleanup_fast = |p: &Option<String>| {
             if let Some(path) = p {
                 let _ = std::fs::remove_file(path);
@@ -633,7 +641,7 @@ impl PtyManager {
         };
 
         let path_now = plan.env.get("PATH").cloned().unwrap_or_default();
-        let cli_path = if req.harness == "shell" {
+        let cli_path = if req.harness == "shell" || custom.is_some() {
             plan.argv[0].clone()
         } else {
             match launch::resolve_cli(&req.harness, &path_now, &self.home) {

@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { LayoutGrid, FolderOpen, List, Cpu, ChartColumn, MessageSquare, ListChecks, Settings } from "lucide-react";
+import { LayoutGrid, FolderOpen, List, Cpu, ChartColumn, MessageSquare, ListChecks, Settings, Bell, History } from "lucide-react";
 import { LogoMark } from "../ActivityRail";
 
 // This list is RAIL ITEMS, and ONE of them is not a destination: PROJECTS
@@ -10,8 +10,10 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "projects", label: "Projects", icon: FolderOpen },
   { id: "chat", label: "Chat", icon: MessageSquare },
   { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "attention", label: "Needs you", icon: Bell },
   { id: "fleet", label: "Fleet", icon: List },
   { id: "engine", label: "Engine", icon: Cpu },
+  { id: "runlog", label: "Run log", icon: History },
   { id: "reports", label: "Reports", icon: ChartColumn },
 ];
 
@@ -120,11 +122,12 @@ interface RailProps {
   onSelectSection?: (id: string) => void;
   engineStatus?: string | null;
   tasksBadge?: number | null;
+  attentionBadge?: number | null;
   user?: { name?: string | null } | null;
   projectsDrawerOpen?: boolean;
 }
 
-export default function Rail({ activeSection, onSelectSection, engineStatus, tasksBadge = null, user, projectsDrawerOpen = false }: RailProps) {
+export default function Rail({ activeSection, onSelectSection, engineStatus, tasksBadge = null, attentionBadge = null, user, projectsDrawerOpen = false }: RailProps) {
   const initial = user?.name ? user.name.trim().charAt(0).toUpperCase() || "?" : "?";
   // PROJECTS is a DRAWER toggle, not a destination — it overlays Workspace
   // rather than replacing the content area, so `activeSection` never becomes
@@ -162,7 +165,7 @@ export default function Rail({ activeSection, onSelectSection, engineStatus, tas
             active={isActive(s.id)}
             onClick={onSelectSection}
             statusDot={s.id === "engine" && engineStatus ? ENGINE_STATUS_COLOR[engineStatus] : null}
-            badge={s.id === "tasks" ? tasksBadge : null}
+            badge={s.id === "tasks" ? tasksBadge : s.id === "attention" ? attentionBadge : null}
           />
         ))}
       </div>

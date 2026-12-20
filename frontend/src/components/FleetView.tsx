@@ -12,6 +12,7 @@
  */
 
 import type { ReactNode } from "react";
+import FleetControls from "./FleetControls";
 import { X, LayoutGrid, Zap, GitBranch } from "lucide-react";
 
 export interface FleetSession {
@@ -574,6 +575,8 @@ export default function FleetView({
           Close
         </button>
       </div>
+
+      <FleetControls />
 
       {/* Body */}
       <div

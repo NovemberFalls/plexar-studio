@@ -316,3 +316,16 @@ async fn swap_router_replaces_routes_while_served() {
     let body = served.clone().oneshot(req()).await.unwrap().into_body().collect().await.unwrap().to_bytes();
     assert_eq!(&body[..], b"two");
 }
+
+// Every harness-manager router is mounted: one GET each answers 200.
+#[tokio::test]
+async fn harness_manager_routers_are_mounted() {
+    let r = rig_with_settings(None);
+    let app = app(&r.svc);
+    for uri in ["/api/attention", "/api/attention/count", "/api/runlog/settings", "/api/fleet", "/api/harness-config", "/api/profiles", "/api/cli-health", "/api/harnesses"] {
+        let (s, b) = call(&app, "GET", uri, None, None).await;
+        assert_eq!(s, StatusCode::OK, "{uri}: {b}");
+    }
+    let (s, _) = call(&app, "GET", "/api/review/nope", None, None).await;
+    assert_ne!(s, StatusCode::METHOD_NOT_ALLOWED, "review router");
+}

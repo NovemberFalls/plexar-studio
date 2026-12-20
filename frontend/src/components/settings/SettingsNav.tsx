@@ -44,6 +44,9 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { id: "providers", label: "Providers & Endpoints" },
       { id: "claude-cli", label: "Claude CLI" },
       { id: "keys", label: "Keys & secrets" },
+      { id: "harness-config", label: "Harness setup" },
+      { id: "cli-health", label: "CLI health" },
+      { id: "launch-profiles", label: "Launch profiles" },
     ],
   },
   {

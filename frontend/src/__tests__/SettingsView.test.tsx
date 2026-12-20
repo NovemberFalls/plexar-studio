@@ -110,6 +110,9 @@ describe("SettingsNav — deep-linkable ids", () => {
       "providers",
       "claude-cli",
       "keys",
+      "harness-config",
+      "cli-health",
+      "launch-profiles",
       "session-defaults",
       // "layout" REMOVED (owner-confirmed): pane count and sidebar width are set
       // by direct manipulation and already persist, so a page for them could only

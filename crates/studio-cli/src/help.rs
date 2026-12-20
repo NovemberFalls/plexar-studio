@@ -1,14 +1,15 @@
 //! GENERATED from `python web/studio_cli.py <cmd> -h` (COLUMNS=80). Do not edit by hand.
 
-pub const MAIN: &str = r####"usage: plexar-studio [-h]
-                     {whoami,list,peers,spawn,prompt,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
+pub const MAIN: &str = r####"usage: plexar-studio [-h] [--machine PEER]
+                     {whoami,list,peers,spawn,prompt,send,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
                      ...
 
 plexar-studio workers CLI -- the agent-facing front of /api/agent/*
 (agent_api.py).
 
 positional arguments:
-  {whoami,list,peers,spawn,prompt,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
+  {whoami,list,peers,spawn,prompt,send,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
+    send                type a line into a worker and submit it (as prompt)
     list                your live workers
     peers               every other live session (read-only; adopt to control)
     clear               reset a worker's conversation, confirmed
@@ -20,6 +21,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --machine PEER        run spawn|list|read|send|close on a paired peer Studio
+                        (an id from /api/peers), through this Studio's relay
 "####;
 
 pub const SUBCOMMANDS: &[(&str, &str)] = &[
@@ -102,6 +105,15 @@ options:
   --regex REGEX
   --after AFTER
   --timeout-ms TIMEOUT_MS
+"####),
+    ("send", r####"usage: plexar-studio send [-h] worker text
+
+positional arguments:
+  worker
+  text        '-' reads from stdin
+
+options:
+  -h, --help  show this help message and exit
 "####),
     ("read", r####"usage: plexar-studio read [-h] [--lines LINES] [--ansi] worker
 

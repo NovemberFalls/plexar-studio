@@ -33,6 +33,9 @@ import SpendGuardrails from "./SpendGuardrails.tsx";
 import PricingSettings from "./PricingSettings.tsx";
 import ClaudeCliSettings from "./ClaudeCliSettings.tsx";
 import KeysSettings from "./KeysSettings.tsx";
+import HarnessConfigSettings from "./HarnessConfigSettings.tsx";
+import CliHealthCard from "./CliHealthCard.tsx";
+import LaunchProfiles from "../LaunchProfiles.tsx";
 import SessionDefaultsSettings from "./SessionDefaultsSettings.tsx";
 import TerminalSettings from "./TerminalSettings.tsx";
 import ThemeSettings from "./ThemeSettings.tsx";
@@ -53,9 +56,15 @@ import DictationSettings from "./DictationSettings.tsx";
  * manipulation and persist, so a page duplicating them would create a second
  * source of truth for values the shell already owns.
  */
+const CliHealthPage = () => <CliHealthCard />;
+const LaunchProfilesPage = () => <LaunchProfiles />;
+
 const PAGES: Record<string, ComponentType<SettingsPageProps> | null> = {
   "claude-cli": ClaudeCliSettings,
   keys: KeysSettings,
+  "harness-config": HarnessConfigSettings,
+  "cli-health": CliHealthPage,
+  "launch-profiles": LaunchProfilesPage,
   "session-defaults": SessionDefaultsSettings,
   layout: null, // deliberately unbuilt -- see above
   terminal: TerminalSettings,
@@ -83,6 +92,18 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   keys: {
     title: "Keys & secrets",
     description: "API keys and tokens. Values stay server-side; the browser only sees whether one is set.",
+  },
+  "harness-config": {
+    title: "Harness setup",
+    description: "MCP servers and permissions for each harness, kept in sync.",
+  },
+  "cli-health": {
+    title: "CLI health",
+    description: "Which harness CLIs are installed, their versions, and one-click updates.",
+  },
+  "launch-profiles": {
+    title: "Launch profiles",
+    description: "Saved harness, model and permission combos for the New Session dialog.",
   },
   "session-defaults": {
     title: "Defaults & models",

@@ -79,7 +79,10 @@ import {
   DEFAULT_HARNESS,
   groupsForHarness,
   reconcileModelForHarness,
+  getModelProvider,
 } from "../modelCatalog";
+import { saveProfile, slugify } from "./LaunchProfiles";
+import type { LaunchProfile } from "./LaunchProfiles";
 import { normPath, baseName, parentOf } from "./folderPath";
 import { computeSelectPlacement, PANEL_MAX } from "./selectPlacement";
 import { peersApi, peerChoiceOptions } from "../utils/peers";
@@ -515,6 +518,42 @@ export default function NewSessionDialog({
   const isPlexarHarness = harnessSel === PLEXAR_HARNESS_ID && !machine;
   const isShell = harnessSel === SHELL_HARNESS_ID && !machine;
   const [validation, setValidation] = useState({ state: "unknown", error: "" });
+  // Launch profiles: a select that fills the fields below (still editable), and
+  // "Save as profile". A failed or odd /api/profiles answer just means no profiles.
+  const [profiles, setProfiles] = useState<LaunchProfile[]>([]);
+  const [profileSel, setProfileSel] = useState("");
+  const [savingProfile, setSavingProfile] = useState<string | null>(null);
+  const [profileMsg, setProfileMsg] = useState("");
+  const loadProfiles = useCallback(async () => {
+    try {
+      const res = await fetch("/api/profiles");
+      const d = res.ok ? await res.json() : null;
+      setProfiles(Array.isArray(d?.profiles) ? d.profiles : []);
+    } catch { setProfiles([]); }
+  }, []);
+  useEffect(() => { void loadProfiles(); }, [loadProfiles]);
+  const applyProfile = (id: string) => {
+    setProfileSel(id);
+    const p = profiles.find((x) => x.id === id);
+    if (!p) return;
+    if (machineSel) changeMachine("");
+    setHarnessSel(p.harness);
+    setModelSel(p.model || "");
+    if (p.permission) setPermissionSel(p.permission);
+    if (p.effort) setEffortSel(p.effort);
+    setBypassPermissions(!!p.bypass);
+    setManualBypassOverride(true);
+    if (p.working_dir) { setWorkdir(p.working_dir); setBrowsePath(parentOf(p.working_dir) || p.working_dir); }
+  };
+  const saveAsProfile = async () => {
+    const nm = (savingProfile || "").trim();
+    const err = await saveProfile({
+      id: slugify(nm), name: nm, harness: harnessSel, provider: getModelProvider(modelSel), model: modelSel,
+      effort: effortSel, permission: permissionSel, bypass: bypassPermissions, working_dir: workdir.trim() || undefined,
+    });
+    setProfileMsg(err || `Saved profile "${nm}"`);
+    if (!err) { setSavingProfile(null); setProfileSel(slugify(nm)); await loadProfiles(); }
+  };
   const [peerSubmitError, setPeerSubmitError] = useState("");
   useEffect(() => { setPeerSubmitError(""); }, [machineSel, harnessSel, modelSel, permissionSel, effortSel]);
   // Why a peer session cannot be created as chosen, or "". A choice the peer does
@@ -751,6 +790,37 @@ export default function NewSessionDialog({
 
           {/* ── confirm block ── */}
           <div className="flex flex-col" style={{ padding: 14, gap: 12, overflowY: "auto" }}>
+            {/* launch profiles */}
+            <div className="flex items-end gap-2">
+              {profiles.length > 0 && (
+                <ConfigSelect
+                  label="Profile"
+                  value={profileSel}
+                  options={[{ id: "", label: "None" }, ...profiles.map((p) => ({ id: p.id, label: p.name }))]}
+                  onChange={applyProfile}
+                />
+              )}
+              {savingProfile === null ? (
+                <button type="button" data-testid="save-profile" onClick={() => { setSavingProfile(""); setProfileMsg(""); }}
+                  className="hover-bg-surface"
+                  style={{ height: 34, padding: "0 12px", borderRadius: 9, fontSize: 12, fontWeight: 600, fontFamily: "inherit", color: "var(--cc-dim)", background: "none", border: "1px solid var(--cc-border)", cursor: "pointer" }}>
+                  Save as profile
+                </button>
+              ) : (
+                <>
+                  <input type="text" data-testid="save-profile-name" aria-label="Profile name" placeholder="Profile name" autoFocus
+                    value={savingProfile} onChange={(e) => setSavingProfile(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (slugify(savingProfile)) void saveAsProfile(); } }}
+                    style={{ height: 34, padding: "0 11px", borderRadius: 9, background: "var(--cc-elev)", color: "var(--cc-fg)", border: "1px solid var(--cc-border)", fontFamily: "inherit", fontSize: 12 }} />
+                  <button type="button" data-testid="save-profile-confirm" disabled={!slugify(savingProfile)} onClick={() => void saveAsProfile()}
+                    style={{ height: 34, padding: "0 12px", borderRadius: 9, fontSize: 12, fontWeight: 600, fontFamily: "inherit", color: "var(--cc-fg)", background: "var(--cc-elev)", border: "1px solid var(--cc-border)", cursor: "pointer" }}>
+                    Save
+                  </button>
+                </>
+              )}
+              {profileMsg && <span role="status" data-testid="profile-msg" style={{ fontSize: 10, color: "var(--cc-muted)", alignSelf: "center" }}>{profileMsg}</span>}
+            </div>
+
             {/* working-dir summary bar */}
             <div
               className="flex items-center gap-2"

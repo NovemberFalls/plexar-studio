@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-19
+
+### Added
+- Needs you: a rail view and badge listing panes waiting on an approval or reply (`/api/attention`).
+- Run log: searchable history of finished agent and codex runs; kept 90 days by default, 0 keeps forever.
+- Review changes: a sidebar row action showing a session's diff, with Accept (merge) / Reject for worktree sessions.
+- Fleet bar: live/busy/idle counts, interrupt every busy pane, end all behind a confirmation.
+- Settings: Harness setup (MCP and permissions per harness), CLI health, Launch profiles.
+- Custom harnesses: define your own CLI harness (`/api/harnesses`); it launches like a shell session and shows in the top bar (not yet in the New Session picker).
+- Codex subagents started from a Claude Code background job list under the pane showing that job.
+- Settings ▸ Harness setup hides tokens in MCP args and URLs by default (Hide tokens toggle) and says when a list is empty.
+- Remote (M6 O1–O5): machine name and end reason on session rows, read a remote screen, input delivery receipts, `plexar-studio --machine <peer> spawn|list|read|send|close`.
+- Known gap: Fleet "End all" does not offer the 12s Undo that the single close button does.
+
 ## [3.1.5] - 2026-12-19
 
 ### Fixed

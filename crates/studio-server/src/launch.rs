@@ -589,6 +589,52 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
     })
 }
 
+/// A custom (data-driven) harness: the generic `shell` environment and checks,
+/// then argv = command + args [+ model flag] [+ resume flag] [+ bypass flag].
+/// Never run through a shell. Built-ins never come here (`build_plan` is theirs).
+pub fn build_custom_plan(
+    req: &LaunchRequest,
+    desc: &crate::harness_registry::HarnessDescriptor,
+    ctx: &LaunchCtx,
+) -> Result<LaunchPlan, LaunchRefused> {
+    if desc.builtin {
+        return Err(LaunchRefused(format!("{} is a built-in harness", py_repr(&desc.id))));
+    }
+    crate::harness_registry::validate(desc).map_err(LaunchRefused)?;
+    if req.provider != "anthropic" {
+        return Err(LaunchRefused(format!("The {} harness has no model provider.", desc.label)));
+    }
+    let model = req.model.as_str();
+    if desc.model_flag.is_some() && !model.is_empty() && !LOCAL_MODEL_ID_RE.is_match(model) {
+        return Err(LaunchRefused(format!("Invalid model: {}", py_repr(model))));
+    }
+    let shell_req = LaunchRequest { harness: "shell".into(), continue_last: false, fast: false, fork_session: false, ..req.clone() };
+    let mut plan = build_plan(&shell_req, ctx)?;
+    // A bare name resolves on PATH only: Windows would otherwise search the session's cwd first.
+    let command = if Path::new(&desc.command).is_absolute() {
+        desc.command.clone()
+    } else {
+        which::which_in(&desc.command, std::env::var_os("PATH"), std::env::temp_dir())
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|_| LaunchRefused(format!("{} was not found on PATH.", desc.command)))?
+    };
+    let mut argv = vec![command];
+    argv.extend(desc.args.iter().cloned());
+    if let (Some(f), false) = (&desc.model_flag, model.is_empty()) {
+        argv.extend([f.clone(), model.to_string()]);
+    }
+    if let (Some(f), false) = (&desc.resume_flag, req.resume_session_id.is_empty()) {
+        argv.extend([f.clone(), req.resume_session_id.clone()]);
+    }
+    if let (Some(f), true) = (&desc.permission_bypass_flag, plan.effective_bypass) {
+        argv.push(f.clone());
+    }
+    plan.argv = argv;
+    plan.display_model = if desc.model_flag.is_some() && !model.is_empty() { model.to_string() } else { desc.id.clone() };
+    plan.resumed_at_spawn = desc.resume_flag.is_some() && !req.resume_session_id.is_empty();
+    Ok(plan)
+}
+
 fn write_fast_settings_file() -> Option<String> {
     let f = tempfile::Builder::new().prefix("cockpit_fast_").suffix(".json").tempfile().ok()?;
     std::fs::write(f.path(), br#"{"fastMode": true}"#).ok()?;

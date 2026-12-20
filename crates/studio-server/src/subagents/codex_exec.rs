@@ -54,6 +54,8 @@ pub(super) struct Proc {
     pub cwd: Option<PathBuf>,
     /// Its `PLEXAR_SESSION_ID`.
     pub pane: Option<String>,
+    /// Its `CLAUDE_CODE_SESSION_ID`: the Claude conversation whose tool started it.
+    pub claude: Option<String>,
 }
 
 type Key = (u32, u64); // pid + start time: a reused pid is a different run
@@ -74,6 +76,17 @@ struct Run {
 }
 
 impl Run {
+    /// The run-log entry for this run; `parent_title` is filled by the caller.
+    fn log_entry(&self, now: f64) -> Value {
+        let done = self.ended.is_none_or(|(d, _)| d);
+        json!({
+            "id": format!("codex:{}", self.id()), "kind": "codex_exec", "parent_session_id": self.pane, "cwd": self.cwd,
+            "description": self.description, "model": self.model, "started": iso(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(self.started)),
+            "ended": iso(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(now)), "status": if done { "done" } else { "stopped" },
+            "result_preview": self.path.as_deref().and_then(latest_text), "transcript_path": self.path.as_ref().map(|p| p.to_string_lossy().to_string()), "ts": now,
+        })
+    }
+
     /// Stable for the life of the row, and never a path: pid + start time.
     fn id(&self) -> String {
         format!("{}-{}", self.key.0, self.key.1)
@@ -83,6 +96,8 @@ impl Run {
 #[derive(Default)]
 pub(super) struct Watch {
     runs: Vec<Run>,
+    /// Run-log entries for runs that ended since the last drain (taken once per run, at the transition).
+    done: Vec<Value>,
 }
 
 static WATCH: LazyLock<Mutex<Watch>> = LazyLock::new(Default::default);
@@ -256,6 +271,7 @@ impl Watch {
             if r.ended.is_none() && !running.contains(&r.key) {
                 // Without a rollout there is nothing to say it did not finish.
                 r.ended = Some((r.path.as_deref().is_none_or(finished), now));
+                self.done.push(r.log_entry(now));
             }
         }
         // A closed pane takes its rows with it; an ended run leaves when the sidebar stops showing it.
@@ -343,6 +359,10 @@ impl Watch {
     }
 }
 
+fn env(p: &sysinfo::Process, key: &str) -> Option<String> {
+    p.environ().iter().find_map(|kv| kv.to_string_lossy().strip_prefix(key).map(str::to_string))
+}
+
 /// The process table: every process's lineage; argv, cwd and pane id of the codex ones.
 fn scan() -> HashMap<u32, Proc> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -363,7 +383,8 @@ fn scan() -> HashMap<u32, Proc> {
                 name: p.name().to_string_lossy().into_owned(),
                 cmd: p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
                 cwd: p.cwd().map(Path::to_path_buf),
-                pane: p.environ().iter().find_map(|kv| kv.to_string_lossy().strip_prefix("PLEXAR_SESSION_ID=").map(str::to_string)),
+                pane: env(p, "PLEXAR_SESSION_ID="),
+                claude: env(p, "CLAUDE_CODE_SESSION_ID="),
             };
             (proc_.pid, proc_)
         })
@@ -374,8 +395,27 @@ fn scan() -> HashMap<u32, Proc> {
 fn tick(mgr: &PtyManager) {
     let panes: HashMap<u32, String> = mgr.all().into_iter().filter(|s| s.is_alive()).filter_map(|s| Some((s.pty.as_ref()?.pid()?, s.id.clone()))).collect();
     // No pane, nothing to attribute: skip the process table.
-    let procs = if panes.is_empty() { HashMap::new() } else { scan() };
-    watch().observe(&procs, &panes, None, epoch(SystemTime::now()));
+    let mut procs = if panes.is_empty() { HashMap::new() } else { scan() };
+    // The Claude conversation that started a run beats the inherited pane id: a
+    // Claude Code daemon job keeps the id of whichever pane started the daemon,
+    // while the pane now showing that job's conversation is the real leader.
+    if procs.values().any(|p| p.claude.is_some()) {
+        let convs: HashMap<String, String> = mgr.all().into_iter().filter(|s| s.is_alive()).filter_map(|s| Some((mgr.shown_conversation(&s)?, s.id.clone()))).collect();
+        for p in procs.values_mut() {
+            if let Some(pane) = p.claude.as_ref().and_then(|c| convs.get(c)) {
+                p.pane = Some(pane.clone());
+            }
+        }
+    }
+    let done = {
+        let mut w = watch();
+        w.observe(&procs, &panes, None, epoch(SystemTime::now()));
+        std::mem::take(&mut w.done)
+    };
+    for mut e in done {
+        e["parent_title"] = json!(e["parent_session_id"].as_str().and_then(|id| mgr.get_terminal(id)).map(|s| s.meta.lock().unwrap_or_else(|p| p.into_inner()).name.clone()));
+        crate::runlog::record(e);
+    }
 }
 
 /// Start the watcher once, on the server's runtime. A no-op outside one.
@@ -412,7 +452,7 @@ mod tests {
     const NOW: f64 = T0 as f64 + 3.0;
 
     fn proc_(pid: u32, parent: u32, start: u64, name: &str, cmd: &[&str], cwd: Option<&Path>) -> (u32, Proc) {
-        (pid, Proc { pid, parent: Some(parent), start, name: name.into(), cmd: cmd.iter().map(|s| s.to_string()).collect(), cwd: cwd.map(Path::to_path_buf), pane: None })
+        (pid, Proc { pid, parent: Some(parent), start, name: name.into(), cmd: cmd.iter().map(|s| s.to_string()).collect(), cwd: cwd.map(Path::to_path_buf), pane: None, claude: None })
     }
 
     fn stamp(epoch: u64) -> String {

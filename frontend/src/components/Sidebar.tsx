@@ -1,4 +1,4 @@
-import { Plus, X, FolderOpen, ChevronRight, ChevronDown, GitBranch, ShieldOff, Save, Trash2, Play, LifeBuoy, Search, Monitor, Pencil } from "lucide-react";
+import { Plus, X, FolderOpen, ChevronRight, ChevronDown, GitBranch, ShieldOff, Save, Trash2, Play, LifeBuoy, Search, Monitor, Pencil, GitPullRequest } from "lucide-react";
 import { VendorIcon, vendorOf } from "./VendorIcon";
 import OrchestratorsList from "./OrchestratorsList";
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
@@ -328,6 +328,18 @@ function SessionItem({ session, isActive, onSelect, onDelete }: SessionItemProps
           </span>
         )}
       </button>
+      {session.terminalId && !session.machine && (
+        <button
+          onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent("plexar:review-session", { detail: String(session.terminalId) })); }}
+          className="opacity-0 group-hover:opacity-100 p-1 rounded transition-all flex-shrink-0 hover-bg-surface"
+          style={{ color: "var(--cc-muted)" }}
+          title="Review changes"
+          aria-label="Review changes"
+          data-testid="review-changes"
+        >
+          <GitPullRequest size={12} />
+        </button>
+      )}
       <button
         onClick={(e) => { e.stopPropagation(); onDelete(session.id); }}
         className="opacity-0 group-hover:opacity-100 p-1 rounded transition-all flex-shrink-0 mr-1 hover-color-red"

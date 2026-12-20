@@ -107,6 +107,14 @@ Delivery waits for the receiving session to be idle *and* for you to stop typing
 
 Auto and Channel show a warning and a confirm-twice gate before starting. Panes in an active bridge glow.
 
+### Fleet, attention and review
+
+- **Needs you** (bell in the rail): panes waiting on an approval or an answer, with a count badge.
+- **Run log** (rail): every finished agent and codex run, searchable. Entries are kept 90 days by default; set retention to 0 to keep them forever.
+- **Review changes** (sidebar row button): the session's diff, with Accept (merge) or Reject (remove the worktree) for sessions in a linked worktree.
+- **Fleet bar** (top of Fleet): live/busy/idle/waiting counts, interrupt every busy pane, or end all after a listed confirmation.
+- **Settings > Harness setup / CLI health / Launch profiles**: shared MCP servers and permissions, installed CLI versions with update, and saved launch combos. Custom harnesses are defined through `/api/harnesses`.
+
 ### Cost, usage and reports
 
 **Reports** (chart icon in the rail) covers spend by session, model, day and tool.

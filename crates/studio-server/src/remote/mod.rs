@@ -25,8 +25,16 @@ pub mod slash;
 pub mod tunnel;
 pub mod util;
 
-use axum::Router;
-use serde_json::Value;
+use axum::{
+    body::Bytes,
+    extract::{Path as UrlPath, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -56,7 +64,10 @@ impl Remote {
     /// `/remote/v1/*` (phone), `/api/remote/*` (admin + tunnel), `/api/peers/*`
     /// and `/ws/peer/*`. Does NOT include `/.well-known/plexar`.
     pub fn router(&self) -> Router {
-        gateway::router(self.gateway.clone()).merge(tunnel::router(self.tunnel.clone())).merge(peers::router(self.peers.clone()))
+        gateway::router(self.gateway.clone())
+            .merge(tunnel::router(self.tunnel.clone()))
+            .merge(peers::router(self.peers.clone()))
+            .merge(peer_relay_router(self.peers.clone()))
     }
 
     pub fn handshake_router(&self) -> Router {
@@ -98,5 +109,71 @@ impl Remote {
         let t = self.tunnel.clone();
         let _ = tokio::task::spawn_blocking(move || t.stop()).await;
         self.gateway.lan.stop().await;
+    }
+}
+
+// ---------------------------------------------------------------- O3/O4 peer relay
+
+/// `GET /api/peers/{peer}/sessions/{id}/read` and `POST .../input`: the CLI's
+/// `--machine` path (O5). Same rules as `peers.rs`'s relay: stored url only, the
+/// fixed `/remote/v1` prefix, quoted segments, the token never leaves this side.
+/// Ordinary `/api` routes behind the same origin guard as `peers::router`.
+pub fn peer_relay_router(svc: Arc<peers::PeerService>) -> Router {
+    Router::new()
+        .route("/api/peers/{peer_id}/sessions/{session_id}/read", get(peer_read))
+        .route("/api/peers/{peer_id}/sessions/{session_id}/input", post(peer_input))
+        .layer(axum::middleware::from_fn(crate::api_guard::origin_guard_mw))
+        .with_state(svc)
+}
+
+type Svc = State<Arc<peers::PeerService>>;
+
+async fn peer_read(State(svc): Svc, UrlPath((peer_id, session_id)): UrlPath<(String, String)>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let lines = match q.get("lines").map(|l| l.parse::<i64>()) {
+        None => 80,
+        Some(Ok(n)) => n,
+        Some(Err(_)) => return util::error(400, "lines must be an integer"),
+    };
+    relay(&svc, &peer_id, &session_id, "GET", &format!("read?lines={lines}"), None).await
+}
+
+async fn peer_input(State(svc): Svc, UrlPath((peer_id, session_id)): UrlPath<(String, String)>, body: Bytes) -> Response {
+    let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let Some(text) = b.get("text").and_then(Value::as_str) else { return util::error(400, "text must be a string") };
+    let mut payload = json!({"text": text, "submit": b.get("submit").and_then(Value::as_bool).unwrap_or(true)});
+    if let Some(rid) = b.get("request_id").and_then(Value::as_str) {
+        payload["request_id"] = json!(rid);
+    }
+    relay(&svc, &peer_id, &session_id, "POST", "input", Some(payload)).await
+}
+
+async fn relay(svc: &Arc<peers::PeerService>, peer_id: &str, session_id: &str, method: &str, tail: &str, body: Option<Value>) -> Response {
+    if peers::bad_segment(peer_id) {
+        return util::error(404, "unknown peer");
+    }
+    if peers::bad_segment(session_id) {
+        return util::error(404, "unknown session");
+    }
+    let (s, pid) = (svc.clone(), peer_id.to_string());
+    let found = tokio::task::spawn_blocking(move || Some((s.store.get(&pid)?, s.store.token(&pid), s.store.access(&pid)))).await.ok().flatten();
+    let Some((peer, token, access)) = found else { return util::error(404, "unknown peer") };
+    let Some(token) = token else { return util::error(401, "no token stored for this peer; pair again") };
+    let url = format!("{}{}/sessions/{}/{tail}", peer.url, peers::REMOTE_PREFIX, peers::seg(session_id));
+    let mut headers: peers::Headers =
+        vec![("User-Agent".into(), peers::USER_AGENT.into()), ("Accept".into(), "application/json".into()), ("Authorization".into(), format!("Bearer {token}"))];
+    headers.extend(peers::access_headers(access.as_ref()));
+    let data = body.map(|b| {
+        headers.push(("Content-Type".into(), "application/json".into()));
+        serde_json::to_vec(&b).unwrap_or_default()
+    });
+    let resp = svc.http.call(method, &url, headers, data).await;
+    match peers::classify(&resp, access.is_some()) {
+        Some("unauthorized") => return util::error(401, "peer refused this Studio's token; pair again"),
+        Some(reason) => return util::error(502, &format!("peer could not answer: {reason}")),
+        None => {}
+    }
+    match resp.json() {
+        Some(v @ Value::Object(_)) => (StatusCode::from_u16(resp.status.unwrap_or(502)).unwrap_or(StatusCode::BAD_GATEWAY), Json(v)).into_response(),
+        _ => util::error(502, "peer answered with something other than JSON"),
     }
 }

@@ -275,6 +275,30 @@ fn roster(c: &Ctx, a: &Args) -> Result<(i32, Value), NotInPane> {
     Ok((if failed { 1 } else { 0 }, json!({"roster": report})))
 }
 
+/// O5: `--machine <peer>`, through this Studio's `/api/peers/{peer}` relay.
+fn machine(c: &mut Ctx, a: &Args, base: &str) -> Result<(i32, Value), NotInPane> {
+    let w = reference(a.s("worker").unwrap_or(""));
+    match a.cmd.as_str() {
+        "list" => c.call("GET", &format!("{base}/sessions"), None, &[], 60.0),
+        "spawn" => {
+            if let Some(k) = ["worktree", "orch_run", "orch_node", "brief_sha256", "prompt"].into_iter().find(|k| a.s(k).is_some()) {
+                return Ok((1, json!({"error": format!("--{} is not supported with --machine", k.replace('_', "-"))})));
+            }
+            let mut body = Map::new();
+            for (k, to) in [("name", "name"), ("harness", "harness"), ("model", "model"), ("effort", "effort"), ("cwd", "workdir")] {
+                put(&mut body, to, a.s(k).map(str::to_string));
+            }
+            c.call("POST", &format!("{base}/sessions"), Some(Value::Object(body)), &[], 180.0)
+        }
+        "read" => c.call("GET", &format!("{base}/sessions/{w}/read"), None, &[("lines", num(a.i("lines").unwrap_or(80)))], 60.0),
+        "send" => {
+            let text = c.stdin_or(a.s("text").unwrap_or(""));
+            c.call("POST", &format!("{base}/sessions/{w}/input"), Some(json!({"text": text, "submit": true})), &[], 60.0)
+        }
+        _ => c.call("DELETE", &format!("{base}/sessions/{w}"), None, &[], 60.0),
+    }
+}
+
 fn put(m: &mut Map<String, Value>, k: &str, v: Option<String>) {
     if let Some(v) = v {
         m.insert(k.into(), json!(v));
@@ -287,6 +311,9 @@ pub fn dispatch(a: &Args, t: &dyn Transport, stdin: &mut dyn FnMut() -> String, 
     let mut wait_timeout: Option<i64> = None;
     let result: Result<(i32, Value), NotInPane> = (|| {
         let w = |name: &str| reference(a.s(name).unwrap_or(""));
+        if let Some(peer) = a.s("machine") {
+            return machine(&mut c, a, &format!("/api/peers/{}", reference(peer)));
+        }
         match a.cmd.as_str() {
             "whoami" => c.call("GET", "/api/agent/whoami", None, &[], 60.0),
             "list" => c.call("GET", "/api/agent/children", None, &[], 60.0),
@@ -305,7 +332,7 @@ pub fn dispatch(a: &Args, t: &dyn Transport, stdin: &mut dyn FnMut() -> String, 
                 }
                 c.call("POST", "/api/agent/spawn", Some(Value::Object(body)), &[], 180.0)
             }
-            "prompt" => {
+            "prompt" | "send" => {
                 let text = c.stdin_or(a.s("text").unwrap_or(""));
                 c.call("POST", &format!("/api/agent/{}/prompt", w("worker")), Some(json!({"text": text})), &[], 60.0)
             }

@@ -34,6 +34,7 @@ uuid = { version = "1", features = ["v4"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tower = { version = "0.5", features = ["util"] }
 fancy-regex = "0.14"
+toml_edit = { version = "0.25", features = ["serde"] }
 
 # M5 Studio Remote (device token hashes, connector argv fingerprint; peer WS bridge)
 sha2 = "0.10"

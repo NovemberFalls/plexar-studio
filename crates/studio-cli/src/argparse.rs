@@ -69,6 +69,7 @@ fn specs() -> Vec<Spec> {
             vec![],
         ),
         s("prompt", vec![], vec![pos("worker"), pos("text")]),
+        s("send", vec![], vec![pos("worker"), pos("text")]),
         s("run", vec![], vec![pos("worker"), pos("command")]),
         s(
             "wait",
@@ -164,7 +165,33 @@ fn quoted(items: &[&str]) -> String {
     items.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(", ")
 }
 
+/// The commands `--machine <peer>` can carry to another Studio (O5).
+pub const MACHINE_COMMANDS: [&str; 5] = ["spawn", "list", "read", "send", "close"];
+
+/// `--machine <peer>` (or `--machine=<peer>`) before the command, then the command.
 pub fn parse(argv: &[String]) -> Result<Args, Exit> {
+    let (peer, rest) = match argv.first().map(String::as_str) {
+        Some("--machine") => match argv.get(1) {
+            Some(p) if !is_option_like(p) => (Some(p.clone()), &argv[2..]),
+            _ => return Err(error(help::MAIN, "plexar-studio", "argument --machine: expected one argument")),
+        },
+        Some(a) if a.starts_with("--machine=") => (Some(a["--machine=".len()..].to_string()), &argv[1..]),
+        _ => (None, argv),
+    };
+    let mut args = parse_command(rest)?;
+    if let Some(p) = peer {
+        if p.is_empty() {
+            return Err(error(help::MAIN, "plexar-studio", "argument --machine: expected one argument"));
+        }
+        if !MACHINE_COMMANDS.contains(&args.cmd.as_str()) {
+            return Err(error(help::MAIN, "plexar-studio", &format!("--machine works with {} only", MACHINE_COMMANDS.join(", "))));
+        }
+        args.vals.insert("machine", Val::S(p));
+    }
+    Ok(args)
+}
+
+fn parse_command(argv: &[String]) -> Result<Args, Exit> {
     let main_help = help::MAIN;
     let Some(first) = argv.first() else {
         return Err(error(main_help, "plexar-studio", "the following arguments are required: cmd"));
@@ -374,7 +401,7 @@ mod tests {
     fn errors_use_argparse_shape_and_exit_2() {
         let e = p(&[]).unwrap_err();
         assert_eq!(e.code, 2);
-        assert!(e.stderr.starts_with("usage: plexar-studio [-h]\n"));
+        assert!(e.stderr.starts_with("usage: plexar-studio [-h] [--machine PEER]\n"));
         assert!(e.stderr.ends_with("plexar-studio: error: the following arguments are required: cmd\n"));
         let e = p(&["nope"]).unwrap_err();
         assert!(e.stderr.contains("argument cmd: invalid choice: 'nope' (choose from 'whoami', 'list'"));
@@ -403,6 +430,6 @@ mod tests {
             let e = p(&[name, "-h"]).unwrap_err();
             assert_eq!((e.code, e.stdout.as_str()), (0, *text), "{name}");
         }
-        assert_eq!(help::SUBCOMMANDS.len(), 17);
+        assert_eq!(help::SUBCOMMANDS.len(), 18);
     }
 }

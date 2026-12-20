@@ -54,8 +54,31 @@ const LOG: &str = "studio.remote";
 pub const PROTOCOL_VERSION: u64 = 1;
 
 /// The only session fields a phone is given. No jsonl_path, no cost, no tokens.
-pub const SESSION_FIELDS: [&str; 15] =
-    ["id", "name", "harness", "model", "working_dir", "alive", "activity_state", "created_at", "updated_at", "preview", "branch", "effort", "parent_id", "origin", "pending"];
+pub const SESSION_FIELDS: [&str; 17] = [
+    "id", "name", "harness", "model", "working_dir", "alive", "activity_state", "created_at", "updated_at", "preview", "branch", "effort", "parent_id", "origin", "pending",
+    "machine", "ended",
+];
+
+/// Screen text a folder-trust prompt leaves behind (Claude Code's first-run question).
+const TRUST_MARKERS: [&str; 2] = ["trust this folder", "do you trust the files"];
+
+/// Why a session ended, or Null while it is alive (O2). Exit code from the PTY;
+/// `folder_trust_prompt` when the last screen was the trust question.
+pub fn ended_reason(s: &TerminalSession) -> Value {
+    if s.is_alive() && s.pty.as_ref().is_none_or(|p| p.is_alive()) {
+        return Value::Null;
+    }
+    let exit_code = s.pty.as_ref().and_then(|p| p.exit_code());
+    let screen = lock(&s.screen).screen().contents().to_lowercase();
+    let reason = if TRUST_MARKERS.iter().any(|m| screen.contains(m)) {
+        "folder_trust_prompt"
+    } else if exit_code.is_some_and(|c| c != 0) {
+        "exit_code"
+    } else {
+        "exited"
+    };
+    json!({"reason": reason, "exit_code": exit_code})
+}
 
 /// Per-row fields of a folder listing. `entry_count`, `dirty` and `skipped` are
 /// the desktop picker's affordances and are deliberately dropped.
@@ -381,6 +404,8 @@ impl RemoteGateway {
                 "effort" => self.session_effort(entry),
                 "origin" => json!(origin),
                 "pending" => entry.get("id").and_then(Value::as_str).and_then(|id| self.terminals.get_terminal(id)).and_then(|t| t.pending()).unwrap_or(Value::Null),
+                "machine" => json!(super::peers::local_machine_name()),
+                "ended" => entry.get("id").and_then(Value::as_str).and_then(|id| self.terminals.get_terminal(id)).map(|t| ended_reason(&t)).unwrap_or(Value::Null),
                 k => entry.get(k).cloned().unwrap_or(Value::Null),
             };
             out.insert(key.to_string(), v);
@@ -537,6 +562,7 @@ pub fn phone_router(gw: Arc<RemoteGateway>) -> Router {
         .route("/remote/v1/sessions", get(list_sessions).post(create_session))
         .route("/remote/v1/sessions/{terminal_id}", delete(close_session))
         .route("/remote/v1/sessions/{terminal_id}/input", post(send_input))
+        .route("/remote/v1/sessions/{terminal_id}/read", get(read_session))
         .route("/remote/v1/sessions/{terminal_id}/interrupt", post(interrupt))
         .route("/remote/v1/sessions/{terminal_id}/answer", post(answer))
         .route("/remote/v1/subagents", get(list_subagents))
@@ -837,8 +863,55 @@ async fn send_input(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): Url
         None | Some(Value::Null) => true,
         Some(v) => truthy(v),
     };
+    // O4: what the CLI will do with it, judged before the write changes the screen.
+    let receipt = gw.terminals.get_terminal(&terminal_id).map(|s| input_receipt(&s));
     let accepted = if submit { paste_and_submit(&gw.terminals, &terminal_id, text).await } else { gw.terminals.write_pty_async(&terminal_id, text).await };
-    Json(json!({"accepted": accepted, "duplicate": false})).into_response()
+    let receipt = if accepted { receipt.map(Value::from).unwrap_or(Value::Null) } else { Value::Null };
+    Json(json!({"accepted": accepted, "duplicate": false, "receipt": receipt})).into_response()
+}
+
+/// `held_for_approval` while a prompt waits on screen, `queued` while the CLI is
+/// busy (it takes the text after its turn), else `delivered`.
+pub fn input_receipt(s: &TerminalSession) -> &'static str {
+    if s.pending().is_some() {
+        "held_for_approval"
+    } else if matches!(s.activity_state(), "busy" | "starting") {
+        "queued"
+    } else {
+        "delivered"
+    }
+}
+
+/// O3: the session's recent output as text, as local `plexar-studio read` gives it.
+async fn read_session(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): UrlPath<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let _d = authed!(gw, headers);
+    let Some(session) = gw.terminals.get_terminal(&terminal_id) else { return error(404, "unknown session") };
+    let lines = match q.get("lines").map(|l| l.parse::<i64>()) {
+        None => 80,
+        Some(Ok(n)) => n.clamp(1, 1000) as usize,
+        Some(Err(_)) => return error(400, "lines must be an integer"),
+    };
+    match blocking(move || {
+        let kept: Vec<String> = crate::agents::AgentApi::output_text(&session, None)
+            .split('\n')
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.trim_end().to_string())
+            .collect();
+        let ended = ended_reason(&session);
+        let state = if ended.is_null() { session.activity_state() } else { "ended" };
+        json!({
+            "session": session.id,
+            "machine": super::peers::local_machine_name(),
+            "state": state,
+            "ended": ended,
+            "screen": kept[kept.len().saturating_sub(lines)..].join("\n"),
+        })
+    })
+    .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => r,
+    }
 }
 
 /// Answer the session's waiting prompt (REMOTE.md "Pending prompts"). 409 when
@@ -1156,6 +1229,7 @@ async fn orch_events(State(gw): Gw, headers: HeaderMap, Query(q): Query<HashMap<
             "close_status": e.get("close_status").filter(|v| truthy(v)).cloned().unwrap_or(Value::Null),
             "run_id": e.get("run_id").cloned().unwrap_or(Value::Null),
             "session": session,
+            "machine": super::peers::local_machine_name(),
             "text": bits.join(" \u{b7} "),
         }));
     }
@@ -1489,7 +1563,7 @@ async fn run_stream(gw: Arc<RemoteGateway>, socket: WebSocket, session: Arc<Term
         }
         initial = false;
         if !session.is_alive() {
-            let _ = sink.send(frame(json!({"type": "ended"}))).await;
+            let _ = sink.send(frame(json!({"type": "ended", "machine": super::peers::local_machine_name(), "ended": ended_reason(&session)}))).await;
             break;
         }
         // Every wake re-checks the PTY's own dims; a resize frame only ever

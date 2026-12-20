@@ -137,6 +137,7 @@ async fn every_device_route_requires_a_device() {
         ("GET", "/remote/v1/sessions/a1/messages"),
         ("GET", "/remote/v1/files?path=/x.png"),
         ("GET", "/remote/v1/sessions/a1/commands"),
+        ("GET", "/remote/v1/sessions/a1/read"),
     ] {
         let (s, b) = send(r.app(), m, p, None, TUNNEL_HOST, None).await;
         assert_eq!((s, b), (StatusCode::UNAUTHORIZED, json!({"detail": "unauthorized"})), "{m} {p}");
@@ -504,7 +505,7 @@ async fn sessions_carry_fifteen_fields_in_order_and_derive_the_rest() {
     assert_eq!(list.len(), 2);
     for v in list {
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, SESSION_FIELDS, "exactly the 15 fields, in order");
+        assert_eq!(keys, SESSION_FIELDS, "exactly the 17 fields, in order");
         assert_eq!(v["origin"], "desktop");
         assert_eq!(v["updated_at"], v["created_at"], "no transcript: created_at is the honest answer");
         assert!(v["preview"].is_null());
@@ -574,7 +575,7 @@ async fn input_validation_idempotency_and_unknown_session() {
     // duplicate bookkeeping are what this pins.
     let body = json!({"text": "hello", "submit": false, "request_id": "r-1"});
     let (s, b) = r.call("POST", "/remote/v1/sessions/a1/input", Some(body.clone())).await;
-    assert_eq!((s, b), (StatusCode::OK, json!({"accepted": false, "duplicate": false})));
+    assert_eq!((s, b), (StatusCode::OK, json!({"accepted": false, "duplicate": false, "receipt": null})), "no receipt for undelivered input");
     let (_, b) = r.call("POST", "/remote/v1/sessions/a1/input", Some(body.clone())).await;
     assert_eq!(b, json!({"accepted": true, "duplicate": true}), "a repeat is answered without writing");
     let (_, b) = r.call("POST", "/remote/v1/sessions/a1/input", Some(json!({"text": "hello", "submit": false, "request_id": "r-2"}))).await;
@@ -1302,7 +1303,7 @@ async fn stream_replays_coalesced_then_delivers_a_live_append_and_never_touches_
     assert_eq!(r.gw.registry.count(&r.device_id), 1);
     // The session ends: `ended`, then the server closes.
     s.set_alive(false, "test");
-    assert_eq!(next_json(&mut c).await, json!({"type": "ended"}));
+    assert_eq!(next_json(&mut c).await, json!({"type": "ended", "machine": machine_name(), "ended": {"reason": "exited", "exit_code": null}}));
     assert!(next_json(&mut c).await.get("closed").is_some());
     for _ in 0..50 {
         if r.gw.registry.count(&r.device_id) == 0 {
@@ -1475,4 +1476,65 @@ async fn fork_of_unknown_is_404_and_a_pane_without_a_conversation_is_409() {
     r.add_session("c1", "claude-code", "");
     let (st, _) = r.call("POST", "/remote/v1/sessions", Some(json!({"fork_of": "c1"}))).await;
     assert_eq!(st, StatusCode::CONFLICT, "no transcript: nothing to fork");
+}
+
+// ------------------------------------------------------------------ M6 O1-O4
+
+#[tokio::test]
+async fn rows_and_orch_events_carry_the_machine_and_a_dead_row_says_why_it_ended() {
+    let r = rig();
+    r.add_session("live", "claude-code", "");
+    let dead = r.add_session("dead", "claude-code", "");
+    dead.on_output("Do you trust the files in this folder?\r\n\u{276f} 1. Yes, proceed\r\n");
+    dead.set_alive(false, "test");
+    let (_, list) = r.call("GET", "/remote/v1/sessions", None).await;
+    let row = |id: &str| list["sessions"].as_array().unwrap().iter().find(|v| v["id"] == id).unwrap().clone();
+    assert_eq!(row("live")["machine"], json!(machine_name()));
+    // A bare session has no process, so the list marks it dead; a fresh record is alive.
+    assert!(ended_reason(&TerminalSession::bare("x", "shell", "")).is_null());
+    assert_eq!(row("dead")["ended"], json!({"reason": "folder_trust_prompt", "exit_code": null}));
+    let plain = r.add_session("plain", "shell", "");
+    plain.set_alive(false, "test");
+    assert_eq!(ended_reason(&plain), json!({"reason": "exited", "exit_code": null}));
+    // orch events: the hook's event gains the machine.
+    let hooks = Hooks {
+        orch_events: Some(Arc::new(|_| json!({"up": true, "cursor": 1, "events": [{"id": 1, "kind": "run_closed", "ts": "t", "run_id": "r"}]}))),
+        ..Default::default()
+    };
+    let r2 = rig_with(hooks, true);
+    let (_, b) = r2.call("GET", "/remote/v1/orch/events", None).await;
+    assert_eq!(b["events"][0]["machine"], json!(machine_name()), "{b}");
+}
+
+#[tokio::test]
+async fn read_gives_the_tail_of_the_output_like_the_local_cli() {
+    let r = rig();
+    let s = r.add_session("a1", "shell", "");
+    lock(&s.history).append("one\r\n\x1b[31mtwo\x1b[0m\r\n\r\nthree\r\n");
+    let (st, b) = r.call("GET", "/remote/v1/sessions/a1/read?lines=2", None).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["screen"], "two\nthree");
+    assert_eq!((b["session"].clone(), b["machine"].clone(), b["ended"].clone()), (json!("a1"), json!(machine_name()), Value::Null));
+    let (st, _) = r.call("GET", "/remote/v1/sessions/a1/read?lines=x", None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = r.call("GET", "/remote/v1/sessions/nope/read", None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    s.set_alive(false, "test");
+    let (_, b) = r.call("GET", "/remote/v1/sessions/a1/read", None).await;
+    assert_eq!((b["state"].clone(), b["ended"]["reason"].clone()), (json!("ended"), json!("exited")));
+}
+
+#[test]
+fn input_receipt_is_queued_while_busy_delivered_when_idle_held_on_a_prompt() {
+    let r = rig();
+    let s = r.add_session("a1", "claude-code", "");
+    lock(&s.tracker).state = "busy";
+    lock(&s.tracker).last_output_time = std::time::Instant::now();
+    assert_eq!(input_receipt(&s), "queued");
+    lock(&s.tracker).state = "idle";
+    assert_eq!(input_receipt(&s), "delivered");
+    let p = r.add_session("p1", "claude-code", "");
+    p.on_output("Bash command\r\n\r\n  rm -rf build\r\n\r\nDo you want to proceed?\r\n\u{276f} 1. Yes\r\n  2. No, and tell Claude what to do differently (esc)\r\n");
+    lock(&p.tracker).last_output_time -= Duration::from_secs(2);
+    assert_eq!(input_receipt(&p), "held_for_approval");
 }

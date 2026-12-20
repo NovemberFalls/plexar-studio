@@ -214,6 +214,7 @@ pub fn snapshot(mgr: &PtyManager) -> Value {
         }
         let path = mgr.get_jsonl_path(&s);
         let rows = list_subagents(path.as_deref(), None);
+        log_finished(&rows, path.as_deref(), &s.id, &s.meta.lock().unwrap_or_else(|p| p.into_inner()).name, &s.working_dir);
         if !rows.is_empty() {
             out.insert(s.id.clone(), Value::Array(rows));
         }
@@ -224,6 +225,24 @@ pub fn snapshot(mgr: &PtyManager) -> Value {
         }
     }
     Value::Object(out)
+}
+
+/// Index each finished/stopped row in the persistent run log, once per run (the log dedupes by id).
+fn log_finished(rows: &[Value], jsonl: Option<&Path>, session: &str, title: &str, cwd: &str) {
+    for r in rows {
+        let (Some(id), Some(status)) = (r["id"].as_str(), r["status"].as_str().filter(|s| *s != "running")) else { continue };
+        let log_id = format!("claude:{id}");
+        if !crate::runlog::wants(&log_id) {
+            continue;
+        }
+        let transcript = subagents_dir(jsonl).map(|d| d.join(format!("agent-{id}.jsonl")).to_string_lossy().to_string());
+        let ended = r["updated_at"].clone();
+        crate::runlog::record(json!({
+            "id": log_id, "kind": "claude_agent", "parent_session_id": session, "parent_title": title, "cwd": cwd,
+            "description": r["description"], "model": r["model"], "started": r["started_at"], "ended": ended,
+            "status": status, "result_preview": latest_text(jsonl, id), "transcript_path": transcript,
+        }));
+    }
 }
 
 /// `{"id", "text"}` for one subagent, or None for an unknown terminal. Shared by

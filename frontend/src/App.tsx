@@ -21,6 +21,10 @@ import { toggleDictation, cancelDictation, useDictationState } from "./hooks/use
 import OnboardingModal from "./components/OnboardingModal";
 import WhatsNewDialog, { shouldOpenWhatsNew } from "./components/WhatsNewDialog";
 import BridgeModal from "./components/BridgeModal";
+import NeedsYouPanel from "./components/NeedsYouPanel";
+import RunLogView from "./components/RunLogView";
+import ChangeReview from "./components/ChangeReview";
+import { HARNESSES } from "./modelCatalog";
 import FleetView, { dailyTotalTokens } from "./components/FleetView";
 // One boundary PER full-area view. The root ErrorBoundary in main.jsx is
 // full-screen and never resets, so a fault in any one view took the whole
@@ -223,6 +227,8 @@ const SECTION_TITLES = {
   work: "Workspace",
   chat: "Plexar Chat",
   tasks: "Tasks",
+  attention: "Needs you",
+  runlog: "Run log",
   fleet: "Fleet",
   engine: "Engine",
   reports: "Reports",
@@ -2499,6 +2505,37 @@ export default function App() {
     const id = setInterval(poll, 10000);
     return () => { cancelled = true; clearInterval(id); };
   }, []);
+  // "Needs you" rail badge: polled count of things waiting on the user.
+  const [attentionCount, setAttentionCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const r = await fetch("/api/attention/count");
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!cancelled) setAttentionCount(Number(d?.count) || 0);
+      } catch { /* next poll retries */ }
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+  // Custom harnesses join the picker; the builtins stay as the fallback when the fetch fails.
+  useEffect(() => {
+    fetch("/api/harnesses").then((r) => (r.ok ? r.json() : null)).then((d) => {
+      for (const h of d?.harnesses ?? []) {
+        if (!h.builtin && !HARNESSES.some((x) => x.id === h.id)) HARNESSES.push({ id: h.id, label: h.label });
+      }
+    }).catch(() => {});
+  }, []);
+  // "Review changes" on a sidebar row (Sidebar dispatches this event).
+  const [reviewSessionId, setReviewSessionId] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setReviewSessionId((e as CustomEvent<string>).detail);
+    window.addEventListener("plexar:review-session", on);
+    return () => window.removeEventListener("plexar:review-session", on);
+  }, []);
   const tasksBadge = useMemo(() => {
     if (!frameworkSummary?.up) return null; // hidden when up:false or 0
     return frameworkSummary.pending_approvals > 0 ? frameworkSummary.pending_approvals : null;
@@ -3153,6 +3190,7 @@ export default function App() {
             onSelectSection={selectSection}
             engineStatus={engineStatus}
             tasksBadge={tasksBadge}
+            attentionBadge={attentionCount > 0 ? attentionCount : null}
             user={user}
             projectsDrawerOpen={sidebarOpen && !DRAWER_HIDDEN_SECTIONS.includes(activeSection)}
           />
@@ -3505,6 +3543,34 @@ export default function App() {
                   onError={(m) => toast(`Plexar-Framework: ${m}`, "error")}
                 />
               </ViewBoundary>
+            )}
+
+            {activeSection === "attention" && (
+              <ViewBoundary name="Needs you" resetKey={activeSection}>
+                <div className="flex-1 min-w-0 overflow-auto">
+                  <NeedsYouPanel
+                    onFocusSession={(id: string) => {
+                      const s = sessions.find((x) => x.terminalId === id || x.id === id);
+                      if (!s) return;
+                      setActiveSection("work");
+                      selectSession(s.id);
+                    }}
+                  />
+                </div>
+              </ViewBoundary>
+            )}
+            {activeSection === "runlog" && (
+              <ViewBoundary name="Run log" resetKey={activeSection}>
+                <div className="flex-1 min-w-0 overflow-auto"><RunLogView /></div>
+              </ViewBoundary>
+            )}
+            {reviewSessionId && (
+              <div role="dialog" aria-label="Review changes" style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <div style={{ background: "var(--cc-bg)", border: "1px solid var(--cc-border)", borderRadius: 10, width: "min(900px, 92vw)", maxHeight: "86vh", overflow: "auto", padding: 12 }}>
+                  <button type="button" data-testid="review-close" onClick={() => setReviewSessionId(null)} style={{ float: "right", color: "var(--cc-dim)" }}>Close</button>
+                  <ChangeReview sessionId={reviewSessionId} onDone={() => setReviewSessionId(null)} />
+                </div>
+              </div>
             )}
 
             {/* REPORTS owns "the past" (Phase 7). Clicking a session row obeys

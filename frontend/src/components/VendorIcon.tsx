@@ -8,6 +8,7 @@ const PATHS: Record<string, [label: string, d: string]> = {
 
 /** `kind`: a harness ("claude-code", "codex", "plexar-harness", "shell") or a
  *  subagent's agent_type ("codex"; anything else is one of Claude's own agents). */
+// eslint-disable-next-line react-refresh/only-export-components -- a pure helper shared with tests and the dialog
 export function vendorOf(kind: string | undefined, agent = false): "claude" | "openai" | "plexar" | null {
   if (kind === "codex") return "openai";
   if (kind === "plexar-harness") return "plexar";

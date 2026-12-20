@@ -297,3 +297,42 @@ fn http_round_trip_sends_the_token_and_decodes_errors() {
     assert_eq!(code, 1);
     assert!(payload["error"].as_str().unwrap().starts_with("Studio unreachable: "), "{payload}");
 }
+
+#[test]
+fn machine_routes_spawn_list_read_send_close_through_the_peer_relay() {
+    let seen = |args: &[&str]| {
+        let f = Fake::new(vec![]);
+        assert_eq!(run(args, &f, "from stdin").0, 0, "{args:?}");
+        let got = f.seen.borrow()[0].clone();
+        got
+    };
+    let s = seen(&["--machine", "pr_1", "list"]);
+    assert_eq!((s.method.as_str(), s.path.as_str()), ("GET", "/api/peers/pr_1/sessions"));
+    let s = seen(&["--machine=pr_1", "spawn", "--name", "w", "--harness", "claude-code", "--cwd", "C:/x"]);
+    assert_eq!((s.method.as_str(), s.path.as_str()), ("POST", "/api/peers/pr_1/sessions"));
+    assert_eq!(s.body, Some(json!({"name": "w", "harness": "claude-code", "workdir": "C:/x"})));
+    let s = seen(&["--machine", "pr_1", "read", "t 1", "--lines", "5"]);
+    assert_eq!((s.path.as_str(), s.query.clone()), ("/api/peers/pr_1/sessions/t%201/read", vec![("lines".to_string(), "5".to_string())]));
+    let s = seen(&["--machine", "pr_1", "send", "t1", "-"]);
+    assert_eq!((s.method.as_str(), s.path.as_str()), ("POST", "/api/peers/pr_1/sessions/t1/input"));
+    assert_eq!(s.body, Some(json!({"text": "from stdin", "submit": true})));
+    let s = seen(&["--machine", "pr_1", "close", "t1"]);
+    assert_eq!((s.method.as_str(), s.path.as_str()), ("DELETE", "/api/peers/pr_1/sessions/t1"));
+    // Without --machine, send is the local prompt.
+    let s = seen(&["send", "w", "hi"]);
+    assert_eq!((s.path.as_str(), s.body.clone()), ("/api/agent/w/prompt", Some(json!({"text": "hi"}))));
+    // A spawn option the relay cannot carry is refused before any request.
+    let f = Fake::new(vec![]);
+    assert_eq!(run(&["--machine", "pr_1", "spawn", "--prompt", "x"], &f, "").0, 1);
+    assert!(f.seen.borrow().is_empty());
+}
+
+#[test]
+fn machine_argument_parsing() {
+    let p = |a: &[&str]| argparse::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(p(&["--machine", "pr_1", "read", "w"]).unwrap().s("machine"), Some("pr_1"));
+    assert_eq!(p(&["read", "w"]).unwrap().s("machine"), None);
+    for bad in [&["--machine"][..], &["--machine", "--x", "list"], &["--machine=", "list"], &["--machine", "pr_1", "wait", "w"]] {
+        assert_eq!(p(bad).unwrap_err().code, 2, "{bad:?}");
+    }
+}
