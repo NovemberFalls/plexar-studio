@@ -743,3 +743,18 @@ export function resolveModelSelection(id: unknown, groups?: ModelGroup[] | null)
   if (family) return { entry: null, label: `${family} (alias)`, known: true, isAlias: true };
   return { entry: null, label: typeof id === "string" ? id : "", known: false, isAlias: false };
 }
+
+/** Map Claude Code's "/model" reply text ("Opus 5.5 (1M context)", or one naming an id)
+ *  to a catalog id, or null when nothing in the catalog matches. */
+export function resolveLiveModel(text: string, groups: readonly ModelGroup[]): string | null {
+  const t = text.trim().toLowerCase();
+  const all = groups.flatMap((g) => g.models || []);
+  const byId = all.filter((m) => t.includes(m.id.toLowerCase())).sort((a, b) => b.id.length - a.id.length)[0];
+  if (byId) return byId.id;
+  const base = (label: string) => label.replace(/\s*\(.*\)\s*$/, "").toLowerCase();
+  const wants1m = /\b1m\b/.test(t);
+  const hits = all.filter((m) => t === base(m.label) || t.startsWith(base(m.label) + " "));
+  hits.sort((a, b) => base(b.label).length - base(a.label).length
+    || Number(/\b1m\b/i.test(b.label) === wants1m) - Number(/\b1m\b/i.test(a.label) === wants1m));
+  return hits[0]?.id ?? null;
+}

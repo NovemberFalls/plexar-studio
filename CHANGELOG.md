@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Pasting a large screenshot (over 2 MiB) no longer fails with "Failed to fetch".
+- A pane's header follows a `/model` change made inside the CLI, and shows its effort at narrower widths.
+- Windows notifies you (toast and flashing taskbar button) when a session waits for you or finishes while Studio is in the background.
+
+### Changed
+- Top bar: controls that do not affect sessions (layout, panels, usage, engine, keys, theme, account) sit left of search; the right side keeps only session controls.
 
 ## [3.2.0] - 2026-12-19
 

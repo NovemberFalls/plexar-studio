@@ -131,18 +131,20 @@ export default function CommandBar({
             {workspaceName}
           </span>
         )}
-      </div>
-
-      <PaletteTrigger onOpenPalette={onOpenPalette} />
-
-      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-        {/* The focused session owns this identity, independently of launch defaults. */}
+        <div style={{ flex: 1 }} />
         <UsageLimitsPill
           session={usageSession}
           open={limitsOpen}
           onToggle={() => setLimitsOpen((v) => !v)}
           onClose={() => setLimitsOpen(false)}
         />
+        {/* TopBar portals its view/machine controls here; session controls stay right. */}
+        <div id="commandbar-leading" style={{ display: "flex", alignItems: "center", marginRight: 8 }} />
+      </div>
+
+      <PaletteTrigger onOpenPalette={onOpenPalette} />
+
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginLeft: 8 }}>
         {controls}
       </div>
     </div>

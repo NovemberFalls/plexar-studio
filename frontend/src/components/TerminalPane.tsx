@@ -1039,7 +1039,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
           >
             {modelLabel}
           </span>
-          {(usage?.effort || session.effort) && <span className="ph-t1 text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0" title="Thinking effort" style={{ color: "var(--cc-muted, var(--text-muted))", backgroundColor: "var(--bg-surface)" }}>
+          {(usage?.effort || session.effort) && <span className="ph-t2 text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0" title="Thinking effort" style={{ color: "var(--cc-muted, var(--text-muted))", backgroundColor: "var(--bg-surface)" }}>
             {(usage?.effort || session.effort) === "xhigh" ? "xHigh" : (usage?.effort || session.effort)}
           </span>}
           {session.bypassPermissions && !isShell && (

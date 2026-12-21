@@ -19,6 +19,8 @@
     "shell:allow-open",
     "process:allow-restart",
     "dialog:allow-open",
-    "updater:default"
+    "updater:default",
+    "notification:default",
+    "core:window:allow-request-user-attention"
   ]
 }

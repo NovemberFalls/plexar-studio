@@ -317,8 +317,9 @@ impl TerminalSession {
         let effort = {
             let mut t = lock(&self.tracker);
             t.feed(data);
-            t.effort.clone()
+            (t.effort.clone(), t.live_model.clone())
         };
+        let (effort, live_model) = effort;
         lock(&self.history).append(data);
         {
             let (cols, rows) = self.dims();
@@ -333,6 +334,9 @@ impl TerminalSession {
             m.last_output = Some(Instant::now());
             if let Some(e) = effort {
                 m.effort = e;
+            }
+            if live_model.is_some() {
+                m.live_model = live_model;
             }
         }
         {

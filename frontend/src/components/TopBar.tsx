@@ -5,6 +5,7 @@
    the single source for the model, permission-mode and effort vocabularies a
    session can be configured with. */
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import type { Dispatch, SetStateAction, ReactNode } from "react";
 import DictationButton from "./DictationButton";
 import { PanelLeft, PanelRight, Workflow, ChevronDown, KeyRound, Cpu, LayoutGrid, Rows3, StretchHorizontal } from "lucide-react";
@@ -365,6 +366,10 @@ export default function TopBar({
     onPickerOpenChange?.(modelOpen);
   }, [modelOpen, onPickerOpenChange]);
 
+  // CommandBar's left slot; found after mount since it renders in the same pass.
+  const [leadingSlot, setLeadingSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { if (embedded) setLeadingSlot(document.getElementById("commandbar-leading")); }, [embedded]);
+
   const live = laneLive(localMetrics);
   const liveEta = live ? fmtEta(live.etaSec) : null;
 
@@ -450,7 +455,9 @@ export default function TopBar({
     </button>
   );
 
-  const controls = (
+  // Split by what a control affects: viewControls (machine, keys, look) sit left of
+  // the search box; controls (what a session runs with) keep the right side.
+  const viewControls = (
     <div className="flex items-center" style={{ gap: 7 }}>
       {/* Fleet view lives in the ActivityRail (left) — deliberately NOT
           duplicated here; the top bar owns session levers + the broker. */}
@@ -703,6 +710,32 @@ export default function TopBar({
         {themeOpen && <ThemePopover align="right" onClose={() => setThemeOpen(false)} />}
       </div>
 
+      {/* Avatar */}
+      {user?.picture ? (
+        <img
+          src={user.picture}
+          alt=""
+          className="w-7 h-7 rounded-full"
+          style={{ border: "1px solid var(--border-color)" }}
+        />
+      ) : (
+        <div
+          className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-medium"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            color: "var(--text-secondary)",
+            border: "1px solid var(--border-color)",
+          }}
+        >
+          {(user?.name || "?")[0].toUpperCase()}
+        </div>
+      )}
+
+    </div>
+  );
+
+  const controls = (
+    <div className="flex items-center" style={{ gap: 7 }}>
       {/* Harness picker — sits left of the model pill because it constrains it */}
       <div className="relative">
         <button
@@ -1251,26 +1284,6 @@ export default function TopBar({
       </>
       )}
 
-      {/* Avatar */}
-      {user?.picture ? (
-        <img
-          src={user.picture}
-          alt=""
-          className="w-7 h-7 rounded-full"
-          style={{ border: "1px solid var(--border-color)" }}
-        />
-      ) : (
-        <div
-          className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-medium"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            color: "var(--text-secondary)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          {(user?.name || "?")[0].toUpperCase()}
-        </div>
-      )}
 
     </div>
   );
@@ -1339,12 +1352,12 @@ export default function TopBar({
     // controls there would bury the title.
     return (
       <div className="flex items-center relative" style={{ gap: 7 }}>
-        {layoutToggle}
-        {fillToggle}
+        {leadingSlot && createPortal(
+          <div className="flex items-center" style={{ gap: 7 }}>
+            {sidebarToggle}{layoutToggle}{fillToggle}{runDockToggle}{inspectorToggle}{viewControls}
+          </div>, leadingSlot)}
         {controls}
-        {sidebarToggle}
         {dictationAvailable && <DictationButton onToggle={onToggleDictation} />}
-        {runDockToggle}{inspectorToggle}
         {modal}
       </div>
     );
@@ -1361,7 +1374,7 @@ export default function TopBar({
         {fillToggle}
         <LogoMark size={25} />
       </div>
-      <div className="flex items-center" style={{ gap: 7 }}>{controls}{dictationAvailable && <DictationButton onToggle={onToggleDictation} />}{runDockToggle}{inspectorToggle}</div>
+      <div className="flex items-center" style={{ gap: 7 }}>{viewControls}{controls}{dictationAvailable && <DictationButton onToggle={onToggleDictation} />}{runDockToggle}{inspectorToggle}</div>
       {modal}
     </header>
   );

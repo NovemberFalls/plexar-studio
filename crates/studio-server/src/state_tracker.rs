@@ -13,6 +13,8 @@ static ANSI_RE: LazyLock<Regex> =
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d[\d,]*)\s*tokens?").unwrap());
 static COST_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$(\d+\.?\d*)").unwrap());
 static EFFORT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Set effort level to (\w+)").unwrap());
+// Claude Code's reply to /model, e.g. "Set model to Opus 5.5 (1M context)".
+static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Set model to ([^\r\n]+)").unwrap());
 static CONTEXT_PCT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)context\D{0,30}?(\d{1,3})\s*%").unwrap());
 static OSC_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)").unwrap());
 static TITLE_LEADING_DECORATION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[^A-Za-z0-9_(\\[\"']*\\s*").unwrap());
@@ -70,6 +72,7 @@ pub struct SessionStateTracker {
     pub reported_context_percent: Option<i64>,
     pub derived_context_percent: Option<i64>,
     pub effort: Option<String>,
+    pub live_model: Option<String>,
     pub osc_title: Option<String>,
     /// Claude Code's own record for this process (~/.claude/sessions/<pid>.json).
     /// Its "idle" overrides a stale on-screen "busy" (a partial redraw can leave
@@ -98,6 +101,7 @@ impl SessionStateTracker {
             reported_context_percent: None,
             derived_context_percent: None,
             effort: None,
+            live_model: None,
             osc_title: None,
             claude_status_file: None,
         }
@@ -157,6 +161,9 @@ impl SessionStateTracker {
         }
         if let Some(m) = EFFORT_RE.captures(&clean) {
             self.effort = Some(m[1].to_string());
+        }
+        if let Some(m) = MODEL_RE.captures(&clean) {
+            self.live_model = Some(m[1].trim().to_string());
         }
     }
 
@@ -306,6 +313,8 @@ mod tests {
         assert_eq!(t.output_lines.len(), 3);
         t.feed("10 tokens");
         assert_eq!(t.total_tokens, 1234, "only a larger value replaces");
+        t.feed("\n\x1b[2mSet model to Opus 5.5 (1M context)\x1b[0m\n");
+        assert_eq!(t.live_model.as_deref(), Some("Opus 5.5 (1M context)"));
     }
 
     #[test]

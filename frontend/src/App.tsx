@@ -8,6 +8,7 @@ import {
   reconcileModelForHarness,
   defaultModelForHarness,
   useModelCatalog,
+  resolveLiveModel,
   findModelEntry,
   MODEL_ALIASES,
   DEFAULT_MODEL_ID,
@@ -344,14 +345,26 @@ function saveSessions(sessions: Session[], activeIds: (string | number | null | 
   lsSave(SESSIONS_KEY, toSave);
 }
 
-/** Send a desktop notification if the window is not focused */
+/** Tell Windows a session needs the user (waiting) or finished (busy -> idle) while
+ *  Studio is not focused: a native toast plus a flashing taskbar button. The browser
+ *  Notification API is unreliable inside WebView2, so in Tauri the plugin sends it. */
 function notifyActivityChange(name: string, terminalId: string, prevState: string | undefined, currState: string | undefined): void {
-  if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
-  if (!prevState || !currState) return;
-  if (currState === "waiting" && prevState !== "waiting") {
-    new Notification("Action Required", { body: `${name} is waiting for approval`, tag: `cockpit-${terminalId}` });
-  } else if (currState === "idle" && prevState === "busy") {
-    new Notification("Task Complete", { body: `${name} has finished`, tag: `cockpit-${terminalId}` });
+  if (!prevState || !currState || document.hasFocus()) return;
+  let title: string, body: string;
+  if (currState === "waiting" && prevState !== "waiting") { title = "Action Required"; body = `${name} is waiting for you`; }
+  else if (currState === "idle" && prevState === "busy") { title = "Task Complete"; body = `${name} has finished`; }
+  else return;
+  if ((window as TauriWindow).__TAURI_INTERNALS__) {
+    void (async () => {
+      try {
+        const n = await import("@tauri-apps/plugin-notification");
+        if (await n.isPermissionGranted() || (await n.requestPermission()) === "granted") n.sendNotification({ title, body });
+        const { getCurrentWindow, UserAttentionType } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
+      } catch (e) { console.warn("desktop notification failed", e); }
+    })();
+  } else if ("Notification" in window && Notification.permission === "granted") {
+    new Notification(title, { body, tag: `cockpit-${terminalId}` });
   }
 }
 
@@ -409,6 +422,8 @@ export default function App() {
   // the picker itself still owns display. `source` is what makes the check safe
   // to run at all (see the migration below).
   const { groups: modelGroups, source: modelCatalogSource } = useModelCatalog();
+  const modelGroupsRef = useRef(modelGroups);
+  modelGroupsRef.current = modelGroups;
   const modelMigrationDone = useRef(false);
   // ONE-TIME REPAIR of a stored id that names no model anywhere.
   //
@@ -1496,7 +1511,7 @@ export default function App() {
               // A /model switch inside the CLI: the server reports it as live_model
               // once the transcript shows it. Never taken from t.model, which for
               // other providers is not in the picker's vocabulary.
-              const newModel = typeof t.live_model === "string" && t.live_model ? t.live_model : s.model;
+              const newModel = (typeof t.live_model === "string" && t.live_model && resolveLiveModel(t.live_model, modelGroupsRef.current)) || s.model;
               if (
                 s.model === newModel &&
                 s.activityState === newState &&
