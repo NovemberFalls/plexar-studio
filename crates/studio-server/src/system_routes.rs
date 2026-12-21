@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use axum::{
     body::Body,
-    extract::{Multipart, Path as UrlPath, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, State},
     http::{header, HeaderValue, StatusCode},
     middleware,
     response::{IntoResponse, Response},
@@ -93,7 +93,8 @@ pub fn router(api: St) -> Router {
         .route("/api/cli", get(cli))
         .route("/api/shutdown", post(shutdown))
         .route("/api/models", get(models))
-        .route("/api/upload", post(upload).delete(clear_uploads))
+        // axum defaults to 2 MiB; a full-screen screenshot PNG is larger and the reset surfaces as "Failed to fetch".
+        .route("/api/upload", post(upload).layer(DefaultBodyLimit::max(crate::uploads::MAX_FILE_SIZE as usize + 1024 * 1024)).delete(clear_uploads))
         .route("/api/upload/{name}", get(get_upload))
         .route("/api/browse/git", get(browse_git))
         .route("/api/git/status", get(git_status))
