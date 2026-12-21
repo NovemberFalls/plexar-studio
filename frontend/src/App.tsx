@@ -345,9 +345,7 @@ function saveSessions(sessions: Session[], activeIds: (string | number | null | 
   lsSave(SESSIONS_KEY, toSave);
 }
 
-/** Tell Windows a session needs the user (waiting) or finished (busy -> idle) while
- *  Studio is not focused: a native toast plus a flashing taskbar button. The browser
- *  Notification API is unreliable inside WebView2, so in Tauri the plugin sends it. */
+// The browser Notification API is unreliable inside WebView2, so Tauri uses the plugin.
 function notifyActivityChange(name: string, terminalId: string, prevState: string | undefined, currState: string | undefined): void {
   if (!prevState || !currState || document.hasFocus()) return;
   let title: string, body: string;

@@ -366,7 +366,7 @@ export default function TopBar({
     onPickerOpenChange?.(modelOpen);
   }, [modelOpen, onPickerOpenChange]);
 
-  // CommandBar's left slot; found after mount since it renders in the same pass.
+  // Looked up after mount: CommandBar renders the slot in the same pass.
   const [leadingSlot, setLeadingSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { if (embedded) setLeadingSlot(document.getElementById("commandbar-leading")); }, [embedded]);
 
@@ -455,8 +455,6 @@ export default function TopBar({
     </button>
   );
 
-  // Split by what a control affects: viewControls (machine, keys, look) sit left of
-  // the search box; controls (what a session runs with) keep the right side.
   const viewControls = (
     <div className="flex items-center" style={{ gap: 7 }}>
       {/* Fleet view lives in the ActivityRail (left) — deliberately NOT

@@ -744,8 +744,6 @@ export function resolveModelSelection(id: unknown, groups?: ModelGroup[] | null)
   return { entry: null, label: typeof id === "string" ? id : "", known: false, isAlias: false };
 }
 
-/** Map Claude Code's "/model" reply text ("Opus 5.5 (1M context)", or one naming an id)
- *  to a catalog id, or null when nothing in the catalog matches. */
 export function resolveLiveModel(text: string, groups: readonly ModelGroup[]): string | null {
   const t = text.trim().toLowerCase();
   const all = groups.flatMap((g) => g.models || []);
