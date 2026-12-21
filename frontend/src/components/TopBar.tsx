@@ -501,7 +501,7 @@ export default function TopBar({
             <div
               role="dialog"
               aria-label="Local engine"
-              className="absolute right-0 mt-1 rounded-lg z-50"
+              className="absolute left-0 mt-1 rounded-lg z-50"
               style={{
                 width: 340,
                 maxHeight: "70vh",
@@ -659,7 +659,7 @@ export default function TopBar({
             <div
               role="menu"
               aria-label="Provider keys"
-              className="absolute right-0 mt-1 rounded-lg py-1 z-50"
+              className="absolute left-0 mt-1 rounded-lg py-1 z-50"
               style={{
                 minWidth: 190,
                 backgroundColor: "var(--bg-elevated)",
@@ -705,7 +705,7 @@ export default function TopBar({
           <span style={{ width: 10, height: 10, borderRadius: 999, background: "var(--cc-accent, var(--accent))" }} />
           <ChevronDown size={9} />
         </button>
-        {themeOpen && <ThemePopover align="right" onClose={() => setThemeOpen(false)} />}
+        {themeOpen && <ThemePopover align="left" onClose={() => setThemeOpen(false)} />}
       </div>
 
       {/* Avatar */}

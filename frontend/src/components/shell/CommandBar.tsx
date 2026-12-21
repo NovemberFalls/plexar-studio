@@ -106,6 +106,14 @@ export default function CommandBar({
       }}
     >
       <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        {/* TopBar portals its view/machine controls here; session controls stay right. */}
+        <div id="commandbar-leading" style={{ display: "flex", alignItems: "center", marginRight: 8 }} />
+        <UsageLimitsPill
+          session={usageSession}
+          open={limitsOpen}
+          onToggle={() => setLimitsOpen((v) => !v)}
+          onClose={() => setLimitsOpen(false)}
+        />
         <span
           style={{
             fontSize: 13,
@@ -131,15 +139,6 @@ export default function CommandBar({
             {workspaceName}
           </span>
         )}
-        <div style={{ flex: 1 }} />
-        <UsageLimitsPill
-          session={usageSession}
-          open={limitsOpen}
-          onToggle={() => setLimitsOpen((v) => !v)}
-          onClose={() => setLimitsOpen(false)}
-        />
-        {/* TopBar portals its view/machine controls here; session controls stay right. */}
-        <div id="commandbar-leading" style={{ display: "flex", alignItems: "center", marginRight: 8 }} />
       </div>
 
       <PaletteTrigger onOpenPalette={onOpenPalette} />

@@ -235,7 +235,7 @@ function UsageLimitsView({ open, onToggle, onClose, session }: UsageLimitsPillPr
           <div
             role="dialog"
             aria-label={`${provider} subscription limits`}
-            className="absolute right-0 mt-1 rounded-lg z-50"
+            className="absolute left-0 mt-1 rounded-lg z-50"
             style={{
               width: 300,
               maxHeight: "70vh",
