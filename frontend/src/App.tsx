@@ -94,6 +94,7 @@ const FEATURED_KEY = "cockpit-featured-slot";
 const INSPECTOR_KEY = "cockpit-inspector-open";
 const LAYOUT_MODE_KEY = "cockpit-layout-mode";
 const FILL_WIDTH_KEY = "cockpit-scroll-fill";
+const SHOW_AGENTS_KEY = "cockpit-show-agents";
 const GROUP_ORDER_KEY = "cockpit-group-order";
 
 /** Layout modes. `grid` is the fixed-slot grid that has always shipped;
@@ -499,6 +500,8 @@ export default function App() {
   useEffect(() => { lsSave(EFFORT_KEY, effort); }, [effort]);
   const [fast, setFast] = useState<boolean>(() => lsLoad<boolean>(FAST_KEY, false));
   useEffect(() => { lsSave(FAST_KEY, fast); }, [fast]);
+  const [showAgents, setShowAgents] = useState<boolean>(() => lsLoad<boolean>(SHOW_AGENTS_KEY, true));
+  useEffect(() => { lsSave(SHOW_AGENTS_KEY, showAgents); }, [showAgents]);
   const [layout, setLayout] = useState(() => {
     const v = lsLoad<unknown>(LAYOUT_KEY, 4);
     return typeof v === "number" && v >= 1 && v <= 8 ? v : 4;
@@ -3268,6 +3271,8 @@ export default function App() {
               }}
               lane={laneStripData}
               onOpenLaneDetails={() => setActiveSection("engine")}
+              showAgents={showAgents}
+              onToggleAgents={() => setShowAgents((v) => !v)}
             />
 
           <div className="flex flex-1 min-h-0">

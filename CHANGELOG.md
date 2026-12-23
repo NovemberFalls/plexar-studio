@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.2.2] - 2026-12-23
 
+### Added
+- Session strip: an Agents button shows or hides the sessions running under an open orchestrator.
+
 ### Fixed
 - Files copied in Explorer (Excel, Word, anything) paste into a session as their real paths.
 - Dropping a file on a session accepts every file type; the extension list is gone. The 50 MB per-file limit stays.

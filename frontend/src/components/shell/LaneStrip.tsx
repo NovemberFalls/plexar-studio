@@ -3,6 +3,8 @@
    conventions for pure helpers alongside components). */
 import { ExternalLink, ChevronDown, Cpu } from "lucide-react";
 import type { CSSProperties, DragEvent } from "react";
+import { groupWorkers } from "../../subsessions";
+import type { SessionRecord } from "../../types/api";
 
 export interface LaneSession {
   id: string | number;
@@ -283,6 +285,8 @@ interface LaneStripProps {
   onChipDragStart?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
   lane?: LaneData | null;
   onOpenLaneDetails?: () => void;
+  showAgents?: boolean;
+  onToggleAgents?: () => void;
 }
 
 export default function LaneStrip({
@@ -295,8 +299,13 @@ export default function LaneStrip({
   onChipDragStart,
   lane,
   onOpenLaneDetails,
+  showAgents = true,
+  onToggleAgents,
 }: LaneStripProps) {
-  const list = Array.isArray(sessions) ? sessions : [];
+  const all = Array.isArray(sessions) ? sessions : [];
+  const { top } = groupWorkers(all as unknown as SessionRecord[]);
+  const agentCount = all.length - top.length;
+  const list = showAgents ? all : (top as unknown as LaneSession[]);
   const hasSlot = paneSlotById && typeof paneSlotById.get === "function";
   const hasPoppedOut = poppedOutIds && typeof poppedOutIds.has === "function";
 
@@ -332,6 +341,29 @@ export default function LaneStrip({
           <NewChip onNew={onNew} />
         </div>
       </div>
+      {agentCount > 0 && (
+        <button
+          onClick={onToggleAgents}
+          className="hover-bg-elevated transition-colors"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            height: 26,
+            borderRadius: 8,
+            padding: "0 10px",
+            fontSize: 11,
+            flexShrink: 0,
+            background: "transparent",
+            border: "1px solid var(--cc-border)",
+            color: showAgents ? "var(--cc-accent)" : "var(--cc-dim)",
+          }}
+          title={showAgents ? "Hide agents" : "Show agents"}
+          aria-label="Show agents"
+          aria-pressed={showAgents}
+        >
+          Agents {agentCount}
+        </button>
+      )}
       <LaneMeter lane={lane} onOpenLaneDetails={onOpenLaneDetails} />
     </div>
   );
