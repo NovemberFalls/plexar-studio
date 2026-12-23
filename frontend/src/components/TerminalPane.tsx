@@ -525,7 +525,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         // An image is uploaded to THIS computer, so its path means nothing to a
         // peer's CLI: refuse it there. Text paste is unaffected.
         ...(peerRef.current
-          ? { upload: () => Promise.reject(new Error(PEER_UNAVAILABLE)) }
+          ? { upload: () => Promise.reject(new Error(PEER_UNAVAILABLE)), readPaths: () => Promise.reject(new Error(PEER_UNAVAILABLE)) }
           : {}),
         captureTarget: () => wsRef.current?.readyState === WebSocket.OPEN
           ? { term, socket: wsRef.current, terminalId: terminalIdRef.current } : null,

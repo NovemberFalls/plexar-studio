@@ -173,6 +173,16 @@ describe("terminal clipboard gesture pipeline", () => {
     expect(readText).not.toHaveBeenCalled();
     await f.paste(); expect(f.target.term.paste).toHaveBeenCalledExactlyOnceWith("text only");
   });
+  it("pastes the real paths of files copied in Explorer, quoted, without uploading", async () => {
+    const readPaths = vi.fn(async () => ["C:\\a\\book.xlsx", "C:\\My Docs\\letter.docx"]);
+    const f = fixture({ readPaths });
+    const doc = new Blob(["x"], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    await f.paste(event(doc, "book.xlsx"));
+    expect(f.target.term.paste).toHaveBeenCalledExactlyOnceWith('C:\\a\\book.xlsx "C:\\My Docs\\letter.docx"');
+    await f.paste();
+    expect(f.target.term.paste).toHaveBeenCalledTimes(2);
+    expect(f.upload).not.toHaveBeenCalled();
+  });
   it("prevents overlapping paste events and rejects destination changes during upload", async () => {
     let finish!: Resolver; let current = true;
     const upload = vi.fn((_body: FormData, _opts: { signal: AbortSignal }) => new Promise((resolve) => { finish = resolve; }));

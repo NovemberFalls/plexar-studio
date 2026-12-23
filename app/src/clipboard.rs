@@ -1,4 +1,4 @@
-//! Read-only image fallback for a foreground local terminal paste gesture.
+//! Read-only image and copied-file fallback for a foreground local terminal paste gesture.
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -7,8 +7,7 @@ pub struct ClipboardImage {
     bytes: Vec<u8>,
 }
 
-#[tauri::command]
-pub fn read_clipboard_image(window: tauri::WebviewWindow) -> Result<Option<ClipboardImage>, String> {
+fn check_caller(window: &tauri::WebviewWindow) -> Result<(), String> {
     let url = window.url().map_err(|_| "Cannot verify clipboard caller")?;
     // The embedded bundle (https://tauri.localhost on Windows, tauri://localhost
     // elsewhere) or the sidecar-served fallback UI on 8520.
@@ -20,10 +19,61 @@ pub fn read_clipboard_image(window: tauri::WebviewWindow) -> Result<Option<Clipb
     if !local || !window.is_focused().unwrap_or(false) {
         return Err("Focus the local terminal window before pasting".into());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn read_clipboard_image(window: tauri::WebviewWindow) -> Result<Option<ClipboardImage>, String> {
+    check_caller(&window)?;
     #[cfg(windows)]
     { windows_image() }
     #[cfg(not(windows))]
     { Ok(None) }
+}
+
+/// Full paths of files copied in Explorer; empty when the clipboard holds none.
+#[tauri::command]
+pub fn read_clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+    check_caller(&window)?;
+    #[cfg(windows)]
+    { windows_files() }
+    #[cfg(not(windows))]
+    { Ok(Vec::new()) }
+}
+
+#[cfg(windows)]
+fn windows_files() -> Result<Vec<String>, String> {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(owner: *mut c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn IsClipboardFormatAvailable(format: u32) -> i32;
+        fn GetClipboardData(format: u32) -> *mut c_void;
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn DragQueryFileW(drop: *mut c_void, index: u32, buffer: *mut u16, len: u32) -> u32;
+    }
+    const CF_HDROP: u32 = 15;
+    struct Clipboard;
+    impl Drop for Clipboard { fn drop(&mut self) { unsafe { CloseClipboard(); } } }
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP) == 0 { return Ok(Vec::new()); }
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("Clipboard is busy; try pasting again".into());
+        }
+        let _clipboard = Clipboard;
+        let drop = GetClipboardData(CF_HDROP);
+        if drop.is_null() { return Err("Copied files are unavailable".into()); }
+        let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+        Ok((0..count).map(|i| {
+            let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0);
+            let mut path = vec![0u16; len as usize + 1];
+            let copied = DragQueryFileW(drop, i, path.as_mut_ptr(), len + 1);
+            String::from_utf16_lossy(&path[..copied as usize])
+        }).filter(|p| !p.is_empty()).collect())
+    }
 }
 
 #[cfg(windows)]
@@ -129,6 +179,15 @@ fn dib_to_bmp(dib: Vec<u8>) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::{dib_to_bmp, validate_png};
+    /// Manual: copy files in Explorer (or `Set-Clipboard -Path`), then run with --ignored --nocapture.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads the real clipboard"]
+    fn copied_files_are_listed() {
+        let files = super::windows_files().unwrap();
+        println!("{files:?}");
+        assert!(!files.is_empty());
+    }
     #[test]
     fn bitmap_fixture_and_invalid_offsets() {
         let mut dib = vec![0; 44];

@@ -267,7 +267,7 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
-        .invoke_handler(tauri::generate_handler![clipboard::read_clipboard_image])
+        .invoke_handler(tauri::generate_handler![clipboard::read_clipboard_image, clipboard::read_clipboard_files])
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())

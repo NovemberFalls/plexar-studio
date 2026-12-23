@@ -9,19 +9,8 @@ use crate::m3_support::lock;
 
 pub const MAX_FILE_SIZE: u64 = 50 * 1024 * 1024;
 pub const MAX_UPLOAD_DIR_SIZE: u64 = 200 * 1024 * 1024;
-pub const ALLOWED_EXTENSIONS: [&str; 44] = [
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".py",
-    ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".java", ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".sh",
-    ".bash", ".zsh", ".sql", ".html", ".css", ".scss", ".toml", ".ini", ".cfg", ".env", ".lua", ".kt", ".swift", ".r",
-    ".pdf",
-];
 /// Thumbnails only. No SVG: it carries script.
 pub const PREVIEWABLE: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
-
-/// Python's `ALLOWED_EXTENSIONS`, exactly.
-pub fn allowed(ext: &str) -> bool {
-    ALLOWED_EXTENSIONS.contains(&ext)
-}
 
 pub struct Uploads {
     dir: PathBuf,
@@ -65,10 +54,6 @@ impl Uploads {
 
     /// `_save_one_upload`: (saved path, error), exactly one set. BLOCKING.
     pub fn save(&self, filename: &str, content: &[u8]) -> Result<String, String> {
-        let ext = suffix_lower(filename);
-        if !allowed(&ext) {
-            return Err(format!("Rejected '{filename}': unsupported file type '{ext}'"));
-        }
         let n = content.len() as u64;
         if n > MAX_FILE_SIZE {
             return Err(format!("Rejected '{filename}': exceeds 50MB limit"));
@@ -165,11 +150,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn save_rejects_and_strips() {
+    fn save_takes_any_type_strips_and_caps_size() {
         let d = tempfile::tempdir().unwrap();
         let u = Uploads::at(d.path());
-        assert_eq!(u.save("evil.exe", b"x").unwrap_err(), "Rejected 'evil.exe': unsupported file type '.exe'");
-        assert_eq!(u.save("noext", b"x").unwrap_err(), "Rejected 'noext': unsupported file type ''");
+        for name in ["book.xlsx", "letter.docx", "noext"] {
+            assert!(u.save(name, b"x").unwrap().ends_with(name), "any file type is accepted");
+        }
         let p = u.save("../../etc/x.PNG", b"img").unwrap();
         let saved = Path::new(&p);
         assert_eq!(saved.parent().unwrap(), d.path());

@@ -190,8 +190,8 @@ async fn multipart_upload_saves_and_reports_rejections() {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let b: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(b["paths"].as_array().unwrap().len(), 1);
-    assert_eq!(b["errors"], json!(["Rejected 'b.exe': unsupported file type '.exe'"]));
+    assert_eq!(b["paths"].as_array().unwrap().len(), 2, "any file type is accepted");
+    assert!(b.get("errors").is_none());
     let saved = std::path::PathBuf::from(b["paths"][0].as_str().unwrap());
     let name = saved.file_name().unwrap().to_string_lossy().to_string();
     let req = Request::builder().uri(format!("/api/upload/{name}")).header("host", "127.0.0.1:8520").body(Body::empty()).unwrap();
