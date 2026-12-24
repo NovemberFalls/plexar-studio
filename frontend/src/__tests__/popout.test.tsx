@@ -329,7 +329,7 @@ describe("TerminalPane popout button", () => {
     const { unmount } = await renderPane({ onPopout });
 
     expect(
-      screen.getByRole("button", { name: "Open terminal in separate window" }),
+      screen.getByRole("button", { name: /^Open .* in separate window$/ }),
     ).toBeInTheDocument();
 
     unmount();
@@ -340,7 +340,7 @@ describe("TerminalPane popout button", () => {
     const { unmount } = await renderPane({ onPopout: undefined });
 
     expect(
-      screen.queryByRole("button", { name: "Open terminal in separate window" }),
+      screen.queryByRole("button", { name: /^Open .* in separate window$/ }),
     ).not.toBeInTheDocument();
 
     unmount();
@@ -351,7 +351,7 @@ describe("TerminalPane popout button", () => {
     const onPopout = vi.fn();
     const { unmount } = await renderPane({ onPopout });
 
-    const btn = screen.getByRole("button", { name: "Open terminal in separate window" });
+    const btn = screen.getByRole("button", { name: /^Open .* in separate window$/ });
     fireEvent.click(btn);
 
     expect(onPopout).toHaveBeenCalledTimes(1);

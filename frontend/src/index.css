@@ -150,6 +150,19 @@ button:focus-visible { outline: 1px solid var(--cc-accent); outline-offset: -1px
   flex: 1 1 auto;
   overflow: hidden;
 }
+/* Small icon buttons get a 24px target. In the pane header the extra width
+   overlaps the gaps, so nothing moves. */
+.hit-24,
+.pane-head .icon-tooltip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+.pane-head .icon-tooltip {
+  margin: 0 -3.5px;
+}
 /* <720px: usage figures, effort, pop out / fork / bridge. */
 @container pane-head (max-width: 720px) {
   .ph-t1 { display: none !important; }

@@ -331,10 +331,10 @@ function SessionItem({ session, isActive, onSelect, onDelete }: SessionItemProps
       {session.terminalId && !session.machine && (
         <button
           onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent("plexar:review-session", { detail: String(session.terminalId) })); }}
-          className="opacity-0 group-hover:opacity-100 p-1 rounded transition-all flex-shrink-0 hover-bg-surface"
+          className="opacity-0 group-hover:opacity-100 hit-24 p-1 rounded transition-all flex-shrink-0 hover-bg-surface"
           style={{ color: "var(--cc-muted)" }}
           title="Review changes"
-          aria-label="Review changes"
+          aria-label={`Review changes in ${session.name}`}
           data-testid="review-changes"
         >
           <GitPullRequest size={12} />
@@ -342,9 +342,10 @@ function SessionItem({ session, isActive, onSelect, onDelete }: SessionItemProps
       )}
       <button
         onClick={(e) => { e.stopPropagation(); onDelete(session.id); }}
-        className="opacity-0 group-hover:opacity-100 p-1 rounded transition-all flex-shrink-0 mr-1 hover-color-red"
+        className="opacity-0 group-hover:opacity-100 hit-24 p-1 rounded transition-all flex-shrink-0 mr-1 hover-color-red"
         style={{ color: "var(--cc-muted)" }}
         title="Close session"
+        aria-label={`Close session ${session.name}`}
       >
         <X size={12} />
       </button>
@@ -441,9 +442,9 @@ function SessionWithWorkers({ session, workers = [], agents = [], activeIds, onS
       <div className="flex items-center">
         <button
           onClick={() => setOpen(!open)}
-          className="p-0.5 flex-shrink-0"
-          style={{ color: "var(--cc-muted)", marginLeft: "-14px" }}
-          aria-label={open ? "Collapse workers" : "Expand workers"}
+          className="hit-24 p-0.5 flex-shrink-0"
+          style={{ color: "var(--cc-muted)", margin: "0 -5px 0 -19px" }}
+          aria-label={`${open ? "Collapse" : "Expand"} workers of ${session.name}`}
           aria-expanded={open}
         >
           {open ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
@@ -527,8 +528,10 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
         {hasChildren ? (
           <button
             onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}
-            className="p-0.5 flex-shrink-0"
-            style={{ color: "var(--cc-muted)" }}
+            className="hit-24 p-0.5 flex-shrink-0"
+            style={{ color: "var(--cc-muted)", margin: "0 -5px" }}
+            aria-label={`${expanded ? "Collapse" : "Expand"} folder ${node.name}`}
+            aria-expanded={expanded}
           >
             {expanded
               ? <ChevronDown size={10} />
@@ -694,7 +697,7 @@ function PeerSessionItem({ peerId, remote, isActive, onSelect, onEnd }: PeerSess
         <button
           data-testid="peer-session-end"
           onClick={(e) => { e.stopPropagation(); armedAt.current = Date.now(); setConfirming(true); }}
-          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded transition-all flex-shrink-0 mr-1 hover-color-red"
+          className="opacity-0 group-hover:opacity-100 focus:opacity-100 hit-24 p-1 rounded transition-all flex-shrink-0 mr-1 hover-color-red"
           style={{ color: "var(--cc-muted)" }}
           title="End session on the other machine"
           aria-label="End session on the other machine"
@@ -757,7 +760,7 @@ function PeerFolder({ peerId, path, name, count, onNew, children }: { peerId: st
   return (
     <div data-testid="peer-folder" data-path={path}>
       <div className="group flex items-center gap-1 rounded-md hover-bg-surface" style={{ height: "23px", color: "var(--cc-dim)", paddingRight: "6px" }}>
-        <button onClick={() => setOpen(!open)} className="p-0.5 flex-shrink-0" style={{ color: "var(--cc-muted)" }} aria-expanded={open} aria-label={`Toggle ${name}`}>
+        <button onClick={() => setOpen(!open)} className="hit-24 p-0.5 flex-shrink-0" style={{ color: "var(--cc-muted)", margin: "0 -5px" }} aria-expanded={open} aria-label={`Toggle ${name}`}>
           {open ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
         </button>
         <button className="flex items-center gap-1.5 flex-1 min-w-0 text-left" onClick={() => setOpen(!open)} title={path}>
@@ -769,7 +772,7 @@ function PeerFolder({ peerId, path, name, count, onNew, children }: { peerId: st
           <button
             data-testid="peer-folder-new"
             onClick={() => onNew(peerId, path)}
-            className="p-1 rounded flex-shrink-0 hover-bg-surface"
+            className="hit-24 p-1 rounded flex-shrink-0 hover-bg-surface"
             style={{ color: "var(--cc-muted)" }}
             title={`New session in ${name}`}
             aria-label={`New session in ${name}`}
@@ -897,7 +900,7 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
           <button
             data-testid={`peer-rename-start-${peer.id}`}
             onClick={() => { setRenameError(""); setDraft(peer.label || ""); }}
-            className="p-1 rounded flex-shrink-0 hover-bg-surface"
+            className="hit-24 p-1 rounded flex-shrink-0 hover-bg-surface"
             style={{ color: "var(--cc-muted)" }}
             title={`Rename ${peer.label || peer.id}`}
             aria-label={`Rename ${peer.label || peer.id}`}
@@ -909,7 +912,7 @@ function PeerGroup({ peer, activeKeys, filter, onSelect, onNewSession, onEnd, on
           <button
             data-testid={`peer-new-session-${peer.id}`}
             onClick={() => onNewSession?.(peer.id)}
-            className="p-1 rounded flex-shrink-0 mr-1 hover-bg-surface"
+            className="hit-24 p-1 rounded flex-shrink-0 mr-1 hover-bg-surface"
             style={{ color: "var(--cc-muted)" }}
             title={`New session on ${peer.label || peer.id}`}
             aria-label={`New session on ${peer.label || peer.id}`}
@@ -1148,7 +1151,7 @@ export default function Sidebar({
             <p className="cc-label">Workspaces</p>
             <button
               onClick={() => setShowSaveWorkspace((v) => !v)}
-              className="p-0.5 rounded transition-colors hover-bg-surface"
+              className="hit-24 p-0.5 rounded transition-colors hover-bg-surface"
               style={{ color: "var(--cc-muted)" }}
               title="Save current workspace"
             >
@@ -1206,9 +1209,10 @@ export default function Sidebar({
                   </button>
                   <button
                     onClick={() => onDeleteWorkspace?.(preset.name as string)}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded transition-all hover-color-red"
+                    className="opacity-0 group-hover:opacity-100 hit-24 p-0.5 rounded transition-all hover-color-red"
                     style={{ color: "var(--cc-muted)" }}
                     title="Delete workspace"
+                    aria-label={`Delete workspace ${preset.name}`}
                   >
                     <Trash2 size={10} />
                   </button>

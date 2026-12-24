@@ -51,8 +51,8 @@ describe("pane header sheds items instead of overlapping", () => {
   });
 
   it("interrupt, more-actions, hide and end carry no tier class", () => {
-    for (const label of ["Interrupt session", "More actions", "Hide pane, keep session running", "Close session"]) {
-      const at = head.indexOf(`aria-label="${label}"`);
+    for (const label of ["Interrupt session", "More actions for", "Hide pane", "Close session"]) {
+      const at = head.indexOf(`aria-label={\`${label} `);
       expect(at, label).toBeGreaterThan(-1);
       const btn = head.slice(head.lastIndexOf("<button", at), at);
       expect(btn, label).not.toMatch(/ph-t\d/);

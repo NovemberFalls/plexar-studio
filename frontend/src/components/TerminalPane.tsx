@@ -483,6 +483,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       term.loadAddon(fitAddon);
       term.loadAddon(webLinksAddon);
       term.open(hostEl);
+      term.textarea?.setAttribute("aria-label", `Terminal input, ${session.name}`);
 
       // Canvas renderer — no GPU texture atlas, so it is immune to the
       // multi-context glyph-atlas desync that corrupted WebGL output across
@@ -563,6 +564,12 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         // Ctrl+Shift+Space is dictation, handled globally in App.jsx; the
         // terminal must not also receive it.
         if (ev.ctrlKey && ev.shiftKey && ev.code === "Space") return false;
+
+        // Grid page, pane focus and 2-pane layout belong to App.tsx. xterm would
+        // swallow them and send control codes instead (Ctrl+3 is Esc).
+        if (ev.ctrlKey && !ev.altKey && (ev.shiftKey
+          ? ["PageUp", "PageDown", "@"].includes(ev.key)
+          : /^[1-8]$/.test(ev.key))) return false;
 
         // Ctrl+Shift+F: toggle terminal search
         if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key === "F") {
@@ -711,6 +718,10 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: this effect runs once on mount only; theme/zoom/session changes are handled by dedicated effects below
   }, []); // Only run once on mount
+
+  useEffect(() => {
+    xtermRef.current?.textarea?.setAttribute("aria-label", `Terminal input, ${session.name}`);
+  }, [session.name]);
 
   // Update theme when the theme, the accent, or any per-token override changes
   // — Canvas re-rasterizes automatically. The override map must be in the deps:
@@ -1118,7 +1129,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               className="icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated"
               style={{ color: "var(--red)" }}
               data-tooltip="Interrupt"
-              aria-label="Interrupt session"
+              aria-label={`Interrupt session ${session.name}`}
               title="Interrupt (Esc)"
             >
               <OctagonX size={13} />
@@ -1131,7 +1142,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               className="ph-t1 icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated hover-color-secondary"
               style={{ color: "var(--text-muted)" }}
               data-tooltip="Pop out"
-              aria-label="Open terminal in separate window"
+              aria-label={`Open ${session.name} in separate window`}
             >
               <ExternalLink size={13} />
             </button>
@@ -1143,7 +1154,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               className="ph-t1 icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated hover-color-secondary"
               style={{ color: "var(--text-muted)" }}
               data-tooltip="Fork"
-              aria-label="Fork session (new session, same workdir)"
+              aria-label={`Fork session ${session.name} (new session, same workdir)`}
             >
               <GitFork size={13} />
             </button>
@@ -1208,7 +1219,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               className="ph-t1 icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated hover-color-secondary"
               style={{ color: "var(--text-muted)" }}
               data-tooltip="Bridge"
-              aria-label="Bridge to another session"
+              aria-label={`Bridge ${session.name} to another session`}
             >
               <Link2 size={13} />
             </button>
@@ -1223,7 +1234,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
                 className="icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated hover-color-secondary"
                 style={{ color: "var(--text-muted)" }}
                 data-tooltip="Make featured"
-                aria-label="Make featured"
+                aria-label={`Make ${session.name} featured`}
               >
                 <Star size={13} />
               </button>
@@ -1237,7 +1248,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               className="icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated hover-color-secondary"
               style={{ color: "var(--text-muted)" }}
               data-tooltip="More actions"
-              aria-label="More actions"
+              aria-label={`More actions for ${session.name}`}
               aria-haspopup="menu"
               aria-expanded={actionsMenuOpen}
             >
@@ -1265,7 +1276,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               className="icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated"
               style={{ color: "var(--text-muted)" }}
               data-tooltip="Hide (keeps running)"
-              aria-label="Hide pane, keep session running"
+              aria-label={`Hide pane ${session.name}, keep session running`}
             >
               <Minus size={13} />
             </button>
@@ -1276,7 +1287,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
             className="icon-tooltip p-0.5 rounded transition-colors hover-bg-elevated hover-color-red"
             style={{ color: "var(--text-muted)" }}
             data-tooltip="End session"
-            aria-label="Close session"
+            aria-label={`Close session ${session.name}`}
           >
             <X size={13} />
           </button>
@@ -1353,6 +1364,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
             }}
             className="text-[10px] px-1 py-0.5 rounded hover-bg-elevated"
             style={{ color: "var(--text-muted)" }}
+            aria-label="Close terminal search"
           >
             ✕
           </button>

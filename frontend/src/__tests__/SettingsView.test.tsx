@@ -221,9 +221,7 @@ describe("SettingsView — page frame", () => {
         </ThemeProvider>,
       );
       // Assert on the PANEL, not on the phrase. Matching /is not built yet/ as
-      // text gave a false positive: utils/keybindings.js honestly notes that the
-      // command palette itself is not built (Ctrl+K opens the Projects drawer),
-      // and that truthful copy is page content, not a missing page.
+      // text would also hit truthful page copy that is not a missing page.
       await waitFor(() => expect(screen.queryByTestId("not-built-panel")).not.toBeInTheDocument());
       unmount();
     }

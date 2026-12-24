@@ -84,7 +84,7 @@ describe("TerminalPane on another machine", () => {
   it("names the machine, hides the actions menu and does not rename", async () => {
     await renderPane(PEER, { onRenameSession: vi.fn() });
     expect(screen.getByTestId("pane-machine")).toHaveTextContent("Desk PC");
-    expect(screen.queryByLabelText("More actions")).toBeNull();
+    expect(screen.queryByLabelText(/^More actions/)).toBeNull();
     fireEvent.doubleClick(screen.getByText("Remote one"));
     expect(screen.queryByLabelText("Session name")).toBeNull();
     expect(screen.getByText("Remote one").getAttribute("title")).toMatch(/Not available for a session on another machine/);

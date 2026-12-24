@@ -14,15 +14,15 @@ function LayoutCell({ n, active, onClick }: { n: number; active: boolean; onClic
       aria-pressed={active}
       className="hover-bg-elevated"
       style={{
-        width: 16,
-        height: 16,
+        width: 24,
+        height: 24,
         borderRadius: 4,
         fontSize: 10,
         fontWeight: 500,
         fontFamily: "inherit",
         cursor: "pointer",
         border: "none",
-        lineHeight: "16px",
+        lineHeight: "24px",
         padding: 0,
         color: active ? "var(--cc-bg)" : "var(--cc-dim, var(--text-secondary))",
         background: active ? "var(--cc-accent, var(--accent))" : "transparent",
@@ -95,7 +95,7 @@ export default function StatusStrip({
     <footer
       className="flex items-center justify-between flex-shrink-0"
       style={{
-        height: 24,
+        height: 26,
         padding: "0 12px",
         fontSize: 10,
         color: "var(--cc-muted)",
@@ -140,7 +140,7 @@ export default function StatusStrip({
             onClick={onZoomOut}
             title="Zoom out"
             aria-label="Zoom out"
-            className="flex hover-bg-elevated"
+            className="hit-24 hover-bg-elevated"
             style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent" }}
           >
             <Minus size={12} />
@@ -152,7 +152,7 @@ export default function StatusStrip({
             onClick={onZoomIn}
             title="Zoom in"
             aria-label="Zoom in"
-            className="flex hover-bg-elevated"
+            className="hit-24 hover-bg-elevated"
             style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent" }}
           >
             <Plus size={12} />
@@ -165,9 +165,10 @@ export default function StatusStrip({
             <button
               onClick={() => onPageChange?.(page - 1)}
               disabled={page <= 0}
-              title="Previous page"
+              title="Previous page (Ctrl+Shift+PageUp)"
+              aria-keyshortcuts="Control+Shift+PageUp"
               aria-label="Previous page"
-              className="flex hover-bg-elevated"
+              className="hit-24 hover-bg-elevated"
               style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent", opacity: page <= 0 ? 0.35 : 1 }}
             >
               <ChevronLeft size={12} />
@@ -176,9 +177,10 @@ export default function StatusStrip({
             <button
               onClick={() => onPageChange?.(page + 1)}
               disabled={page >= pageCount - 1}
-              title="Next page"
+              title="Next page (Ctrl+Shift+PageDown)"
+              aria-keyshortcuts="Control+Shift+PageDown"
               aria-label="Next page"
-              className="flex hover-bg-elevated"
+              className="hit-24 hover-bg-elevated"
               style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent", opacity: page >= pageCount - 1 ? 0.35 : 1 }}
             >
               <ChevronRight size={12} />
@@ -200,7 +202,7 @@ export default function StatusStrip({
           onClick={onFlip}
           title="Flip featured pane"
           aria-label="Flip featured pane"
-          className="flex hover-bg-elevated"
+          className="hit-24 hover-bg-elevated"
           style={{ padding: 2, color: "var(--cc-muted)", border: "none", background: "transparent" }}
         >
           <FlipHorizontal2 size={12} />

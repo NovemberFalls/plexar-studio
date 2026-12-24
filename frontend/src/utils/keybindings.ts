@@ -18,9 +18,7 @@
  * A shortcut list that lies is worse than no list: the user presses the key,
  * nothing happens, and they conclude the app is broken. So anything that could
  * not be confirmed in the source is ABSENT rather than guessed. Notably there is
- * NO global Escape-to-interrupt binding — Escape only closes dialogs — and the
- * Ctrl+K "command palette" today focuses the Projects filter rather than opening
- * a palette, which is what its `note` says.
+ * NO global Escape-to-interrupt binding — Escape only closes dialogs.
  *
  * SHAPE
  *   id       stable identifier, `group.action` (also the future settings key)
@@ -111,7 +109,23 @@ export const KEYBINDINGS: Keybinding[] = [
     label: "Open the command palette",
     group: "navigation",
     scope: "Global",
-    note: "The palette itself is not built yet: today this opens the Projects drawer and focuses its filter box.",
+    note: "Finds sessions and views, starts a new session and toggles the Projects drawer.",
+  },
+  {
+    id: "page.next",
+    keys: "Ctrl+Shift+PageDown",
+    label: "Next page of panes",
+    group: "layout",
+    scope: "Global",
+    note: "Grid layout only, when the open sessions fill more than one page.",
+  },
+  {
+    id: "page.previous",
+    keys: "Ctrl+Shift+PageUp",
+    label: "Previous page of panes",
+    group: "layout",
+    scope: "Global",
+    note: "Grid layout only, when the open sessions fill more than one page.",
   },
   ...LAYOUT_BINDINGS,
   ...FOCUS_BINDINGS,

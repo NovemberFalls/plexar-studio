@@ -258,6 +258,7 @@ export function ThemePopover({ onClose, align = "right" }: { onClose: () => void
           <span className="cc-label">Focus glow</span>
           <button
             onClick={() => setGlowEnabled?.(!glowEnabled)}
+            aria-label="Focus glow"
             aria-pressed={glowEnabled}
             style={{
               width: 34, height: 18, borderRadius: 999, position: "relative", cursor: "pointer",

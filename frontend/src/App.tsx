@@ -2312,6 +2312,11 @@ export default function App() {
         e.preventDefault();
         setLayout(8);
       }
+      if (e.ctrlKey && e.shiftKey && (e.key === "PageUp" || e.key === "PageDown")) {
+        e.preventDefault();
+        const step = e.key === "PageDown" ? 1 : -1;
+        if (!scrollMode) setPage((p) => Math.max(0, Math.min(p + step, gridPageCount - 1)));
+      }
       if (e.ctrlKey && !e.shiftKey && e.key >= "1" && e.key <= "8") {
         const i = parseInt(e.key) - 1;
         if (i < layout && activeIds[pageStart + i] != null) {
@@ -2335,7 +2340,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [createSession, activeIds, layout, pageStart, zoomIn, zoomOut, zoomReset, openPalette]);
+  }, [createSession, activeIds, layout, pageStart, scrollMode, gridPageCount, zoomIn, zoomOut, zoomReset, openPalette]);
 
   // Ctrl+MouseWheel zoom
   useEffect(() => {

@@ -89,6 +89,21 @@ describe("real App scroll layout composition", () => {
     expect(container.querySelector('[aria-current="location"]')).toBeNull();
   });
 
+  it("Ctrl+Shift+PageDown/PageUp turn the grid page and stop at the ends", async () => {
+    localStorage.setItem("cockpit-layout", "1");
+    render(<App />);
+    const next = await screen.findByRole("button", { name: "Next page" });
+    const previous = screen.getByRole("button", { name: "Previous page" });
+    const press = (key: string) => fireEvent.keyDown(window, { key, ctrlKey: true, shiftKey: true });
+    press("PageDown");
+    press("PageDown");
+    expect(next).toBeDisabled();
+    press("PageUp");
+    expect(next).toBeEnabled();
+    press("PageUp");
+    expect(previous).toBeDisabled();
+  });
+
   it("the preservation gate rejects a container that virtualizes off-screen panes", () => {
     // Deliberately broken, isolated container: this is the windowing pattern
     // prohibited in the production workspace. Exercise the same identity gate

@@ -213,7 +213,7 @@ describe("TerminalPane — Stop/Interrupt button", () => {
     const { unmount } = await renderPane({
       session: { ...BASE_SESSION, activityState: "idle" },
     });
-    expect(screen.queryByRole("button", { name: "Interrupt session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Interrupt session / })).not.toBeInTheDocument();
     unmount();
   });
 
@@ -221,7 +221,7 @@ describe("TerminalPane — Stop/Interrupt button", () => {
     const { unmount } = await renderPane({
       session: { ...BASE_SESSION, activityState: "busy" },
     });
-    expect(screen.getByRole("button", { name: "Interrupt session" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Interrupt session / })).toBeInTheDocument();
     unmount();
   });
 
@@ -230,7 +230,7 @@ describe("TerminalPane — Stop/Interrupt button", () => {
       session: { ...BASE_SESSION, activityState: "busy" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Interrupt session" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Interrupt session / }));
 
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
@@ -254,7 +254,7 @@ describe("TerminalPane — Stop/Interrupt button", () => {
       toast: toastSpy,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Interrupt session" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Interrupt session / }));
 
     await waitFor(() => {
       expect(toastSpy).toHaveBeenCalledWith("Failed to send interrupt", "error");
@@ -271,7 +271,7 @@ describe("TerminalPane — Stop/Interrupt button", () => {
 describe("TerminalPane — More actions kebab menu", () => {
   async function openMenu(extraProps = {}) {
     const result = await renderPane(extraProps);
-    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for / }));
     return result;
   }
 
@@ -552,7 +552,7 @@ describe("TerminalPane — inline rename", () => {
   it("the kebab's Rename… row opens the same inline input", async () => {
     const { unmount } = await renderPane();
 
-    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for / }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
 
     expect(screen.getByRole("textbox", { name: "Session name" })).toBeInTheDocument();
@@ -584,7 +584,7 @@ describe("TerminalPane — Hide keeps the session, X ends it", () => {
     const onHide = vi.fn();
     const onClose = vi.fn();
     const { unmount } = await renderPane({ onHide, onClose });
-    fireEvent.click(screen.getByLabelText("Hide pane, keep session running"));
+    fireEvent.click(screen.getByLabelText(/^Hide pane .*, keep session running$/));
     expect(onHide).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     unmount();
@@ -593,7 +593,7 @@ describe("TerminalPane — Hide keeps the session, X ends it", () => {
   it("X still ends the session, and is labelled so", async () => {
     const onClose = vi.fn();
     const { unmount } = await renderPane({ onHide: vi.fn(), onClose });
-    const x = screen.getByLabelText("Close session");
+    const x = screen.getByLabelText(/^Close session /);
     expect(x).toHaveAttribute("data-tooltip", "End session");
     fireEvent.click(x);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -602,7 +602,25 @@ describe("TerminalPane — Hide keeps the session, X ends it", () => {
 
   it("no Hide button when the host passes no onHide (popouts)", async () => {
     const { unmount } = await renderPane({});
-    expect(screen.queryByLabelText("Hide pane, keep session running")).toBeNull();
+    expect(screen.queryByLabelText(/^Hide pane .*, keep session running$/)).toBeNull();
+    unmount();
+  });
+});
+
+describe("TerminalPane — app shortcuts", () => {
+  it("leaves page, pane-focus and layout chords to the app, and other keys to the terminal", async () => {
+    const { unmount } = await renderPane({});
+    const { Terminal } = await import("@xterm/xterm");
+    const attach = vi.mocked(Terminal).mock.results.at(-1)!.value.attachCustomKeyEventHandler;
+    await waitFor(() => expect(attach).toHaveBeenCalled());
+    const handle = attach.mock.calls[0][0] as (e: KeyboardEvent) => boolean;
+    const press = (key: string, mods = {}) => handle(new KeyboardEvent("keydown", { key, ctrlKey: true, ...mods }));
+    expect(press("3")).toBe(false);
+    expect(press("@", { shiftKey: true })).toBe(false);
+    expect(press("PageDown", { shiftKey: true })).toBe(false);
+    expect(press("PageDown")).toBe(true);
+    expect(press("3", { altKey: true })).toBe(true);
+    expect(press("3", { ctrlKey: false })).toBe(true);
     unmount();
   });
 });

@@ -85,10 +85,10 @@ describe("Sidebar nesting", () => {
     renderIt(onSelect);
     fireEvent.click(screen.getByText("Session 3.1"));
     expect(onSelect).toHaveBeenCalledWith(2);
-    fireEvent.click(screen.getByLabelText("Collapse workers"));
+    fireEvent.click(screen.getByLabelText(/^Collapse workers of /));
     expect(screen.queryByTestId("worker-list")).toBeNull();
     expect(screen.getByText("1!2w")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Expand workers"));
+    fireEvent.click(screen.getByLabelText(/^Expand workers of /));
     expect(screen.getByTestId("worker-list")).toBeInTheDocument();
   });
 });
