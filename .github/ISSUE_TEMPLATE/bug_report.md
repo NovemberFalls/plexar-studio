@@ -27,8 +27,8 @@ What actually happened.
 
 - **OS:** Windows 10/11, build number
 - **Plexar Studio version:**
-- **Session CLI:** Claude Code or Codex
-- **CLI version:** (`claude --version` or `codex --version`)
+- **Session CLI:** Claude Code, Codex or Antigravity
+- **CLI version:** (`claude --version`, `codex --version` or `agy --version`)
 - **Install type:** desktop installer or source checkout
 - **Layout:** grid or scrolling; docked or popout
 - **Node.js version:** (`node --version`)

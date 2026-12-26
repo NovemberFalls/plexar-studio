@@ -1,6 +1,6 @@
 ---
 name: plexar-studio-workers
-description: "Spawn and drive VISIBLE worker panes in Plexar Studio: Claude Code, Codex, Plexar Harness or a plain shell, optionally on their own git worktree. Use only when the user asks to fan work out to Studio workers / sub-sessions / panes, or names this skill. Requires PLEXAR_STUDIO_TOKEN (set only inside a Studio pane)."
+description: "Spawn and drive VISIBLE worker panes in Plexar Studio: Claude Code, Codex, Antigravity, Plexar Harness or a plain shell, optionally on their own git worktree. Use only when the user asks to fan work out to Studio workers / sub-sessions / panes, or names this skill. Requires PLEXAR_STUDIO_TOKEN (set only inside a Studio pane)."
 ---
 
 # Plexar Studio workers
@@ -43,13 +43,14 @@ confirmed, or an approval was denied / expired / failed / is still pending.
 
 ```bash
 ps spawn --name reviewer --prompt "Review the diff on this branch; list only actionable findings."
+ps spawn --harness antigravity --name ag --prompt "..." # Google Antigravity (agy); --model optional
 ps spawn --harness plexar --name px --prompt "..."     # Plexar Harness on the rig
 ps spawn --harness codex --model gpt-5.5 --name cx     # another harness needs --model
 ps spawn --harness shell --name tests                  # a plain shell for commands
 ps spawn --worktree feat/login --name impl --prompt "..."   # own git worktree + branch
 ```
 
-`--harness`: `claude-code` (default: yours) · `codex` · `plexar` · `shell`.
+`--harness`: `claude-code` (default: yours) · `codex` · `antigravity` · `plexar` · `shell`.
 `--worktree <branch>` creates `<repo>-worktrees/<branch>` next to the repo (a new branch
 from HEAD, or the existing branch) and starts the worker there. `--prompt -` reads stdin.
 Default name is `<your name>.<n>`. Workers are addressed by name or id.

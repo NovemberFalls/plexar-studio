@@ -1,6 +1,6 @@
 # Plexar Studio
 
-A desktop workspace for Claude Code and Codex CLI sessions. Run terminals side by side or in a scrolling layout grouped by project, with saved conversation history, session state, token usage and API-equivalent cost estimates. Native desktop app for Windows, written in Rust and TypeScript; the sidecar builds and tests on Linux.
+A desktop workspace for Claude Code, Codex CLI and Antigravity CLI sessions. Run terminals side by side or in a scrolling layout grouped by project, with saved conversation history, session state, token usage and API-equivalent cost estimates. Native desktop app for Windows, written in Rust and TypeScript; the sidecar builds and tests on Linux.
 
 **AGPL-3.0** · [Latest release](https://github.com/NovemberFalls/plexar-studio/releases/latest)
 
@@ -18,11 +18,12 @@ Install and authenticate at least one supported CLI. The desktop installer bundl
 |---|---|---|
 | **Claude CLI** | `claude --version` | [claude.com/download](https://claude.com/download) or `npm install -g @anthropic-ai/claude-code` |
 | **Codex CLI** | `codex --version` | [OpenAI Codex](https://github.com/openai/codex) |
+| **Antigravity CLI** | `agy --version` | [antigravity.google](https://antigravity.google) |
 | **Rust (stable)** | `cargo --version` | [rustup.rs](https://rustup.rs/) (source builds only) |
 | **Node.js 20+** | `node --version` | [nodejs.org](https://nodejs.org/) (source builds only) |
 | cmake + libclang | `cmake --version` | optional, only to build dictation (`--features studio-server/whisper`) |
 
-Run `claude` or `codex` in a terminal once to confirm authentication before starting Studio. Both CLIs run natively on Windows here; WSL is not required. Studio deliberately disables Claude's auto-updater inside sessions.
+Run `claude`, `codex` or `agy` in a terminal once to confirm authentication before starting Studio. All three CLIs run natively on Windows here; WSL is not required. Studio deliberately disables Claude's auto-updater inside sessions.
 
 ### Upgrading from 2.x
 
@@ -55,9 +56,11 @@ The Python 2.x version is on the `python` branch (`git checkout python`); it use
 
 ### Sessions
 
-Click **+** (or `Ctrl+Shift+N`), choose Claude Code or Codex, pick a working directory and a compatible model, and open. **Bypass permissions** is a per-session toggle; review it before enabling it.
+Click **+** (or `Ctrl+Shift+N`), choose Claude Code, Codex or Antigravity, pick a working directory and a compatible model, and open. **Bypass permissions** is a per-session toggle; review it before enabling it.
 
 The model picker follows the selected CLI. Existing sessions retain their CLI and native conversation identity when restored, including native Codex resumes. The active-session view distinguishes unavailable or last-known conversation data instead of assigning another session's messages or usage to it.
+
+Antigravity sessions use your Google sign-in. "Account default" starts on the model saved in the CLI, and `/model` inside the session changes it. Studio does not read its transcript, token usage or limits (use `/usage` in the session), and an Antigravity session is not reopened after the backend restarts (use `/resume`).
 
 Each pane header has two ways out:
 
@@ -168,7 +171,7 @@ Two dark palettes ship: **VA Night** and **Plexar Studio Blue**. Settings ▸ Ap
 
 ## MCP Servers
 
-Sessions use the [MCP servers](https://modelcontextprotocol.io/) configured for their selected CLI. Configure Claude Code and Codex through their respective CLI settings.
+Sessions use the [MCP servers](https://modelcontextprotocol.io/) configured for their selected CLI. Configure Claude Code, Codex and Antigravity through their respective CLI settings.
 
 Find servers via the [official registry](https://registry.modelcontextprotocol.io/) or the [reference implementations](https://github.com/modelcontextprotocol/servers).
 
@@ -186,6 +189,7 @@ A few are environment variables read by the sidecar at startup:
 | `PORT` | `8520` | Server port |
 | `CLAUDE_CLI_PATH` | none | Full path to the `claude` executable, if it isn't discoverable |
 | `CODEX_CLI_PATH` | none | Full path to the `codex` executable, if it isn't discoverable |
+| `ANTIGRAVITY_CLI_PATH` | none | Full path to the `agy` executable, if it isn't discoverable |
 | `OPENROUTER_API_KEY` | none | Enables OpenRouter models |
 | `COCKPIT_PRICING_REFRESH_HOURS` | `24` | How often to poll for model prices |
 
@@ -268,7 +272,7 @@ All of it runs on push and PR via GitHub Actions (Windows and Linux).
 
 The error message lists every directory that was searched — read it before guessing.
 
-**"[Session ended]" immediately** — inspect Diagnostics and run the selected `claude` or `codex` CLI manually in the same working directory to see its startup error. Confirm authentication and executable selection.
+**"[Session ended]" immediately** — inspect Diagnostics and run the selected `claude`, `codex` or `agy` CLI manually in the same working directory to see its startup error. Confirm authentication and executable selection.
 
 **Port 8520 already in use** — if it is another Plexar Studio, the new one attaches to it. If something else holds the port, Studio names it and refuses to touch it; stop it or set `$env:PORT="9000"` before `cargo run -p studio-server` (and update Vite's development proxy).
 

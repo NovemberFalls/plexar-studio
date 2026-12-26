@@ -50,7 +50,7 @@ options:
 options:
   -h, --help            show this help message and exit
   --name NAME
-  --harness HARNESS     claude-code | codex | plexar (plexar-harness) | shell
+  --harness HARNESS     claude-code | codex | antigravity | plexar (plexar-harness) | shell
   --model MODEL
   --effort EFFORT
   --cwd CWD
