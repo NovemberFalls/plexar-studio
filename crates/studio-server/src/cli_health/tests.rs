@@ -59,6 +59,9 @@ fn version_latest_and_signin_from_fake_binaries() {
     assert_eq!(cur["installed"], false);
     assert!(cur["signed_in"].is_null() && cur["version"].is_null() && cur["latest"].is_null());
     assert!(find(&s, "plexar-harness")["update_command"].is_null());
+    let agy = find(&s, "antigravity");
+    assert_eq!(agy["update_command"], "agy update");
+    assert!(agy["signed_in"].is_null() && agy["latest"].is_null());
 }
 
 #[test]

@@ -444,6 +444,7 @@ async fn spawn_via_manager(
     if !session.process_alive() {
         let cli = match session.harness.as_str() {
             "codex" => "codex",
+            "antigravity" => "agy",
             "plexar-harness" => "plexar-harness",
             _ => "claude",
         };
@@ -527,6 +528,7 @@ async fn peers(State(api): Api, headers: HeaderMap) -> Response {
 fn alias(h: &str) -> String {
     match h {
         "plexar" => "plexar-harness",
+        "agy" => "antigravity",
         "claude" => "claude-code",
         "terminal" => "shell",
         other => other,
@@ -579,7 +581,7 @@ async fn spawn(State(api): Api, headers: HeaderMap, body: Bytes) -> Response {
     let model = match body.get("model") {
         Some(v) if truthy(Some(v)) => pyfmt::to_str(v),
         _ if same => caller_model,
-        _ if harness == "shell" || harness == "plexar-harness" => String::new(),
+        _ if harness == "shell" || harness == "plexar-harness" || harness == "antigravity" => String::new(),
         _ => return err(400, &format!("model is required when the worker's harness ({harness}) differs from yours")),
     };
 

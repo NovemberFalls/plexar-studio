@@ -32,7 +32,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const LATEST_TIMEOUT: Duration = Duration::from_secs(10);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
 const OUTPUT_TAIL: usize = 4096;
-const HARNESSES: [&str; 4] = ["claude-code", "codex", "cursor-agent", "plexar-harness"];
+const HARNESSES: [&str; 5] = ["claude-code", "codex", "antigravity", "cursor-agent", "plexar-harness"];
 
 static SEMVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+\.\d+\.\d+[0-9A-Za-z.+-]*").expect("semver regex"));
 
@@ -54,6 +54,7 @@ fn update_cmd(harness: &str) -> Option<(&'static str, &'static [&'static str])> 
         "claude-code" => Some(("npm", &["i", "-g", "@anthropic-ai/claude-code"])),
         "codex" => Some(("npm", &["i", "-g", "@openai/codex"])),
         "cursor-agent" => Some(("cursor-agent", &["update"])),
+        "antigravity" => Some(("agy", &["update"])),
         _ => None,
     }
 }

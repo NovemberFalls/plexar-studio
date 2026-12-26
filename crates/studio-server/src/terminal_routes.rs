@@ -240,6 +240,7 @@ pub async fn spawn_session(
     if !session.process_alive() {
         let cli = match session.harness.as_str() {
             "codex" => "codex",
+            "antigravity" => "agy",
             "plexar-harness" => "plexar-harness",
             _ => "claude",
         };

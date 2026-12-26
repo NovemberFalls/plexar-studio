@@ -797,8 +797,21 @@ async fn catalog_shapes_default_model_rules_and_the_static_codex_list() {
     assert_eq!(b["harnesses"][1]["models"].as_array().unwrap().len(), 6);
 }
 
+#[tokio::test]
+async fn antigravity_catalog_entry_and_empty_messages() {
+    let r = rig();
+    let (_, b) = r.call("GET", "/remote/v1/catalog", None).await;
+    let agy = &b["harnesses"][2];
+    assert_eq!((agy["id"].clone(), agy["label"].clone(), agy["default_model"].clone()), (json!("antigravity"), json!("Antigravity"), json!("antigravity-default")));
+    assert_eq!(agy["models"].as_array().unwrap().len(), ANTIGRAVITY_MODELS.len());
+    r.add_session("g1", "antigravity", "");
+    let (s, b) = r.call("GET", "/remote/v1/sessions/g1/messages", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((b["messages"].clone(), b["complete"].clone()), (json!([]), json!(true)));
+}
+
 #[test]
-fn the_codex_catalog_matches_the_frontend_catalog() {
+fn the_static_catalogs_match_the_frontend_catalog() {
     // Ported from test_remote_codex_catalog_sync.py: reads the TypeScript as text.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("frontend").join("src").join("modelCatalog.ts");
     let Ok(source) = std::fs::read_to_string(&path) else {
@@ -814,6 +827,10 @@ fn the_codex_catalog_matches_the_frontend_catalog() {
     assert_eq!(server, ids);
     assert!(CODEX_MODELS.iter().all(|(id, label)| !id.is_empty() && !label.is_empty()));
     assert!(CODEX_MODELS.iter().any(|(id, _)| *id == CODEX_DEFAULT_MODEL));
+    let start = source.find("export const ANTIGRAVITY_MODEL_GROUPS").expect("ANTIGRAVITY_MODEL_GROUPS marker was renamed");
+    let end = source[start..].find("];").map(|e| e + start).expect("no terminating ];");
+    let ids: Vec<&str> = re.captures_iter(&source[start..end]).map(|c| c.get(1).unwrap().as_str()).collect();
+    assert_eq!(ANTIGRAVITY_MODELS.map(|(id, _)| id).to_vec(), ids);
 }
 
 // ------------------------------------------------------------------ messages

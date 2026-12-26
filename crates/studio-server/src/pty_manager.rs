@@ -188,6 +188,8 @@ pub(crate) fn live_claude_session(home: &Path, pid: u32) -> Option<String> {
 impl TerminalSession {
     /// A session record with no process behind it (tests, and the shape spawn fills).
     pub fn bare(id: &str, harness: &str, working_dir: &str) -> TerminalSession {
+        let mut tracker = SessionStateTracker::new();
+        tracker.esc_cancels_turn = harness == "antigravity";
         TerminalSession {
             id: id.into(),
             created_at: utc_isoformat(SystemTime::now()),
@@ -204,7 +206,7 @@ impl TerminalSession {
             pty: None,
             alive: AtomicBool::new(true),
             meta: Mutex::new(SessionMeta { name_source: "studio".into(), cols: 120, rows: 30, ..Default::default() }),
-            tracker: Mutex::new(SessionStateTracker::new()),
+            tracker: Mutex::new(tracker),
             history: Mutex::new(TerminalHistory::default()),
             screen: Mutex::new(vt100::Parser::new(nz(30), nz(120), 0)),
             changed: watch::channel(0).0,
@@ -1622,6 +1624,12 @@ mod tests {
         lock(&s.meta).cli_title_checked = None;
         assert_eq!(m.refresh_cli_title(&s), None);
         assert_eq!(s.name(), "qa-codex");
+    }
+
+    #[test]
+    fn antigravity_pane_tracker_ignores_esc_to_cancel_only() {
+        assert!(lock(&TerminalSession::bare("t1", "antigravity", "/c").tracker).esc_cancels_turn);
+        assert!(!lock(&TerminalSession::bare("t2", "claude-code", "/c").tracker).esc_cancels_turn);
     }
 
     #[test]

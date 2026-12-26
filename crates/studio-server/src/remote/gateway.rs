@@ -103,6 +103,15 @@ pub const CODEX_MODELS: [(&str, &str); 6] = [
 ];
 pub const CODEX_DEFAULT_MODEL: &str = "gpt-6-astra";
 
+/// Static on both sides (here and `modelCatalog.ts`); the reasons are noted there.
+pub const ANTIGRAVITY_MODELS: [(&str, &str); 5] = [
+    ("antigravity-default", "Account default"),
+    ("gemini-4-neon", "Gemini Neon"),
+    ("gemini-4-carbon", "Gemini Carbon"),
+    ("gemini-helium", "Gemini Helium"),
+    ("gemini-4-hydrogen", "Gemini Hydrogen"),
+];
+
 pub const LOCATIONS_FILENAME: &str = "remote_locations.json";
 pub const MAX_SAVED_LOCATIONS: usize = 200;
 pub const RESIZE_COLS: (i64, i64) = (20, 500);
@@ -809,6 +818,7 @@ async fn create_session(State(gw): Gw, headers: HeaderMap, body: Bytes) -> Respo
     if !session.process_alive() {
         let cli = match session.harness.as_str() {
             "codex" => "codex",
+            "antigravity" => "agy",
             "plexar-harness" => "plexar-harness",
             _ => "claude",
         };
@@ -1264,6 +1274,7 @@ async fn catalog(State(gw): Gw, headers: HeaderMap) -> Response {
         "harnesses": [
             {"id": "claude-code", "label": "Claude Code", "models": claude_models, "default_model": claude_default},
             {"id": "codex", "label": "Codex", "models": CODEX_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(), "default_model": CODEX_DEFAULT_MODEL},
+            {"id": "antigravity", "label": "Antigravity", "models": ANTIGRAVITY_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(), "default_model": "antigravity-default"},
         ],
         "permission_modes": PERMISSION_MODES.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         "efforts": EFFORTS,
@@ -1304,6 +1315,10 @@ async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
             }
             Err(r) => return r,
         }
+    } else if harness == "antigravity" {
+        // No transcript reader: never fall into another session's Codex rollout.
+        page = Vec::new();
+        complete = true;
     } else {
         let Some(f) = gw.hooks.transcript_codex.clone() else { return error(503, "messages are not available") };
         // Codex ids are rollout byte offsets: its own `before` paging is used directly.

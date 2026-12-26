@@ -1,5 +1,5 @@
 //! Data-driven harness registry: every CLI harness is a `HarnessDescriptor`.
-//! The four built-ins describe how `launch.rs` launches them today (their launch
+//! The five built-ins describe how `launch.rs` launches them today (their launch
 //! code path is unchanged); extra harnesses are `<data_dir>/harnesses/<id>.json`
 //! and launch through `launch::build_custom_plan` (argv only, never a shell).
 //!
@@ -59,6 +59,7 @@ pub fn builtins() -> Vec<HarnessDescriptor> {
     vec![
         d("claude-code", "Claude Code", "claude", s("--model"), s("--resume"), s("--dangerously-skip-permissions"), "esc", s("~/.claude/projects/*/*.jsonl")),
         d("codex", "Codex", "codex", s("-m"), s("resume"), s("--dangerously-bypass-approvals-and-sandbox"), "esc", s("~/.codex/sessions/**/*.jsonl")),
+        d("antigravity", "Antigravity", "agy", s("--model"), s("--resume"), s("--dangerously-skip-permissions"), "esc", None),
         d("plexar-harness", "Plexar Harness", "plexar-harness", None, s("--resume"), None, "esc", None),
         // The shell's program is `launch::shell_command()` (pwsh / $SHELL), resolved at launch.
         d("shell", "Shell", "shell", None, None, None, "ctrl_c", None),

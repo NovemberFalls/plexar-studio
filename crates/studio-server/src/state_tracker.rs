@@ -26,7 +26,7 @@ const WAITING_PATTERNS: [&str; 9] = [
 
 /// Normalize a raw CLI-emitted terminal title, or None if unusable: decode
 /// damage, empty after stripping the leading decoration run, or the bare
-/// binary name ("claude"/"codex").
+/// binary name ("claude"/"codex"/"agy").
 pub fn normalize_cli_title(raw: Option<&str>) -> Option<String> {
     let value = raw?.trim();
     if value.is_empty() || value.contains('\u{fffd}') {
@@ -44,7 +44,7 @@ pub fn normalize_cli_title(raw: Option<&str>) -> Option<String> {
     // sets its own. Both name the program, not the conversation.
     let base = folded.rsplit(['\\', '/']).next().unwrap_or(&folded);
     let base = base.strip_suffix(".exe").unwrap_or(base);
-    if base == "claude" || base == "codex" {
+    if matches!(base, "claude" | "codex" | "agy" | "antigravity") {
         return None;
     }
     Some(value)
@@ -78,6 +78,8 @@ pub struct SessionStateTracker {
     /// Its "idle" overrides a stale on-screen "busy" (a partial redraw can leave
     /// "esc to interrupt" as the newest text long after the turn ended).
     pub claude_status_file: Option<std::path::PathBuf>,
+    /// Antigravity prints "esc to cancel" while a turn runs, so it is not a prompt there.
+    pub esc_cancels_turn: bool,
 }
 
 impl Default for SessionStateTracker {
@@ -104,6 +106,7 @@ impl SessionStateTracker {
             live_model: None,
             osc_title: None,
             claude_status_file: None,
+            esc_cancels_turn: false,
         }
     }
 
@@ -193,6 +196,9 @@ impl SessionStateTracker {
         let tail = last_chars(&self.buffer, 200);
         let low = tail.to_lowercase();
         for p in WAITING_PATTERNS {
+            if self.esc_cancels_turn && p == "Esc to cancel" {
+                continue;
+            }
             if low.contains(&p.to_lowercase()) {
                 self.state = "waiting";
                 return self.state;
@@ -318,6 +324,20 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_esc_to_cancel_is_working_not_waiting() {
+        let screen = "thinking...\nesc to cancel";
+        let mut t = SessionStateTracker::new();
+        t.esc_cancels_turn = true;
+        t.feed(screen);
+        assert_ne!(t.tick_at(later(&t, 2)), "waiting");
+        t.feed("Do you want to proceed?");
+        assert_eq!(t.tick_at(later(&t, 2)), "waiting");
+        let mut c = SessionStateTracker::new();
+        c.feed(screen);
+        assert_eq!(c.tick_at(later(&c, 2)), "waiting", "other harnesses are unchanged");
+    }
+
+    #[test]
     fn osc_title_capture() {
         let mut t = SessionStateTracker::new();
         t.feed("\x1b]0;✳ My Task\x07hello\x1b]8;;http://x\x07");
@@ -333,6 +353,8 @@ mod tests {
         assert_eq!(normalize_cli_title(Some("⠂ (draft) plan  ")), Some("(draft) plan".into()));
         assert_eq!(normalize_cli_title(Some("✳ Claude")), None);
         assert_eq!(normalize_cli_title(Some("codex")), None);
+        assert_eq!(normalize_cli_title(Some(r"C:\x\agy.exe")), None);
+        assert_eq!(normalize_cli_title(Some("antigravity")), None);
         assert_eq!(normalize_cli_title(Some("bad \u{fffd} title")), None);
         assert_eq!(normalize_cli_title(Some("✳ ✶ ")), None);
         assert_eq!(normalize_cli_title(None), None);

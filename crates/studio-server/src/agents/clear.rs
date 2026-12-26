@@ -28,6 +28,7 @@ pub(crate) fn clear_command(harness: &str) -> Option<&'static str> {
     match harness {
         "claude-code" => Some("/clear"),
         "codex" => Some("/new"),
+        "antigravity" => Some("/clear"),
         _ => None,
     }
 }

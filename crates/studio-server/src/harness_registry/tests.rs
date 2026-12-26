@@ -40,6 +40,14 @@ fn builtins_match_launch() {
 }
 
 #[test]
+fn antigravity_builtin_descriptor() {
+    let a = &builtins()[2];
+    assert_eq!((a.id.as_str(), a.label.as_str(), a.command.as_str()), ("antigravity", "Antigravity", "agy"));
+    assert_eq!(a.resume_flag.as_deref(), Some("--resume"));
+    assert!(a.transcript_glob.is_none() && a.builtin);
+}
+
+#[test]
 fn validation() {
     for d in examples() {
         validate(&d).unwrap();
@@ -95,7 +103,7 @@ fn store_and_routes() {
         reg.put(d).unwrap();
     }
     std::fs::write(dir.path().join("harnesses/evil.json"), r#"{"id":"evil","label":"e","command":"a;b","interrupt":"esc"}"#).unwrap();
-    assert_eq!(reg.list().len(), 7);
+    assert_eq!(reg.list().len(), 8);
     assert_eq!(reg.get("aider").unwrap().args, ["--no-pretty"]);
     assert!(reg.delete("shell").is_err());
     assert!(reg.delete("opencode").unwrap());
@@ -115,7 +123,7 @@ fn store_and_routes() {
     };
     let (st, v) = call("GET", "/api/harnesses", "");
     assert_eq!(st, 200);
-    assert_eq!(v["harnesses"].as_array().unwrap().len(), 6);
+    assert_eq!(v["harnesses"].as_array().unwrap().len(), 7);
     assert_eq!(v["harnesses"][0]["builtin"], true);
     let (st, v) = call("PUT", "/api/harnesses/codex", r#"{"label":"x","command":"x","interrupt":"esc"}"#);
     assert_eq!(st, 400, "{v}");

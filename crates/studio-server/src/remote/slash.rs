@@ -69,6 +69,18 @@ const CODEX_BUILTINS: [Builtin; 8] = [
     ("/status", "Show session status", None),
 ];
 
+const ANTIGRAVITY_BUILTINS: [Builtin; 9] = [
+    ("/clear", "Clear the conversation", None),
+    ("/compact", "Compact the context", None),
+    ("/diff", "Show the git diff", None),
+    ("/effort", "Set the reasoning effort", None),
+    ("/model", "Switch the model", None),
+    ("/new", "Start a new conversation", None),
+    ("/resume", "Resume a conversation", None),
+    ("/rewind", "Rewind the conversation", None),
+    ("/usage", "Show usage", None),
+];
+
 const HARNESS_BUILTINS: [Builtin; 2] = [("/clear", "Clear the conversation", None), ("/help", "List the commands", None)];
 
 type Stamp = Vec<(String, u128)>;
@@ -177,6 +189,7 @@ fn scan(home: &Path, working_dir: &str, harness: &str) -> (Stamp, Vec<Value>) {
     if harness != "claude-code" {
         let built: &[Builtin] = match harness {
             "codex" => &CODEX_BUILTINS,
+            "antigravity" => &ANTIGRAVITY_BUILTINS,
             "plexar-harness" => &HARNESS_BUILTINS,
             _ => &[],
         };
@@ -226,6 +239,7 @@ mod tests {
         assert_eq!(c.len(), 8);
         assert_eq!(c[0]["command"], "/clear");
         assert_eq!(catalog(d.path(), "", "plexar-harness").len(), 2);
+        assert_eq!(catalog(d.path(), "", "antigravity").len(), 9);
         assert!(catalog(d.path(), "", "shell").is_empty());
     }
 

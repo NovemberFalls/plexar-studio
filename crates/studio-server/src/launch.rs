@@ -1,5 +1,5 @@
 //! Harness launch: validation, argv and child environment for `claude-code`,
-//! `codex`, `plexar-harness` and `shell`, exactly as `web/pty_manager.py`
+//! `codex`, `antigravity`, `plexar-harness` and `shell`, exactly as `web/pty_manager.py`
 //! `create_terminal` builds them. Pure except for the fast-mode temp file and
 //! the CLI resolvers at the bottom (which read the filesystem).
 //!
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-pub const ALLOWED_HARNESSES: [&str; 4] = ["claude-code", "codex", "plexar-harness", "shell"];
+pub const ALLOWED_HARNESSES: [&str; 5] = ["claude-code", "codex", "antigravity", "plexar-harness", "shell"];
 const ALLOWED_PROVIDERS: [&str; 3] = ["anthropic", "openrouter", "local"];
 const ALLOWED_PERMISSION_MODES: [&str; 6] = ["default", "plan", "acceptEdits", "bypassPermissions", "auto", "dontAsk"];
 const ALLOWED_EFFORT_LEVELS: [&str; 6] = ["", "low", "medium", "high", "xhigh", "max"];
@@ -28,6 +28,8 @@ const ALLOWED_MODELS: [&str; 17] = [
     "claude-fable-5",
 ];
 const ANTHROPIC_MODEL_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
+/// "The account's own default": no `--model` flag is passed.
+pub const ANTIGRAVITY_DEFAULT_MODEL: &str = "antigravity-default";
 pub const CODEX_LOCAL_KEY_ENV: &str = "PLEXAR_STUDIO_LOCAL_KEY";
 
 static ANTHROPIC_MODEL_RE: LazyLock<Regex> =
@@ -227,6 +229,10 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
         return r(format!("The Plexar Harness runs on the Plexar rig and cannot use provider {}.", py_repr(provider)));
     }
 
+    if harness == "antigravity" && provider != "anthropic" {
+        return r(format!("Antigravity uses its own Google sign-in and cannot use provider {}.", py_repr(provider)));
+    }
+
     let model = req.model.as_str();
     let mut openrouter_key: Option<String> = None;
     let mut local_model_id: Option<String> = None;
@@ -284,6 +290,17 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
                 }
                 if !CODEX_MODEL_RE.is_match(model) {
                     return r(format!("Invalid Codex model: {}", py_repr(model)));
+                }
+            }
+            "antigravity" => {
+                if ANTHROPIC_MODEL_ALIASES.contains(&model.trim()) {
+                    return r(format!(
+                        "{} is a Claude Code alias and Antigravity cannot run it — pick an Antigravity model, or switch the harness to Claude Code.",
+                        py_repr(model)
+                    ));
+                }
+                if !model.is_empty() && model != ANTIGRAVITY_DEFAULT_MODEL && !CODEX_MODEL_RE.is_match(model) {
+                    return r(format!("Invalid Antigravity model: {}", py_repr(model)));
                 }
             }
             _ => {
@@ -473,6 +490,8 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
             }
             a
         }
+        "antigravity" if model.is_empty() || model == ANTIGRAVITY_DEFAULT_MODEL => vec!["agy".into()],
+        "antigravity" => vec!["agy".into(), "--model".into(), model.to_string()],
         _ if provider == "openrouter" || provider == "local" => vec!["claude".into()],
         _ => vec!["claude".into(), "--model".into(), model.to_string()],
     };
@@ -528,6 +547,18 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
                 argv.extend(["--sandbox", "read-only", "--ask-for-approval", "untrusted"].map(String::from));
             }
         }
+        "antigravity" => {
+            if effective_bypass {
+                argv.push("--dangerously-skip-permissions".into());
+            } else if let Some(mode) = match pm {
+                "acceptEdits" => Some("accept-edits"),
+                "plan" => Some("plan"),
+                "auto" => Some("auto"),
+                _ => None,
+            } {
+                argv.extend(["--mode".into(), mode.into()]);
+            }
+        }
         _ => {
             if effective_bypass {
                 argv.push("--dangerously-skip-permissions".into());
@@ -565,6 +596,8 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
 
     let display_model = if harness == "shell" {
         "shell".to_string()
+    } else if harness == "antigravity" && model.is_empty() {
+        ANTIGRAVITY_DEFAULT_MODEL.to_string()
     } else if provider == "openrouter" {
         req.provider_model.clone()
     } else if let Some(m) = &local_model_id {
@@ -662,7 +695,7 @@ fn candidate_dirs(home: &Path) -> Vec<PathBuf> {
         let up = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| home.to_path_buf());
         let appdata = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| up.join("AppData").join("Roaming"));
         let local = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| up.join("AppData").join("Local"));
-        vec![up.join(".local").join("bin"), appdata.join("npm"), local.join("Programs").join("claude"), up.join("bin")]
+        vec![up.join(".local").join("bin"), appdata.join("npm"), local.join("Programs").join("claude"), up.join("bin"), local.join("agy").join("bin")]
     } else {
         vec![
             home.join(".local/bin"),
@@ -681,6 +714,7 @@ pub fn resolve_cli(harness: &str, search_path: &str, home: &Path) -> Result<(Str
     let (bin, override_env) = match harness {
         "codex" => ("codex", Some("COCKPIT_CODEX_CLI_PATH")),
         "plexar-harness" => ("plexar-harness", None),
+        "antigravity" => ("agy", Some("ANTIGRAVITY_CLI_PATH")),
         _ => ("claude", Some("CLAUDE_CLI_PATH")),
     };
     if let Some(var) = override_env {
@@ -712,7 +746,9 @@ pub fn resolve_cli(harness: &str, search_path: &str, home: &Path) -> Result<(Str
         }
     }
     let list = searched.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
-    Err(if harness == "codex" {
+    Err(if harness == "antigravity" {
+        format!("Could not find the `agy` CLI. Install Antigravity from https://antigravity.google, then restart Plexar Studio so it picks up the new PATH. If `agy` is installed somewhere unusual, set the ANTIGRAVITY_CLI_PATH environment variable to its full path. Searched PATH plus: {list}")
+    } else if harness == "codex" {
         format!("Could not find the `codex` CLI. Install it with `npm install -g @openai/codex`, then restart Plexar Studio so it picks up the new PATH. If `codex` is installed somewhere unusual, set the COCKPIT_CODEX_CLI_PATH environment variable to its full path. Searched PATH plus: {list}")
     } else {
         format!("Could not find the `claude` CLI. Install Claude Code (https://claude.com/download), then restart Plexar Studio so it picks up the new PATH. If `claude` is installed somewhere unusual, set the CLAUDE_CLI_PATH environment variable to its full path. Searched PATH plus: {list}")
@@ -833,6 +869,71 @@ mod tests {
         assert!(!p.argv.iter().any(|a| a == "--dangerously-skip-permissions"));
         r.model = "claude-opus-5".into();
         assert!(build_plan(&r, &ctx()).unwrap_err().0.contains("is a Claude model and the Codex harness cannot run it"));
+    }
+
+    #[test]
+    fn antigravity_argv_default_and_model_effort() {
+        let mut r = req("antigravity");
+        r.model = ANTIGRAVITY_DEFAULT_MODEL.into();
+        let p = build_plan(&r, &ctx()).unwrap();
+        assert_eq!(p.argv, s(&["agy"]));
+        assert_eq!(p.display_model, ANTIGRAVITY_DEFAULT_MODEL);
+        r.model = String::new();
+        assert_eq!(build_plan(&r, &ctx()).unwrap().display_model, ANTIGRAVITY_DEFAULT_MODEL);
+        r.model = "gemini-4-neon".into();
+        r.effort = "high".into();
+        let p = build_plan(&r, &ctx()).unwrap();
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-4-neon", "--effort", "high"]));
+        assert_eq!(p.display_model, "gemini-4-neon");
+        r.model = "claude-opus-5".into();
+        assert!(build_plan(&r, &ctx()).is_ok(), "agy serves some Claude models");
+    }
+
+    #[test]
+    fn antigravity_permission_modes_and_bypass() {
+        let argv = |mode: &str, bypass: bool| {
+            let mut r = req("antigravity");
+            r.model = String::new();
+            r.permission_mode = mode.into();
+            r.bypass_permissions = bypass;
+            build_plan(&r, &ctx()).unwrap().argv
+        };
+        assert_eq!(argv("default", false), s(&["agy"]));
+        assert_eq!(argv("acceptEdits", false), s(&["agy", "--mode", "accept-edits"]));
+        assert_eq!(argv("plan", false), s(&["agy", "--mode", "plan"]));
+        assert_eq!(argv("auto", false), s(&["agy", "--mode", "auto"]));
+        assert_eq!(argv("dontAsk", false), s(&["agy"]));
+        assert_eq!(argv("bypassPermissions", false), s(&["agy", "--dangerously-skip-permissions"]));
+        assert_eq!(argv("plan", true), s(&["agy", "--dangerously-skip-permissions"]));
+    }
+
+    #[test]
+    fn antigravity_resume_and_continue_use_generic_flags() {
+        let mut r = req("antigravity");
+        r.model = String::new();
+        r.resume_session_id = "abcdef12-3456".into();
+        let p = build_plan(&r, &ctx()).unwrap();
+        assert_eq!(p.argv, s(&["agy", "--resume", "abcdef12-3456"]));
+        assert!(p.resumed_at_spawn && !p.session_id_assigned && p.claude_session_id.is_none());
+        r.resume_session_id = String::new();
+        r.continue_last = true;
+        assert_eq!(build_plan(&r, &ctx()).unwrap().argv, s(&["agy", "--continue"]));
+    }
+
+    #[test]
+    fn antigravity_refusals() {
+        let mut r = req("antigravity");
+        r.model = "sonnet".into();
+        let e = build_plan(&r, &ctx()).unwrap_err().0;
+        assert!(e.contains("is a Claude Code alias and Antigravity cannot run it"), "{e}");
+        r.model = "bad model".into();
+        assert_eq!(build_plan(&r, &ctx()).unwrap_err().0, "Invalid Antigravity model: 'bad model'");
+        r.model = String::new();
+        r.provider = "openrouter".into();
+        assert_eq!(
+            build_plan(&r, &ctx()).unwrap_err().0,
+            "Antigravity uses its own Google sign-in and cannot use provider 'openrouter'."
+        );
     }
 
     #[test]
