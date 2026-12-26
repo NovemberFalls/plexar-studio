@@ -10,7 +10,7 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
 
-export type Harness = "claude-code" | "codex" | "plexar-harness" | "shell";
+export type Harness = "claude-code" | "codex" | "antigravity" | "plexar-harness" | "shell";
 export type ActivityState = "idle" | "busy" | "waiting" | "starting" | (string & {});
 
 /** One record from GET /api/terminals (`pty_manager._session_to_dict`). */

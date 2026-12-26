@@ -3,7 +3,7 @@ import { HARNESSES, reconcileModelForHarness } from "../modelCatalog";
 
 describe("Plexar Harness in the shared harness list", () => {
   it("is offered wherever HARNESSES is rendered (TopBar pill and New Session dialog)", () => {
-    expect(HARNESSES.map((h) => h.id)).toEqual(["claude-code", "codex", "plexar-harness"]);
+    expect(HARNESSES.map((h) => h.id)).toEqual(["claude-code", "codex", "antigravity", "plexar-harness"]);
   });
 
   it("switching to it keeps the stored Claude model instead of replacing it", () => {

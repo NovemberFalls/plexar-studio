@@ -151,12 +151,13 @@ function UsageLimitsView({ open, onToggle, onClose, session }: UsageLimitsPillPr
   const terminalId = session?.terminalId;
   const hasSession = Boolean(session);
   const isCodex = hasSession && harness === "codex";
-  const provider = !hasSession ? "Session" : isCodex ? "Codex" : "Claude";
+  const isAntigravity = hasSession && harness === "antigravity";
+  const provider = !hasSession ? "Session" : isCodex ? "Codex" : isAntigravity ? "Antigravity" : "Claude";
 
   const load = useCallback(async (force = false) => {
     const generation = ++request.current;
-    if (!hasSession || (harness === "codex" && !terminalId)) {
-      setData({ available: false, detail: !hasSession ? "Focus a session to view its subscription limits." : "Codex session limits are not available yet." });
+    if (!hasSession || harness === "antigravity" || (harness === "codex" && !terminalId)) {
+      setData({ available: false, detail: !hasSession ? "Focus a session to view its subscription limits." : harness === "antigravity" ? "Studio cannot read Antigravity limits. Run /usage in the session." : "Codex session limits are not available yet." });
       setLoading(false);
       return;
     }

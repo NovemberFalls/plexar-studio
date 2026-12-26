@@ -465,9 +465,10 @@ export function ModelCatalogProvider({ children }: { children?: ReactNode }) {
 
 /* ── Harness selection ────────────────────────────────────────────────────────
  *
- * Plexar Studio can drive TWO different CLIs in a pane: Anthropic's `claude`
- * (harness "claude-code") and OpenAI's `codex` (harness "codex"). They are not
- * two skins on one model list — each one can only speak to the models its own
+ * Plexar Studio can drive several different CLIs in a pane: Anthropic's `claude`
+ * (harness "claude-code"), OpenAI's `codex` (harness "codex") and Google's `agy`
+ * (harness "antigravity"). They are not
+ * skins on one model list — each one can only speak to the models its own
  * CLI knows how to reach, so the picker must narrow with the harness or it
  * offers choices that fail at spawn time, far from the click that made them.
  *
@@ -480,6 +481,7 @@ export function ModelCatalogProvider({ children }: { children?: ReactNode }) {
 export const HARNESSES: { id: string; label: string }[] = [
   { id: "claude-code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
+  { id: "antigravity", label: "Antigravity" },
   // A PTY harness like codex: POST /api/terminals with harness "plexar-harness".
   { id: "plexar-harness", label: "Plexar Harness" },
 ];
@@ -521,6 +523,25 @@ export const CODEX_MODEL_GROUPS: ModelGroup[] = [
 
 const CODEX_IDS = new Set<string>(CODEX_MODEL_GROUPS.flatMap((g) => g.models.map((m) => m.id)));
 
+// Static, mirrored in crates/studio-server/src/remote/gateway.rs; checked against
+// `agy models` 1.6.4 on 2026-12-25. "antigravity-default" passes no --model. The Claude
+// models agy also serves are left out: their ids would clash with Claude Code's own.
+export const ANTIGRAVITY_MODEL_GROUPS: ModelGroup[] = [
+  {
+    label: "Antigravity",
+    harness: "antigravity",
+    models: [
+      { id: "antigravity-default", label: "Account default", provider: "antigravity" },
+      { id: "gemini-4-neon", label: "Gemini Neon", provider: "antigravity" },
+      { id: "gemini-4-carbon", label: "Gemini Carbon", provider: "antigravity" },
+      { id: "gemini-helium", label: "Gemini Helium", provider: "antigravity" },
+      { id: "gemini-4-hydrogen", label: "Gemini Hydrogen", provider: "antigravity" },
+    ],
+  },
+];
+
+const ANTIGRAVITY_IDS = new Set<string>(ANTIGRAVITY_MODEL_GROUPS.flatMap((g) => g.models.map((m) => m.id)));
+
 /** Row- and group-level reason for a local engine MEASURED not to serve the
  *  Responses API, under the Codex harness.
  *
@@ -542,8 +563,8 @@ export const CODEX_LOCAL_UNSUPPORTED_NOTE =
 
 /** Which harness can run `modelId`. "any" ONLY for OpenRouter, which both CLIs
  *  genuinely reach (Codex via its custom model_provider, Claude Code via the
- *  ANTHROPIC_* swap). "codex" for a Codex catalog id, and "claude-code"
- *  otherwise. Unrecognized ids fall to "claude-code" for the same reason
+ *  ANTHROPIC_* swap). "codex" for a Codex catalog id, "antigravity" for an
+ *  Antigravity catalog id, and "claude-code" otherwise. Unrecognized ids fall to "claude-code" for the same reason
  *  getModelProvider() calls them anthropic: an id we do not know is far more
  *  likely a model newer than this file than a foreign one.
  *
@@ -564,6 +585,7 @@ export const CODEX_LOCAL_UNSUPPORTED_NOTE =
  *  a claim about machine state we have not earned. */
 export function getModelHarness(modelId: unknown): string {
   if (CODEX_IDS.has(modelId as string)) return "codex";
+  if (ANTIGRAVITY_IDS.has(modelId as string)) return "antigravity";
   const provider = getModelProvider(modelId);
   if (provider === "openrouter") return "any";
   if (provider === "local") {
@@ -609,7 +631,8 @@ export function reconcileModelForHarness(model: string, harness: string): { mode
   // model as-is so switching back does not find it silently replaced.
   if (harness === "plexar-harness") return { model, changed: false };
   const owner = getModelHarness(model);
-  if (owner === "any" || owner === harness) return { model, changed: false };
+  // Antigravity reaches neither OpenRouter nor local engines: "any" resets too.
+  if ((owner === "any" && harness !== "antigravity") || owner === harness) return { model, changed: false };
   return { model: defaultModelForHarness(harness), changed: true };
 }
 
@@ -624,6 +647,7 @@ export function reconcileModelForHarness(model: string, harness: string): { mode
  *  Code the moment the user switches back. */
 export function groupsForHarness(groups: ModelGroup[] | null | undefined, harness: string): ModelGroup[] {
   const list = Array.isArray(groups) ? groups : [];
+  if (harness === "antigravity") return ANTIGRAVITY_MODEL_GROUPS;
   if (harness !== "codex") return list; // claude-code: exactly today's behaviour
   const openrouter = list.filter((g) => g?.provider === "openrouter");
   // Only an engine MEASURED not to serve the Responses API is narrowed here.
@@ -663,6 +687,7 @@ export const DEFAULT_MODEL_ID = "claude-sonnet-5";
 /** The model a session falls back to when the current selection is not valid
  *  for the harness being switched to. */
 export function defaultModelForHarness(harness: string): string {
+  if (harness === "antigravity") return "antigravity-default";
   return harness === "codex" ? "gpt-5.6-terra" : DEFAULT_MODEL_ID;
 }
 
@@ -699,7 +724,7 @@ export const MODEL_ALIASES: Record<string, string> = {
 
 /** Resolves `id` to its catalog entry across EVERY harness — the supplied
  *  `groups` (live or fallback anthropic + openrouter + local) AND the static
- *  CODEX_MODEL_GROUPS, which useModelCatalog() deliberately excludes so the
+ *  CODEX_MODEL_GROUPS and ANTIGRAVITY_MODEL_GROUPS, which useModelCatalog() deliberately excludes so the
  *  Claude Code picker does not offer models it cannot launch. That exclusion is
  *  right for OFFERING and wrong for LABELLING: a Codex id is a real selection
  *  and must render its own name, not the first Anthropic entry.
@@ -708,7 +733,7 @@ export const MODEL_ALIASES: Record<string, string> = {
  *  consolation prize — that substitution is the whole bug. */
 export function findModelEntry(id: unknown, groups?: ModelGroup[] | null): ModelEntry | null {
   if (typeof id !== "string" || !id) return null;
-  const lists = [Array.isArray(groups) && groups.length > 0 ? groups : FALLBACK_MODEL_GROUPS, CODEX_MODEL_GROUPS];
+  const lists = [Array.isArray(groups) && groups.length > 0 ? groups : FALLBACK_MODEL_GROUPS, CODEX_MODEL_GROUPS, ANTIGRAVITY_MODEL_GROUPS];
   for (const list of lists) {
     for (const group of list) {
       for (const model of group?.models || []) {
