@@ -41,6 +41,10 @@ releases/
 # Reaper hygiene-tool incremental review cache
 .reaper/
 
+# Graphify local AST graph + agent rules
+graphify-out/
+.agents/
+
 # Local build/release artifact downloads (not project-relative Downloads folder)
 downloads/
 
