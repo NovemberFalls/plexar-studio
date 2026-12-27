@@ -52,6 +52,7 @@ whisper-rs = { version = "0.16", optional = true }
 ed25519-dalek = "2"
 snow = "0.10.3"
 vt100 = "0.18.1"
+studio-protocol = { path = "../studio-protocol" }
 
 [features]
 default = []

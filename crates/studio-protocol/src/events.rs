@@ -1,0 +1,103 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StudioEvent {
+    Snapshot { seq: u64, terminals: Vec<crate::terminal::TerminalRecord> },
+    TerminalUpdated { seq: u64, terminal: Box<crate::terminal::TerminalRecord> },
+    TerminalRemoved { seq: u64, id: String },
+    AttentionChanged { seq: u64, count: usize },
+    Heartbeat { seq: u64 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::TerminalRecord;
+
+    fn make_record() -> TerminalRecord {
+        TerminalRecord {
+            id: "id-1".to_string(),
+            name: "term".to_string(),
+            name_source: "auto".to_string(),
+            cli_title: None,
+            model: "gpt-4".to_string(),
+            live_model: None,
+            provider: "openai".to_string(),
+            harness: "codex".to_string(),
+            created_at: "2024-01-01T00:00:00Z".to_string(),
+            working_dir: "/tmp".to_string(),
+            parent_id: None,
+            codex_session_id: None,
+            jsonl_path: None,
+            claude_session_id: None,
+            bypass_permissions: false,
+            cols: 80,
+            rows: 24,
+            alive: true,
+            activity_state: "idle".to_string(),
+            tokens: 100,
+            cost: 0.01,
+            context_percent: None,
+            origin: None,
+        }
+    }
+
+    #[test]
+    fn snapshot_roundtrip_and_kind() {
+        let ev = StudioEvent::Snapshot { seq: 1, terminals: vec![make_record()] };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "snapshot");
+        assert_eq!(val["seq"], 1);
+        assert!(val["terminals"].is_array());
+        // origin omitted inside terminal
+        assert!(val["terminals"][0].get("origin").is_none());
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn terminal_updated_roundtrip_and_kind() {
+        let ev = StudioEvent::TerminalUpdated { seq: 2, terminal: Box::new(make_record()) };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "terminal_updated");
+        assert_eq!(val["seq"], 2);
+        assert!(val["terminal"].is_object());
+        // origin omitted inside terminal
+        assert!(val["terminal"].get("origin").is_none());
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn terminal_removed_roundtrip_and_kind() {
+        let ev = StudioEvent::TerminalRemoved { seq: 3, id: "x".to_string() };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "terminal_removed");
+        assert_eq!(val["seq"], 3);
+        assert_eq!(val["id"], "x");
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn attention_changed_roundtrip_and_kind() {
+        let ev = StudioEvent::AttentionChanged { seq: 4, count: 2 };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "attention_changed");
+        assert_eq!(val["seq"], 4);
+        assert_eq!(val["count"], 2);
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn heartbeat_roundtrip_and_kind() {
+        let ev = StudioEvent::Heartbeat { seq: 5 };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "heartbeat");
+        assert_eq!(val["seq"], 5);
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+}

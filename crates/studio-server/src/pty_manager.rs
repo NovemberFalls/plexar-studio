@@ -1245,6 +1245,18 @@ impl PtyManager {
     }
 }
 
+impl crate::injection::InjectionTarget for PtyManager {
+    fn write_pty_async(&self, terminal_id: &str, data: &str) -> impl std::future::Future<Output = bool> + Send {
+        PtyManager::write_pty_async(self, terminal_id, data)
+    }
+    fn session_idle_and_quiet(&self, terminal_id: &str, quiet_window: Duration) -> Option<bool> {
+        let session = self.get_terminal(terminal_id)?;
+        if !session.is_alive() { return None; }
+        let typing = session.last_user_input().map(|t| t.elapsed() < quiet_window).unwrap_or(false);
+        Some(!typing && session.activity_state() == "idle")
+    }
+}
+
 fn resolve_max_sessions(settings: &SettingsStore) -> usize {
     if let Ok(v) = std::env::var("MAX_SESSIONS") {
         match v.parse::<i64>() {

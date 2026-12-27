@@ -44,8 +44,8 @@ pub mod settings_keys;
 pub mod vllm_shim;
 pub mod window_watchdog;
 
-// M3 stores. They must sit at the crate root: they refer to each other as
-// `crate::pricing`, `crate::usage`, `crate::m3_support` (see m3_modules.rs).
+// Billing stores (formerly M3). They must sit at the crate root: they refer
+// to each other as `crate::pricing`, `crate::usage`, `crate::m3_support`.
 // The two lint allowances are pre-existing style findings in those modules
 // (owned by their own card), surfaced only now that the modules are declared.
 #[allow(clippy::unnecessary_map_or)]
@@ -63,25 +63,26 @@ pub mod harness_config;
 pub mod profiles;
 pub mod cli_health;
 pub mod harness_registry;
+pub mod domains;
 
 use axum::{middleware, Router};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The M3 usage/money stores, opened against `<data>/usage.sqlite3` and
+/// The billing usage/money stores, opened against `<data>/usage.sqlite3` and
 /// `<data>/pricing.sqlite3`.
-pub struct M3 {
+pub struct BillingStores {
     pub tracker: Arc<usage::UsageTracker>,
     pub pricing: Arc<pricing::PricingApi>,
     pub spend: Arc<spend::SpendGuard>,
     pub anthropic: Arc<anthropic_usage::AnthropicUsage>,
 }
 
-impl M3 {
+impl BillingStores {
     /// Open both stores and build the services. BLOCKING (SQLite open,
     /// schema migration, cost backfill): call before the runtime or from
     /// `spawn_blocking`.
-    pub fn open(data_dir: &std::path::Path, settings: settings::SettingsStore) -> Result<M3, m3_support::StoreError> {
+    pub fn open(data_dir: &std::path::Path, settings: settings::SettingsStore) -> Result<BillingStores, m3_support::StoreError> {
         let store = Arc::new(pricing::PricingStore::open(&data_dir.join("pricing.sqlite3"))?);
         let tracker = Arc::new(usage::UsageTracker::open(&data_dir.join("usage.sqlite3"), Some(store.clone()))?);
         let cfg = settings::SettingsStore::new(data_dir);
@@ -95,13 +96,15 @@ impl M3 {
         });
         let pricing_api = Arc::new(pricing::PricingApi::new(store.clone()).with_key(key));
         let spend = Arc::new(spend::SpendGuard::new(tracker.clone(), store, Arc::new(move || settings.read())));
-        Ok(M3 { tracker, pricing: pricing_api, spend, anthropic: Arc::new(anthropic_usage::AnthropicUsage::new()) })
+        Ok(BillingStores { tracker, pricing: pricing_api, spend, anthropic: Arc::new(anthropic_usage::AnthropicUsage::new()) })
     }
 }
 
 /// The usage stores, filled once: at startup, or after the first-start import
 /// finishes in the background. Long-lived hooks read it at call time.
-pub type M3Cell = Arc<std::sync::OnceLock<M3>>;
+pub type BillingCell = Arc<std::sync::OnceLock<BillingStores>>;
+pub type M3 = BillingStores;
+pub type M3Cell = BillingCell;
 
 /// Long-lived services the sub-routers share. `app()` is a pure function of
 /// these, so rebuilding the router (after the import) keeps every piece of
@@ -112,7 +115,7 @@ pub struct Services {
     pub uploads: Arc<uploads::Uploads>,
     /// Empty when the stores are not open (yet, or at all): the usage/money
     /// routes are then absent (404) and session create is not spend-gated.
-    pub m3: M3Cell,
+    pub m3: BillingCell,
     /// Where `~/.claude` lives (tests point it at a temp dir).
     pub home: PathBuf,
     pub data_dir: PathBuf,
@@ -183,7 +186,7 @@ impl launch::LocalProviders for LocalAdapter {
 }
 
 /// The spend guard, when the stores are open.
-fn spend_of(m3: &M3Cell) -> terminal_routes::SpendGate {
+fn spend_of(m3: &BillingCell) -> terminal_routes::SpendGate {
     m3.get().map(|m| m.spend.clone())
 }
 
@@ -192,7 +195,7 @@ impl Services {
         core: Arc<routes::AppState>,
         terminals: Arc<pty_manager::PtyManager>,
         uploads: Arc<uploads::Uploads>,
-        m3: Option<M3>,
+        m3: Option<BillingStores>,
         home: PathBuf,
         data_dir: PathBuf,
     ) -> Services {
@@ -226,7 +229,7 @@ impl Services {
         };
         let logs = logging::log_control(&app_paths::logs_dir());
 
-        let cell: M3Cell = Arc::new(std::sync::OnceLock::new());
+        let cell: BillingCell = Arc::new(std::sync::OnceLock::new());
         if let Some(m) = m3 {
             let _ = cell.set(m);
         }
@@ -311,7 +314,7 @@ fn remote_hooks(
     terminals: &Arc<pty_manager::PtyManager>,
     uploads: &Arc<uploads::Uploads>,
     system: &Arc<system_routes::SystemApi>,
-    cell: &M3Cell,
+    cell: &BillingCell,
     codex: &Arc<codex_bind::CodexBinder>,
     framework: &Arc<framework::FrameworkApi>,
 ) -> remote::Hooks {

@@ -5251,6 +5251,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-protocol"
+version = "3.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "studio-server"
 version = "3.3.0"
 dependencies = [
@@ -5275,6 +5283,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "snow",
+ "studio-protocol",
  "sysinfo",
  "tempfile",
  "tokio",

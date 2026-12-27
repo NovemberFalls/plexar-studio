@@ -1,5 +1,5 @@
 //! PTY injection primitives: the escape-preserving splitter, bracketed paste,
-//! and paste-then-submit as TWO writes. Port of `pty_manager._split_preserving_escapes`
+//! and paste-then-submit as TWO writes. Port of the escape-preserving splitter
 //! and `bridge_manager._wrap/_paste_and_submit/_wait_for_idle_simple`.
 //!
 //! The submit CR must never ride in the paste write: Claude Code's TUI consumes a
@@ -8,7 +8,16 @@
 
 use std::time::{Duration, Instant};
 
-use crate::pty_manager::PtyManager;
+pub trait InjectionTarget: Sync {
+    fn write_pty_async(&self, terminal_id: &str, data: &str) -> impl std::future::Future<Output = bool> + Send;
+    fn session_idle_and_quiet(&self, terminal_id: &str, quiet_window: Duration) -> Option<bool>;
+}
+impl<T: InjectionTarget + Send + ?Sized> InjectionTarget for std::sync::Arc<T> {
+    fn write_pty_async(&self, id: &str, data: &str) -> impl std::future::Future<Output = bool> + Send {
+        (**self).write_pty_async(id, data)
+    }
+    fn session_idle_and_quiet(&self, id: &str, w: Duration) -> Option<bool> { (**self).session_idle_and_quiet(id, w) }
+}
 
 /// A write at or below this many characters goes out as ONE call, uncut.
 pub const SINGLE_WRITE_MAX: usize = 200;
@@ -65,11 +74,11 @@ pub fn wrap(text: &str) -> String {
 }
 
 /// Paste, wait `SUBMIT_DELAY`, then submit with a bare CR. True only if BOTH land.
-pub async fn paste_and_submit(mgr: &PtyManager, terminal_id: &str, text: &str) -> bool {
+pub async fn paste_and_submit<M: InjectionTarget + ?Sized>(mgr: &M, terminal_id: &str, text: &str) -> bool {
     paste_and_submit_with_delay(mgr, terminal_id, text, SUBMIT_DELAY).await
 }
 
-pub async fn paste_and_submit_with_delay(mgr: &PtyManager, terminal_id: &str, text: &str, delay: Duration) -> bool {
+pub async fn paste_and_submit_with_delay<M: InjectionTarget + ?Sized>(mgr: &M, terminal_id: &str, text: &str, delay: Duration) -> bool {
     if !mgr.write_pty_async(terminal_id, &wrap(text)).await {
         return false;
     }
@@ -79,18 +88,14 @@ pub async fn paste_and_submit_with_delay(mgr: &PtyManager, terminal_id: &str, te
 
 /// Wait until the session is idle AND the user has been typing-quiet for 1 s.
 /// False on timeout or a dead/unknown session.
-pub async fn wait_for_idle_simple(mgr: &PtyManager, terminal_id: &str, timeout: Duration) -> bool {
+pub async fn wait_for_idle_simple<M: InjectionTarget + ?Sized>(mgr: &M, terminal_id: &str, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        let Some(session) = mgr.get_terminal(terminal_id) else { return false };
-        if !session.is_alive() {
-            return false;
+        match mgr.session_idle_and_quiet(terminal_id, TYPING_QUIET_WINDOW) {
+            None => return false,
+            Some(true) => return true,
+            Some(false) => tokio::time::sleep(IDLE_POLL_INTERVAL).await,
         }
-        let typing = session.last_user_input().map(|t| t.elapsed() < TYPING_QUIET_WINDOW).unwrap_or(false);
-        if !typing && session.activity_state() == "idle" {
-            return true;
-        }
-        tokio::time::sleep(IDLE_POLL_INTERVAL).await;
     }
     false
 }
