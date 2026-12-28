@@ -61,10 +61,11 @@ pub(super) struct Proc {
 type Key = (u32, u64); // pid + start time: a reused pid is a different run
 
 struct Run {
+    kind: &'static str,
     pane: String,
     key: Key,
     started: f64,
-    /// Its rollout, once written and found. Never for an `--ephemeral` run.
+    /// Its rollout, once written and found. Never for an `--ephemeral` run or non-codex run.
     path: Option<PathBuf>,
     ephemeral: bool,
     resume: Option<String>,
@@ -79,8 +80,9 @@ impl Run {
     /// The run-log entry for this run; `parent_title` is filled by the caller.
     fn log_entry(&self, now: f64) -> Value {
         let done = self.ended.is_none_or(|(d, _)| d);
+        let log_kind = if self.kind == "codex" { "codex_exec" } else { self.kind };
         json!({
-            "id": format!("codex:{}", self.id()), "kind": "codex_exec", "parent_session_id": self.pane, "cwd": self.cwd,
+            "id": format!("{}:{}", self.kind, self.id()), "kind": log_kind, "parent_session_id": self.pane, "cwd": self.cwd,
             "description": self.description, "model": self.model, "started": iso(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(self.started)),
             "ended": iso(SystemTime::UNIX_EPOCH + Duration::from_secs_f64(now)), "status": if done { "done" } else { "stopped" },
             "result_preview": self.path.as_deref().and_then(latest_text), "transcript_path": self.path.as_ref().map(|p| p.to_string_lossy().to_string()), "ts": now,
@@ -110,10 +112,22 @@ fn stem(name: &str) -> String {
     Path::new(name).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+/// Classify a headless CLI sub-invocation led by a pane.
+/// The npm `node codex.js` wrapper above `codex exec` is skipped: one run, one row.
+fn exec_kind(p: &Proc) -> Option<&'static str> {
+    match stem(&p.name).as_str() {
+        "codex" if p.cmd.iter().skip(1).any(|a| a == "exec" || a == "e") => Some("codex"),
+        "claude" if p.cmd.iter().skip(1).any(|a| a == "-p" || a == "--print") => Some("claude-code"),
+        "agy" if p.cmd.iter().skip(1).any(|a| a == "-p" || a == "--print" || a == "--prompt") => Some("antigravity"),
+        "plexar-harness" => Some("plexar-harness"),
+        _ => None,
+    }
+}
+
 /// The native `codex` binary running its `exec` subcommand (`e` is its alias).
-/// The npm `node codex.js` wrapper above it is skipped: one run, one row.
+#[cfg(test)]
 fn is_exec(p: &Proc) -> bool {
-    stem(&p.name) == "codex" && p.cmd.iter().skip(1).any(|a| a == "exec" || a == "e")
+    exec_kind(p) == Some("codex")
 }
 
 /// The pane that leads `p`: the live pane whose id it inherited, else the pane
@@ -198,9 +212,12 @@ fn pick(r: &Run, root: Option<&Path>, taken: &HashSet<PathBuf>) -> Option<PathBu
 
 /// What to call a run before (or without) its rollout: the prompt when it is on
 /// the command line, else where it works.
-fn label(p: &Proc, cwd: Option<&str>) -> Option<String> {
+fn label(p: &Proc, cwd: Option<&str>, kind: &str) -> Option<String> {
     let prompt = p.cmd.last().filter(|a| a.contains(char::is_whitespace)).map(|a| squeeze(a));
-    prompt.or_else(|| Some(format!("codex exec in {}", Path::new(cwd?).file_name()?.to_string_lossy())))
+    prompt.or_else(|| {
+        let prefix = if kind == "codex" { "codex exec" } else { kind };
+        Some(format!("{prefix} in {}", Path::new(cwd?).file_name()?.to_string_lossy()))
+    })
 }
 
 fn squeeze(text: &str) -> String {
@@ -266,7 +283,7 @@ impl Watch {
     /// One pass over the process table. `panes`: pty child pid -> pane id, live panes only.
     pub(super) fn observe(&mut self, procs: &HashMap<u32, Proc>, panes: &HashMap<u32, String>, root: Option<&Path>, now: f64) {
         let live: HashSet<&str> = panes.values().map(String::as_str).collect();
-        let running: HashSet<Key> = procs.values().filter(|p| is_exec(p)).map(|p| (p.pid, p.start)).collect();
+        let running: HashSet<Key> = procs.values().filter(|p| !panes.contains_key(&p.pid) && exec_kind(p).is_some()).map(|p| (p.pid, p.start)).collect();
         for r in &mut self.runs {
             if r.ended.is_none() && !running.contains(&r.key) {
                 // Without a rollout there is nothing to say it did not finish.
@@ -278,18 +295,20 @@ impl Watch {
         self.runs.retain(|r| live.contains(r.pane.as_str()) && r.ended.is_none_or(|(_, at)| now - at <= SHOW_FINISHED_FOR_S));
 
         let known: HashSet<Key> = self.runs.iter().map(|r| r.key).collect();
-        for p in procs.values().filter(|p| is_exec(p) && !known.contains(&(p.pid, p.start))) {
+        for p in procs.values().filter(|p| !panes.contains_key(&p.pid) && !known.contains(&(p.pid, p.start))) {
+            let Some(kind) = exec_kind(p) else { continue };
             let Some(pane) = owner(procs, panes, p) else { continue };
             let cwd = exec_cwd(p);
             self.runs.push(Run {
+                kind,
                 pane: pane.to_string(),
                 key: (p.pid, p.start),
                 started: p.start as f64,
                 path: None,
                 ephemeral: p.cmd.iter().any(|a| a == "--ephemeral"),
-                resume: resume_id(&p.cmd).map(str::to_string),
+                resume: if kind == "codex" { resume_id(&p.cmd).map(str::to_string) } else { None },
                 model: flag(&p.cmd, "-m", "--model").map(str::to_string),
-                description: label(p, cwd.as_deref()),
+                description: label(p, cwd.as_deref(), kind),
                 cwd,
                 ended: None,
             });
@@ -299,7 +318,7 @@ impl Watch {
         // A rollout appears moments after its process; one that never does is not searched for forever.
         let mut taken: HashSet<PathBuf> = self.runs.iter().filter_map(|r| r.path.clone()).collect();
         for r in &mut self.runs {
-            let searching = r.path.is_none() && r.ended.is_none() && !r.ephemeral && (r.resume.is_some() || now - r.started <= BORN_AFTER_S);
+            let searching = r.kind == "codex" && r.path.is_none() && r.ended.is_none() && !r.ephemeral && (r.resume.is_some() || now - r.started <= BORN_AFTER_S);
             if !searching {
                 continue;
             }
@@ -328,7 +347,7 @@ impl Watch {
                 r.started,
                 json!({
                     "id": r.id(),
-                    "agent_type": "codex",
+                    "agent_type": r.kind,
                     "description": r.description.clone().unwrap_or_default(),
                     "model": r.model,
                     "status": status,
@@ -352,6 +371,7 @@ impl Watch {
         let r = self.runs.iter().find(|r| r.pane == pane && r.id() == id)?;
         let text = match &r.path {
             Some(path) => latest_text(path),
+            None if r.kind != "codex" => Some(format!("Headless {} run (pid {})", r.kind, r.key.0)),
             None if r.ephemeral => Some("Started with --ephemeral: Codex keeps no transcript of this run.".to_string()),
             None => None,
         };
@@ -363,15 +383,23 @@ fn env(p: &sysinfo::Process, key: &str) -> Option<String> {
     p.environ().iter().find_map(|kv| kv.to_string_lossy().strip_prefix(key).map(str::to_string))
 }
 
-/// The process table: every process's lineage; argv, cwd and pane id of the codex ones.
-fn scan() -> HashMap<u32, Proc> {
+/// The process table: every process's lineage; argv, cwd and pane id of candidate CLI runs.
+fn scan(skip_pids: &HashSet<u32>) -> HashMap<u32, Proc> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut sys = System::new();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    let codex: Vec<_> = sys.processes().iter().filter(|(_, p)| stem(&p.name().to_string_lossy()) == "codex").map(|(pid, _)| *pid).collect();
-    if !codex.is_empty() {
+    let targets: Vec<_> = sys
+        .processes()
+        .iter()
+        .filter(|(pid, p)| {
+            !skip_pids.contains(&pid.as_u32())
+                && matches!(stem(&p.name().to_string_lossy()).as_str(), "codex" | "claude" | "agy" | "plexar-harness")
+        })
+        .map(|(pid, _)| *pid)
+        .collect();
+    if !targets.is_empty() {
         let detail = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_cwd(UpdateKind::Always).with_environ(UpdateKind::Always);
-        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&codex), false, detail);
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&targets), false, detail);
     }
     sys.processes()
         .iter()
@@ -395,7 +423,8 @@ fn scan() -> HashMap<u32, Proc> {
 fn tick(mgr: &PtyManager) {
     let panes: HashMap<u32, String> = mgr.all().into_iter().filter(|s| s.is_alive()).filter_map(|s| Some((s.pty.as_ref()?.pid()?, s.id.clone()))).collect();
     // No pane, nothing to attribute: skip the process table.
-    let mut procs = if panes.is_empty() { HashMap::new() } else { scan() };
+    let skip_pids: HashSet<u32> = panes.keys().copied().collect();
+    let mut procs = if panes.is_empty() { HashMap::new() } else { scan(&skip_pids) };
     // The Claude conversation that started a run beats the inherited pane id: a
     // Claude Code daemon job keeps the id of whichever pane started the daemon,
     // while the pane now showing that job's conversation is the real leader.
@@ -627,14 +656,65 @@ mod tests {
         assert_eq!(w.report("pane-a", &format!("50-{T0}")).unwrap()["text"], "All six done.");
     }
 
+    #[test]
+    fn headless_claude_agy_and_plexar_harness_attribute_and_skip_root_panes() {
+        let work = tempfile::tempdir().unwrap();
+        let mut procs = HashMap::from([
+            // Root pane processes (must be skipped even with -p or plexar-harness).
+            proc_(10, 1, T0 - 1000, "claude.exe", &["claude.exe", "-p", "root pane"], Some(work.path())),
+            proc_(11, 1, T0 - 1000, "agy.exe", &["agy.exe", "-p", "root agy"], Some(work.path())),
+            proc_(12, 1, T0 - 1000, "plexar-harness.exe", &["plexar-harness.exe"], Some(work.path())),
+            // Child headless runs.
+            proc_(20, 10, T0, "claude.exe", &["claude.exe", "-p", "summarize diff"], Some(work.path())),
+            proc_(21, 11, T0 + 1, "agy.exe", &["agy.exe", "--print", "check status"], Some(work.path())),
+            proc_(22, 12, T0 + 2, "plexar-harness.exe", &["plexar-harness.exe", "run"], Some(work.path())),
+        ]);
+        for pid in [20, 21, 22] {
+            procs.get_mut(&pid).unwrap().pane = Some("pane-a".into());
+        }
+        let panes = HashMap::from([
+            (10, "pane-a".to_string()),
+            (11, "pane-b".to_string()),
+            (12, "pane-c".to_string()),
+        ]);
+        let mut w = Watch::default();
+        w.observe(&procs, &panes, None, NOW);
+        let rows = w.rows();
+        assert_eq!(rows.keys().collect::<Vec<_>>(), ["pane-a"]);
+        let a_rows = &rows["pane-a"];
+        assert_eq!(a_rows.len(), 3);
+        assert_eq!(a_rows[0]["agent_type"], "claude-code");
+        assert_eq!(a_rows[0]["description"], "summarize diff");
+        assert_eq!(a_rows[1]["agent_type"], "antigravity");
+        assert_eq!(a_rows[1]["description"], "check status");
+        assert_eq!(a_rows[2]["agent_type"], "plexar-harness");
+        assert_eq!(
+            a_rows[2]["description"],
+            format!("plexar-harness in {}", work.path().file_name().unwrap().to_string_lossy())
+        );
+        assert_eq!(
+            w.report("pane-a", a_rows[0]["id"].as_str().unwrap()).unwrap()["text"],
+            "Headless claude-code run (pid 20)"
+        );
+        assert_eq!(
+            w.report("pane-a", a_rows[1]["id"].as_str().unwrap()).unwrap()["text"],
+            "Headless antigravity run (pid 21)"
+        );
+        assert_eq!(
+            w.report("pane-a", a_rows[2]["id"].as_str().unwrap()).unwrap()["text"],
+            "Headless plexar-harness run (pid 22)"
+        );
+        assert!(!is_exec(&procs[&20]) && !is_exec(&procs[&21]) && !is_exec(&procs[&22]));
+    }
+
     /// Diagnostic, not a check: `cargo test -p studio-server --lib live_process_table -- --ignored --nocapture`
     /// prints every `codex exec` on this machine with the pane id it carries and its ancestry.
     #[test]
     #[ignore]
     fn live_process_table() {
-        let procs = scan();
-        for p in procs.values().filter(|p| is_exec(p)) {
-            println!("exec pid={} start={} pane={:?} cwd={:?} resume={:?}", p.pid, p.start, p.pane, exec_cwd(p), resume_id(&p.cmd));
+        let procs = scan(&HashSet::new());
+        for p in procs.values().filter(|p| exec_kind(p).is_some()) {
+            println!("exec kind={:?} pid={} start={} pane={:?} cwd={:?} resume={:?}", exec_kind(p), p.pid, p.start, p.pane, exec_cwd(p), resume_id(&p.cmd));
             let mut cur = p;
             while let Some(parent) = cur.parent.and_then(|x| procs.get(&x)) {
                 println!("  <- {} {} (start {})", parent.pid, parent.name, parent.start);

@@ -197,3 +197,162 @@ fn the_remote_variant_is_stricter() {
     assert_eq!(subagent_report(&mgr, "t1", "../x", true), None, "traversal guard");
     assert_eq!(subagent_report(&mgr, "nope", "a1", true), None);
 }
+
+#[test]
+fn antigravity_subagents_list_and_report() {
+    let root = tempfile::tempdir().unwrap();
+    let db_path = root.path().join("conversation_summaries.db");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, agent_name TEXT, title TEXT, preview TEXT, status TEXT, last_modified_time TEXT, not_fully_idle INTEGER, killed INTEGER, parent_conversation_id TEXT, spawner_conversation_id TEXT)",
+        [],
+    )
+    .unwrap();
+    let parent = "parent-1111-2222";
+    let cid_done = "child-done-0001";
+    let cid_run = "child-run-0002";
+    let cid_kill = "child-kill-0003";
+    let cid_old = "child-old-0004";
+    let now = 1_798_473_600.0;
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '')",
+        rusqlite::params![cid_done, "research", "", "Find routes", "CASCADE_RUN_STATUS_IDLE", "2026-12-28 15:55:00.123456+00:00", 0, 0, parent],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, '', '', '', 'CASCADE_RUN_STATUS_RUNNING', '2026-12-28T15:59:30Z', 1, 0, '', ?2)",
+        rusqlite::params![cid_run, parent],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, 'worker', 'Killed task', '', 'CASCADE_RUN_STATUS_IDLE', '2026-12-28T15:58:00Z', 0, 1, ?2, '')",
+        rusqlite::params![cid_kill, parent],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, 'old', 'Expired task', '', 'CASCADE_RUN_STATUS_IDLE', '2026-12-28T14:00:00Z', 0, 0, ?2, '')",
+        rusqlite::params![cid_old, parent],
+    )
+    .unwrap();
+
+    // Done transcript with model, generic tool output, and final model answer.
+    let tr_done = root.path().join("brain").join(cid_done).join(".system_generated").join("logs").join("transcript.jsonl");
+    fs::create_dir_all(tr_done.parent().unwrap()).unwrap();
+    let done_lines = [
+        json!({"status": "DONE", "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "content": "Final answer text."}),
+        json!({"status": "DONE", "source": "MODEL", "type": "GENERIC", "content": "Tool stdout should be ignored"}),
+    ];
+    fs::write(&tr_done, done_lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+
+    // Running transcript with fallback prompt text.
+    let tr_run = root.path().join("brain").join(cid_run).join(".system_generated").join("logs").join("transcript.jsonl");
+    fs::create_dir_all(tr_run.parent().unwrap()).unwrap();
+    let run_lines = [
+        json!({"status": "DONE", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nInspect gateway\n</USER_REQUEST>"}),
+        json!({"status": "DONE", "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-helium-high"}),
+    ];
+    fs::write(&tr_run, run_lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+
+    let rows = list_antigravity_subagents(root.path(), parent, Some(now));
+    assert_eq!(rows.len(), 3, "expired done row must be omitted");
+    assert_eq!(rows[0]["id"], cid_done);
+    assert_eq!(rows[0]["agent_type"], "antigravity");
+    assert_eq!(rows[0]["status"], "done");
+    assert_eq!(rows[0]["model"], "gemini-4-neon-high");
+    assert_eq!(rows[0]["description"], "research: Find routes");
+
+    assert_eq!(rows[1]["id"], cid_kill);
+    assert_eq!(rows[1]["status"], "stopped");
+    assert_eq!(rows[1]["description"], "worker: Killed task");
+
+    assert_eq!(rows[2]["id"], cid_run);
+    assert_eq!(rows[2]["status"], "running");
+    assert_eq!(rows[2]["model"], "gemini-helium-high");
+    assert_eq!(rows[2]["description"], "Inspect gateway");
+
+    assert_eq!(antigravity_subagent_report(root.path(), cid_done), Some(json!({"id": cid_done, "text": "Final answer text."})));
+    assert_eq!(antigravity_subagent_report(root.path(), "../escape"), None);
+    assert_eq!(antigravity_subagent_report(root.path(), ""), None);
+}
+
+#[test]
+fn qwen_subagents_match_session_and_cwd_and_report() {
+    let orch = tempfile::tempdir().unwrap();
+    fs::write(orch.path().join("local.json"), json!({"model": "Qwen/Custom-Local"}).to_string()).unwrap();
+    let runs = orch.path().join("runs");
+    fs::create_dir_all(&runs).unwrap();
+
+    let now = 1_798_473_600.0;
+    let run_exact = json!({
+        "orch": {
+            "run_id": "orch-exact-run",
+            "session": "pane-exact",
+            "cwd": "C:/code/other",
+            "plan": {
+                "workers": [
+                    {"id": "W1", "nodes": ["N1"], "lane": "local", "files": ["src/a.rs", "src/b.rs"]},
+                    {"id": "W2", "nodes": ["N2"], "lane": "sonnet", "files": ["src/c.rs"]}
+                ]
+            },
+            "workers": {
+                "W1": {"status": "DISPATCHED", "lane_used": "local", "t_dispatch": now - 60.0, "touched": ["src/a.rs"]},
+                "W2": {"status": "DONE", "lane_used": "sonnet", "t_dispatch": now - 60.0, "t_report": now - 10.0}
+            }
+        }
+    });
+    let run_cwd = json!({
+        "orch": {
+            "run_id": "orch-cwd-run",
+            "session": null,
+            "cwd": "C:/code/project",
+            "plan": {
+                "workers": [
+                    {"id": "W3", "nodes": ["N3"], "lane": "local", "files": ["src/d.rs"]}
+                ]
+            },
+            "workers": {
+                "W3": {
+                    "status": "REPORTED",
+                    "lane_used": "local",
+                    "t_dispatch": now - 120.0,
+                    "t_report": now - 30.0,
+                    "check_exit": 0,
+                    "report": {"files": "src/d.rs", "notes": "All checks passed"}
+                }
+            }
+        }
+    });
+    fs::write(runs.join("orch-exact-run.json"), run_exact.to_string()).unwrap();
+    fs::write(runs.join("orch-cwd-run.json"), run_cwd.to_string()).unwrap();
+    fs::write(runs.join("orch-index.json"), "{}").unwrap();
+    fs::write(runs.join("orch-events.json"), "{}").unwrap();
+
+    let panes = vec![
+        ("pane-exact".to_string(), "C:/code/unrelated".to_string(), "codex".to_string(), "idle".to_string()),
+        ("pane-idle".to_string(), "C:/code/project".to_string(), "claude-code".to_string(), "idle".to_string()),
+        ("pane-busy".to_string(), "C:/code/project".to_string(), "antigravity".to_string(), "busy".to_string()),
+    ];
+
+    let rows = list_qwen_subagents(orch.path(), &panes, Some(now));
+    assert_eq!(rows["pane-exact"].len(), 1);
+    let w1 = &rows["pane-exact"][0];
+    assert_eq!(w1["agent_type"], "qwen");
+    assert_eq!(w1["status"], "running");
+    assert_eq!(w1["model"], "Qwen/Custom-Local");
+    assert_eq!(w1["description"], "W1 (N1): a.rs, b.rs");
+
+    assert_eq!(rows["pane-busy"].len(), 1, "busy pane wins cwd fallback");
+    assert!(!rows.contains_key("pane-idle"));
+    let w3 = &rows["pane-busy"][0];
+    assert_eq!(w3["status"], "done");
+    assert_eq!(w3["description"], "W3 (N3): d.rs");
+
+    let w1_rep = qwen_subagent_report(orch.path(), w1["id"].as_str().unwrap()).unwrap();
+    assert!(w1_rep["text"].as_str().unwrap().contains("Running on local Qwen lane"));
+    assert_eq!(w1_rep["touched"], json!(["src/a.rs"]));
+
+    let w3_rep = qwen_subagent_report(orch.path(), w3["id"].as_str().unwrap()).unwrap();
+    assert_eq!(w3_rep["check_exit"], 0);
+    assert!(w3_rep["text"].as_str().unwrap().contains("All checks passed"));
+    assert_eq!(qwen_subagent_report(orch.path(), "qwen-../bad"), None);
+}

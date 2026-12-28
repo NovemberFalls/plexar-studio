@@ -1003,7 +1003,7 @@ async fn list_subagents(State(gw): Gw, headers: HeaderMap) -> Response {
 async fn subagent_report(State(gw): Gw, headers: HeaderMap, UrlPath((terminal_id, agent_id)): UrlPath<(String, String)>) -> Response {
     let _d = authed!(gw, headers);
     let Some(f) = gw.hooks.subagent_report.clone() else { return error(404, "unknown agent") };
-    if agent_id.is_empty() || !agent_id.chars().all(char::is_alphanumeric) {
+    if agent_id.is_empty() || !agent_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return error(404, "unknown agent");
     }
     if gw.terminals.get_terminal(&terminal_id).is_none() {
