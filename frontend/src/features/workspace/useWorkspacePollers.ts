@@ -6,6 +6,20 @@ import { normalizeWorkdir } from "./layoutGrid";
 import type { DailyUsageSummary, FrameworkSummary, GitStatusResponse, LocalProviderHealth, LocalProviderMetrics, SavedLocation, SelectedProviderInfo, Session, SubagentRow, SystemStats, TerminalUsageSummary, TerminalWorkflowItem, TerminalWorkflowSummary } from "./types";
 import { isPushSupported, subscribeStudioEvents } from "../events/studioEventStream";
 
+async function fetchWithTimeout(url: string, parentSignal: AbortSignal, timeoutMs = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal.aborted) controller.abort();
+  else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener("abort", onParentAbort);
+  }
+}
+
 export function useSystemStatsPoller(backendReady: boolean): SystemStats | null {
   const [systemStats, setSystemStats] = useState<SystemStats | null>(null);
   useEffect(() => {
@@ -96,26 +110,33 @@ export function useWorkflowsPoller(backendReady: boolean, sessionsRef: RefObject
     if (!backendReady) return;
     const controller = new AbortController();
     const { signal } = controller;
+    let inFlight = false;
 
     const fetchWorkflows = async () => {
-      const activeSessions = sessionsRef.current.filter((s) => s.terminalId);
-      await Promise.all(
-        activeSessions.map(async (s) => {
-          try {
-            const res = await fetch(`/api/terminals/${s.terminalId}/workflows`, { signal });
-            if (!res.ok) return;
-            const data = await res.json();
-            const items: TerminalWorkflowItem[] = data.workflows || [];
-            const inProgressCount = items.filter((w) => w.status === "in_progress").length;
-            setWorkflowsByTerminal((prev) => {
-              const next = { ...prev, [s.terminalId as string]: { count: items.length, inProgressCount, items } };
-              return next;
-            });
-          } catch (_) {
-            // silently swallow — workflow polling is best-effort
-          }
-        })
-      );
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const activeSessions = sessionsRef.current.filter((s) => s.terminalId);
+        await Promise.all(
+          activeSessions.map(async (s) => {
+            try {
+              const res = await fetchWithTimeout(`/api/terminals/${s.terminalId}/workflows`, signal, 8000);
+              if (!res.ok) return;
+              const data = await res.json();
+              const items: TerminalWorkflowItem[] = data.workflows || [];
+              const inProgressCount = items.filter((w) => w.status === "in_progress").length;
+              setWorkflowsByTerminal((prev) => {
+                const next = { ...prev, [s.terminalId as string]: { count: items.length, inProgressCount, items } };
+                return next;
+              });
+            } catch (_) {
+              // silently swallow — workflow polling is best-effort
+            }
+          })
+        );
+      } finally {
+        inFlight = false;
+      }
     };
 
     fetchWorkflows();
@@ -136,41 +157,48 @@ export function useUsagePoller(backendReady: boolean, sessionsRef: RefObject<Ses
     if (!backendReady) return;
     const controller = new AbortController();
     const { signal } = controller;
+    let inFlight = false;
 
     const fetchUsage = async () => {
-      const activeSessions = sessionsRef.current.filter((s) => s.terminalId);
-      await Promise.all(
-        activeSessions.map(async (s) => {
-          try {
-            const res = await fetch(`/api/terminals/${s.terminalId}/usage`, { signal });
-            if (!res.ok) return;
-            const data = (await res.json()) as TerminalUsageSummary;
-            const now = performance.now();
-            const prevSample = usageSamplesRef.current[s.terminalId as string];
-            let tokensPerSec = 0;
-            if (prevSample) {
-              const dt = (now - prevSample.t) / 1000;
-              if (dt > 0) {
-                tokensPerSec = Math.round(
-                  Math.max(0, (data.output_tokens - prevSample.output_tokens) / dt)
-                );
-              }
-            }
-            usageSamplesRef.current[s.terminalId as string] = { output_tokens: data.output_tokens, t: now };
-            setUsageByTerminal((prev) => ({ ...prev, [s.terminalId as string]: { ...data, tokensPerSec } }));
-          } catch (_) {
-            // silently swallow — usage polling is best-effort
-          }
-        })
-      );
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const res = await fetch("/api/usage/daily", { signal });
-        if (res.ok) {
-          const data = await res.json();
-          setDailyUsage(data);
+        const activeSessions = sessionsRef.current.filter((s) => s.terminalId);
+        await Promise.all(
+          activeSessions.map(async (s) => {
+            try {
+              const res = await fetchWithTimeout(`/api/terminals/${s.terminalId}/usage`, signal, 8000);
+              if (!res.ok) return;
+              const data = (await res.json()) as TerminalUsageSummary;
+              const now = performance.now();
+              const prevSample = usageSamplesRef.current[s.terminalId as string];
+              let tokensPerSec = 0;
+              if (prevSample) {
+                const dt = (now - prevSample.t) / 1000;
+                if (dt > 0) {
+                  tokensPerSec = Math.round(
+                    Math.max(0, (data.output_tokens - prevSample.output_tokens) / dt)
+                  );
+                }
+              }
+              usageSamplesRef.current[s.terminalId as string] = { output_tokens: data.output_tokens, t: now };
+              setUsageByTerminal((prev) => ({ ...prev, [s.terminalId as string]: { ...data, tokensPerSec } }));
+            } catch (_) {
+              // silently swallow — usage polling is best-effort
+            }
+          })
+        );
+        try {
+          const res = await fetchWithTimeout("/api/usage/daily", signal, 8000);
+          if (res.ok) {
+            const data = await res.json();
+            setDailyUsage(data);
+          }
+        } catch (_) {
+          // silently swallow — daily usage polling is best-effort
         }
-      } catch (_) {
-        // silently swallow — daily usage polling is best-effort
+      } finally {
+        inFlight = false;
       }
     };
 

@@ -593,6 +593,7 @@ struct Binding {
 pub struct AntigravityBinder {
     root: PathBuf,
     states: Mutex<HashMap<String, Arc<Mutex<Binding>>>>,
+    bound_by_pane: Mutex<HashMap<String, String>>,
     ever_bound: Mutex<HashMap<String, String>>,
 }
 
@@ -608,6 +609,7 @@ impl AntigravityBinder {
         AntigravityBinder {
             root,
             states: Mutex::new(HashMap::new()),
+            bound_by_pane: Mutex::new(HashMap::new()),
             ever_bound: Mutex::new(HashMap::new()),
         }
     }
@@ -618,12 +620,17 @@ impl AntigravityBinder {
 
     fn claimed_for(&self, mgr: &PtyManager, id: &str, has_expected: bool) -> HashSet<String> {
         let mut out = HashSet::new();
-        for o in mgr.all() {
-            if o.id != id && o.is_alive() {
-                if let Some(st) = lock(&self.states).get(&o.id).cloned() {
-                    if let Some(cid) = lock(&st).conv_id.clone() {
-                        out.insert(cid);
-                    }
+        let others: Vec<String> = mgr
+            .all()
+            .into_iter()
+            .filter(|o| o.id != id && o.is_alive())
+            .map(|o| o.id.clone())
+            .collect();
+        {
+            let bound = lock(&self.bound_by_pane);
+            for oid in others {
+                if let Some(cid) = bound.get(&oid) {
+                    out.insert(cid.clone());
                 }
             }
         }
@@ -639,12 +646,11 @@ impl AntigravityBinder {
 
     pub fn prune(&self, live: &HashSet<String>) {
         lock(&self.states).retain(|k, _| live.contains(k));
+        lock(&self.bound_by_pane).retain(|k, _| live.contains(k));
     }
 
     pub fn bound_conversation_id(&self, terminal_id: &str) -> Option<String> {
-        let st = lock(&self.states).get(terminal_id).cloned()?;
-        let cid = lock(&st).conv_id.clone();
-        cid
+        lock(&self.bound_by_pane).get(terminal_id).cloned()
     }
 
     pub fn latest_assistant_text(&self, mgr: &PtyManager, s: &TerminalSession) -> Option<String> {
@@ -689,6 +695,7 @@ impl AntigravityBinder {
             if b.conv_id.as_deref() != Some(cid.as_str()) {
                 b.conv_id = Some(cid.clone());
                 b.offset = 0;
+                lock(&self.bound_by_pane).insert(s.id.clone(), cid.clone());
                 lock(&self.ever_bound).entry(cid).or_insert_with(|| s.id.clone());
             }
             return title;
@@ -1127,5 +1134,63 @@ mod tests {
         lock(&binder.state("agy-t")).checked = None;
         binder.refresh(&mgr, &s, None);
         assert_eq!(lock(&s.tracker).cli_renamed.as_deref(), Some("Renamed Title"));
+    }
+
+    #[test]
+    fn refresh_concurrent_panes_does_not_deadlock() {
+        let d = tempfile::tempdir().unwrap();
+        for (cid, workdir) in [("conv-a", "C:/code/agy-a"), ("conv-b", "C:/code/agy-b")] {
+            let tr = transcript_path_for(d.path(), cid);
+            std::fs::create_dir_all(tr.parent().unwrap()).unwrap();
+            let line = json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "content": format!("working in {workdir}")
+            });
+            std::fs::write(&tr, format!("{line}\n")).unwrap();
+        }
+
+        let data_dir = tempfile::tempdir().unwrap();
+        let mgr = Arc::new(PtyManager::new(data_dir.path(), 8521));
+        let pane_a = Arc::new(TerminalSession::bare("agy-a", "antigravity", "C:/code/agy-a"));
+        let pane_b = Arc::new(TerminalSession::bare("agy-b", "antigravity", "C:/code/agy-b"));
+        mgr.insert(pane_a.clone());
+        mgr.insert(pane_b.clone());
+
+        let binder = Arc::new(AntigravityBinder::new(Some(d.path().to_path_buf())));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handles: Vec<_> = [(pane_a, "conv-a"), (pane_b, "conv-b")]
+            .into_iter()
+            .map(|(pane, expected_cid)| {
+                let mgr = mgr.clone();
+                let binder = binder.clone();
+                let barrier = barrier.clone();
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for _ in 0..100 {
+                        {
+                            let st = binder.state(&pane.id);
+                            let mut b = lock(&st);
+                            b.checked = None;
+                            b.discover_checked = None;
+                        }
+                        let info = binder.refresh(&mgr, &pane, None);
+                        assert_eq!(info["conversation_id"].as_str(), Some(expected_cid));
+                    }
+                    tx.send(pane.id.clone()).unwrap();
+                })
+            })
+            .collect();
+        drop(tx);
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(3)).expect("AntigravityBinder::refresh deadlocked");
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
     }
 }

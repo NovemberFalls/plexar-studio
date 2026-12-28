@@ -31,6 +31,7 @@ struct Binding {
 
 pub struct CodexBinder {
     states: Mutex<HashMap<String, Arc<Mutex<Binding>>>>,
+    bound_by_pane: Mutex<HashMap<String, PathBuf>>,
     /// Every rollout a pane in this process was ever bound to, by pane id.
     /// Survives `prune`: a deleted pane's rollout is still not the next pane's.
     ever_bound: Mutex<HashMap<PathBuf, String>>,
@@ -58,6 +59,7 @@ impl CodexBinder {
     pub fn new(sessions_root: Option<PathBuf>) -> Self {
         CodexBinder {
             states: Mutex::new(HashMap::new()),
+            bound_by_pane: Mutex::new(HashMap::new()),
             ever_bound: Mutex::new(HashMap::new()),
             pricing: usage::ReferencePricing::from_json_str(include_str!("../data/codex_pricing.json")),
             sessions_root,
@@ -69,9 +71,7 @@ impl CodexBinder {
     }
 
     fn bound_path(&self, id: &str) -> Option<PathBuf> {
-        let st = lock(&self.states).get(id).cloned()?;
-        let p = lock(&st).path.clone();
-        p
+        lock(&self.bound_by_pane).get(id).cloned()
     }
 
     /// Rollouts discovery must skip for pane `id`: every live other pane's
@@ -101,6 +101,7 @@ impl CodexBinder {
     /// Drop state for panes that no longer exist.
     pub fn prune(&self, live: &HashSet<String>) {
         lock(&self.states).retain(|k, _| live.contains(k));
+        lock(&self.bound_by_pane).retain(|k, _| live.contains(k));
     }
 
     /// The usage body for a Codex pane; flushes observed events into `tracker`.
@@ -180,11 +181,13 @@ impl CodexBinder {
         };
         if mismatch {
             b.path = None;
+            lock(&self.bound_by_pane).remove(&s.id);
             b.usage = Value::Null;
             tracing::warn!(target: "studio.codex_usage", "Codex transcript identity mismatch for terminal {}", s.id);
             return json!({"usage_available": false, "est_cost_usd": null});
         }
         b.path = Some(cand.clone());
+        lock(&self.bound_by_pane).insert(s.id.clone(), cand.clone());
         self.remember(&s.id, &cand);
         if let Some(sid) = sid {
             lock(&s.meta).codex_session_id = Some(sid);
@@ -240,10 +243,58 @@ mod tests {
         let b = CodexBinder::default();
         let old = PathBuf::from("C:/x/rollout-old.jsonl");
         lock(&b.state("old-pane")).path = Some(old.clone());
+        lock(&b.bound_by_pane).insert("old-pane".into(), old.clone());
         b.remember("old-pane", &old);
         b.prune(&HashSet::new()); // the old pane was DELETEd
         assert_eq!(b.claimed_for(&mgr, "new-pane", false), vec![old.clone()]);
         assert!(b.claimed_for(&mgr, "new-pane", true).is_empty(), "an exact expected id may still bind it");
         assert!(b.claimed_for(&mgr, "old-pane", false).is_empty(), "never claimed against itself");
+    }
+
+    #[test]
+    fn claimed_for_concurrent_panes_does_not_deadlock() {
+        let data = tempfile::tempdir().unwrap();
+        let mgr = Arc::new(PtyManager::new(data.path(), 8599));
+        let pane_a = Arc::new(TerminalSession::bare("codex-a", "codex", "C:/code/codex-a"));
+        let pane_b = Arc::new(TerminalSession::bare("codex-b", "codex", "C:/code/codex-b"));
+        mgr.insert(pane_a);
+        mgr.insert(pane_b);
+
+        let binder = Arc::new(CodexBinder::default());
+        let path_a = PathBuf::from("C:/x/rollout-a.jsonl");
+        let path_b = PathBuf::from("C:/x/rollout-b.jsonl");
+        lock(&binder.state("codex-a")).path = Some(path_a.clone());
+        lock(&binder.bound_by_pane).insert("codex-a".into(), path_a.clone());
+        lock(&binder.state("codex-b")).path = Some(path_b.clone());
+        lock(&binder.bound_by_pane).insert("codex-b".into(), path_b.clone());
+
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handles: Vec<_> = [("codex-a", path_b), ("codex-b", path_a)]
+            .into_iter()
+            .map(|(id, expected_other)| {
+                let mgr = mgr.clone();
+                let binder = binder.clone();
+                let barrier = barrier.clone();
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let st = binder.state(id);
+                    let _guard = lock(&st);
+                    barrier.wait();
+                    for _ in 0..100 {
+                        let claimed = binder.claimed_for(&mgr, id, false);
+                        assert!(claimed.contains(&expected_other));
+                    }
+                    tx.send(id).unwrap();
+                })
+            })
+            .collect();
+        drop(tx);
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(3)).expect("CodexBinder::claimed_for deadlocked");
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
     }
 }
