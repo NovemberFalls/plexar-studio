@@ -363,6 +363,7 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
     }
     set(&mut env, "DISABLE_AUTOUPDATER", "1".into());
     set(&mut env, "PLEXAR_SESSION_ID", ctx.terminal_id.clone());
+    set(&mut env, "ORCH_SESSION_ID", ctx.terminal_id.clone());
     for k in ["PLEXAR_ORCH_RUN", "PLEXAR_ORCH_NODE", "PLEXAR_BRIEF_SHA256"] {
         env.retain(|ek, _| !key_eq(ek, k, w));
     }
@@ -490,8 +491,8 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
             }
             a
         }
-        "antigravity" if model.is_empty() || model == ANTIGRAVITY_DEFAULT_MODEL => vec!["agy".into()],
-        "antigravity" => vec!["agy".into(), "--model".into(), model.to_string()],
+        "antigravity" if model.is_empty() || model == ANTIGRAVITY_DEFAULT_MODEL => vec!["agy".into(), "--no-server".into()],
+        "antigravity" => vec!["agy".into(), "--no-server".into(), "--model".into(), model.to_string()],
         _ if provider == "openrouter" || provider == "local" => vec!["claude".into()],
         _ => vec!["claude".into(), "--model".into(), model.to_string()],
     };
@@ -885,6 +886,7 @@ mod tests {
         assert_eq!(e["PLEXAR_STUDIO_TOKEN"], "tok");
         assert_eq!(e["PLEXAR_STUDIO_URL"], "http://127.0.0.1:8520");
         assert_eq!(e["PLEXAR_SESSION_ID"], "abcd1234");
+        assert_eq!(e["ORCH_SESSION_ID"], "abcd1234");
         assert_eq!(e["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"], "1");
         assert_eq!(e["DISABLE_AUTOUPDATER"], "1");
     }
@@ -943,14 +945,14 @@ mod tests {
         let mut r = req("antigravity");
         r.model = ANTIGRAVITY_DEFAULT_MODEL.into();
         let p = build_plan(&r, &ctx()).unwrap();
-        assert_eq!(p.argv, s(&["agy"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server"]));
         assert_eq!(p.display_model, ANTIGRAVITY_DEFAULT_MODEL);
         r.model = String::new();
         assert_eq!(build_plan(&r, &ctx()).unwrap().display_model, ANTIGRAVITY_DEFAULT_MODEL);
         r.model = "gemini-4-neon".into();
         r.effort = "high".into();
         let p = build_plan(&r, &ctx()).unwrap();
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-4-neon", "--effort", "high"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-4-neon", "--effort", "high"]));
         assert_eq!(p.display_model, "gemini-4-neon");
         r.model = "claude-opus-5".into();
         assert!(build_plan(&r, &ctx()).is_ok(), "agy serves some Claude models");
@@ -965,13 +967,13 @@ mod tests {
             build_plan(&r, &ctx()).unwrap().argv
         };
         // Carbon stops at high; Neon/Helium/Hydrogen/default stop at xhigh.
-        assert_eq!(argv("gemini-4-carbon", "low"), s(&["agy", "--model", "gemini-4-carbon", "--effort", "low"]));
-        assert_eq!(argv("gemini-4-carbon", "xhigh"), s(&["agy", "--model", "gemini-4-carbon"]));
-        assert_eq!(argv("gemini-4-neon", "xhigh"), s(&["agy", "--model", "gemini-4-neon", "--effort", "xhigh"]));
-        assert_eq!(argv("gemini-4-neon", "max"), s(&["agy", "--model", "gemini-4-neon"]));
-        assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "low"), s(&["agy", "--effort", "low"]));
-        assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "max"), s(&["agy"]));
-        assert_eq!(argv("gemini-4-neon-low", "high"), s(&["agy", "--model", "gemini-4-neon-low"]));
+        assert_eq!(argv("gemini-4-carbon", "low"), s(&["agy", "--no-server", "--model", "gemini-4-carbon", "--effort", "low"]));
+        assert_eq!(argv("gemini-4-carbon", "xhigh"), s(&["agy", "--no-server", "--model", "gemini-4-carbon"]));
+        assert_eq!(argv("gemini-4-neon", "xhigh"), s(&["agy", "--no-server", "--model", "gemini-4-neon", "--effort", "xhigh"]));
+        assert_eq!(argv("gemini-4-neon", "max"), s(&["agy", "--no-server", "--model", "gemini-4-neon"]));
+        assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "low"), s(&["agy", "--no-server", "--effort", "low"]));
+        assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "max"), s(&["agy", "--no-server"]));
+        assert_eq!(argv("gemini-4-neon-low", "high"), s(&["agy", "--no-server", "--model", "gemini-4-neon-low"]));
     }
 
     #[test]
@@ -983,24 +985,24 @@ mod tests {
             build_plan(&r, &ctx()).unwrap()
         };
         let p = plan("gemini-pro-orchestrator", "");
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-high>"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-high>"]));
         assert_eq!(p.fast_settings_path.as_deref(), Some("<agy-settings:gemini-4-carbon-high>"));
 
         let p = plan("gemini-pro-orchestrator", "low");
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-low>"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-low>"]));
         assert!(!p.argv.iter().any(|a| a == "--effort"));
 
         let p = plan("gemini-pro-orchestrator", "xhigh");
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-high>"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-high>"]));
 
         let p = plan("gemini-pro-orchestrator-neon", "");
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-high>"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-high>"]));
 
         let p = plan("gemini-pro-orchestrator-neon", "xhigh");
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-xhigh>"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-xhigh>"]));
 
         let p = plan("gemini-pro-orchestrator-neon", "max");
-        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-high>"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-high>"]));
 
         let mut c = ctx();
         c.write_fast_settings = true;
@@ -1009,7 +1011,7 @@ mod tests {
         r.effort = "low".into();
         let p = build_plan(&r, &c).unwrap();
         let path = p.fast_settings_path.expect("temp settings file should be created");
-        assert_eq!(p.argv, vec!["agy", "--model", "gemini-pro-orchestrator", "--settings", path.as_str()]);
+        assert_eq!(p.argv, vec!["agy", "--no-server", "--model", "gemini-pro-orchestrator", "--settings", path.as_str()]);
         let body = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(body, r#"{"orchestrator":{"planner":"gemini-4-carbon-low"}}"#);
@@ -1024,13 +1026,13 @@ mod tests {
             r.bypass_permissions = bypass;
             build_plan(&r, &ctx()).unwrap().argv
         };
-        assert_eq!(argv("default", false), s(&["agy"]));
-        assert_eq!(argv("acceptEdits", false), s(&["agy", "--mode", "accept-edits"]));
-        assert_eq!(argv("plan", false), s(&["agy", "--mode", "plan"]));
-        assert_eq!(argv("auto", false), s(&["agy", "--mode", "auto"]));
-        assert_eq!(argv("dontAsk", false), s(&["agy"]));
-        assert_eq!(argv("bypassPermissions", false), s(&["agy", "--dangerously-skip-permissions"]));
-        assert_eq!(argv("plan", true), s(&["agy", "--dangerously-skip-permissions"]));
+        assert_eq!(argv("default", false), s(&["agy", "--no-server"]));
+        assert_eq!(argv("acceptEdits", false), s(&["agy", "--no-server", "--mode", "accept-edits"]));
+        assert_eq!(argv("plan", false), s(&["agy", "--no-server", "--mode", "plan"]));
+        assert_eq!(argv("auto", false), s(&["agy", "--no-server", "--mode", "auto"]));
+        assert_eq!(argv("dontAsk", false), s(&["agy", "--no-server"]));
+        assert_eq!(argv("bypassPermissions", false), s(&["agy", "--no-server", "--dangerously-skip-permissions"]));
+        assert_eq!(argv("plan", true), s(&["agy", "--no-server", "--dangerously-skip-permissions"]));
     }
 
     #[test]
@@ -1039,11 +1041,11 @@ mod tests {
         r.model = String::new();
         r.resume_session_id = "abcdef12-3456".into();
         let p = build_plan(&r, &ctx()).unwrap();
-        assert_eq!(p.argv, s(&["agy", "--resume", "abcdef12-3456"]));
+        assert_eq!(p.argv, s(&["agy", "--no-server", "--resume", "abcdef12-3456"]));
         assert!(p.resumed_at_spawn && !p.session_id_assigned && p.claude_session_id.is_none());
         r.resume_session_id = String::new();
         r.continue_last = true;
-        assert_eq!(build_plan(&r, &ctx()).unwrap().argv, s(&["agy", "--continue"]));
+        assert_eq!(build_plan(&r, &ctx()).unwrap().argv, s(&["agy", "--no-server", "--continue"]));
     }
 
     #[test]

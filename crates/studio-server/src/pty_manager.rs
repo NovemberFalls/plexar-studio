@@ -836,10 +836,21 @@ impl PtyManager {
 
     pub fn rename_terminal(&self, id: &str, name: &str) -> Option<Arc<TerminalSession>> {
         let s = self.find(id)?;
+        let (stale_osc, stale_cli) = {
+            let mut tr = lock(&s.tracker);
+            (normalize_cli_title(tr.osc_title.as_deref()), tr.cli_renamed.take())
+        };
         {
             let mut m = lock(&s.meta);
             m.name = name.to_string();
             m.name_source = "studio".into();
+            // Seed cli_title with the current OSC title (when present) so a stale OSC
+            // title cannot overwrite the manual rename on the next tick, while still
+            // letting any later distinct CLI rename take effect.
+            m.cli_title = stale_osc.or_else(|| Some(name.to_string()));
+            if stale_cli.is_some() {
+                m.jsonl_title = stale_cli;
+            }
         }
         Some(s)
     }
@@ -1195,6 +1206,9 @@ impl PtyManager {
                     return Some(t);
                 }
             }
+        }
+        if matches!(s.harness.as_str(), "antigravity" | "shell") {
+            return None;
         }
         let osc = osc?;
         match &m.cli_title {
@@ -1685,6 +1699,54 @@ mod tests {
         lock(&s.meta).cli_title_checked = None;
         assert_eq!(m.refresh_cli_title(&s).as_deref(), Some("Renamed"));
         assert_eq!(lock(&s.meta).name_source, "cli");
+    }
+
+    #[test]
+    fn antigravity_ignores_osc_title_but_accepts_cli_renamed() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let s = Arc::new(TerminalSession::bare("a1", "antigravity", "/c"));
+        lock(&s.meta).name = "Mobile Standalone".into();
+        m.insert(s.clone());
+        lock(&s.tracker).osc_title = Some("npm list @tauri-apps/api".into());
+        assert_eq!(m.refresh_cli_title(&s), None);
+        assert_eq!(s.name(), "Mobile Standalone");
+        lock(&s.tracker).cli_renamed = Some("p.mobile".into());
+        lock(&s.meta).cli_title_checked = None;
+        assert_eq!(m.refresh_cli_title(&s).as_deref(), Some("p.mobile"));
+        assert_eq!(s.name(), "p.mobile");
+        assert_eq!(lock(&s.meta).name_source, "cli");
+    }
+
+    #[test]
+    fn studio_rename_persists_against_stale_titles_and_accepts_later_cli_rename() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let m = mgr(home.path(), data.path());
+        let s = Arc::new(TerminalSession::bare("t1", "codex", "/c"));
+        lock(&s.meta).name = "Session 1".into();
+        lock(&s.tracker).osc_title = Some("old-osc".into());
+        lock(&s.tracker).cli_renamed = Some("old-cli".into());
+        m.insert(s.clone());
+
+        assert!(m.rename_terminal("t1", "Manual").is_some());
+        assert_eq!(s.name(), "Manual");
+        assert_eq!(lock(&s.tracker).cli_renamed, None);
+        assert_eq!(m.refresh_cli_title(&s), None);
+        assert_eq!(s.name(), "Manual");
+
+        lock(&s.tracker).cli_renamed = Some("new-cli".into());
+        lock(&s.meta).cli_title_checked = None;
+        assert_eq!(m.refresh_cli_title(&s).as_deref(), Some("new-cli"));
+        assert_eq!(s.name(), "new-cli");
+        assert_eq!(lock(&s.meta).name_source, "cli");
+
+        assert!(m.rename_terminal("t1", "Manual 2").is_some());
+        lock(&s.tracker).osc_title = Some("new-osc".into());
+        lock(&s.meta).cli_title_checked = None;
+        assert_eq!(m.refresh_cli_title(&s).as_deref(), Some("new-osc"));
+        assert_eq!(s.name(), "new-osc");
     }
 }
 

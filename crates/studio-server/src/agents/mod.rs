@@ -157,6 +157,8 @@ pub struct AgentApi {
     pub(crate) mgr: Arc<PtyManager>,
     pub(crate) deps: Deps,
     pub(crate) home: PathBuf,
+    pub(crate) codex: Option<Arc<crate::codex_bind::CodexBinder>>,
+    pub(crate) antigravity: Option<Arc<crate::antigravity::AntigravityBinder>>,
     pub tuning: Tuning,
     pub(crate) approvals: Mutex<IndexMap<String, approvals::Approval>>,
     pub(crate) events: Mutex<HashMap<String, events::EventState>>,
@@ -175,11 +177,23 @@ impl AgentApi {
             mgr,
             deps,
             home: dirs::home_dir().unwrap_or_default(),
+            codex: None,
+            antigravity: None,
             tuning: Tuning::default(),
             approvals: Mutex::new(IndexMap::new()),
             events: Mutex::new(HashMap::new()),
             parents: RwLock::new(HashMap::new()),
         }
+    }
+
+    pub fn with_binders(
+        mut self,
+        codex: Arc<crate::codex_bind::CodexBinder>,
+        antigravity: Arc<crate::antigravity::AntigravityBinder>,
+    ) -> Self {
+        self.codex = Some(codex);
+        self.antigravity = Some(antigravity);
+        self
     }
 
     pub fn with_home(mut self, home: PathBuf) -> Self {
@@ -325,11 +339,24 @@ impl AgentApi {
     }
 
     fn latest_assistant(&self, child: &TerminalSession) -> Option<String> {
-        if child.harness != "claude-code" {
-            return None;
+        match child.harness.as_str() {
+            "claude-code" => {
+                let path = self.mgr.get_jsonl_path(child)?;
+                crate::jsonl_discovery::latest_assistant_text(&path).map(|(t, _, _)| t)
+            }
+            "antigravity" => self.antigravity.as_ref()?.latest_assistant_text(&self.mgr, child),
+            "codex" => {
+                let page = self.codex.as_ref()?.transcript(&self.mgr, child, None, None, 20, "messages");
+                page.get("messages")?.as_array()?.iter().rev().find_map(|m| {
+                    if m.get("role").and_then(Value::as_str) != Some("assistant") {
+                        return None;
+                    }
+                    // `codex::transcript::transcript_page` emits top-level `text` (no `blocks`).
+                    m.get("text").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+                })
+            }
+            _ => None,
         }
-        let path = self.mgr.get_jsonl_path(child)?;
-        crate::jsonl_discovery::latest_assistant_text(&path).map(|(t, _, _)| t)
     }
 }
 

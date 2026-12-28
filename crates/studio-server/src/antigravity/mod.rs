@@ -641,14 +641,46 @@ impl AntigravityBinder {
         lock(&self.states).retain(|k, _| live.contains(k));
     }
 
-    fn ensure_bound(&self, mgr: &PtyManager, s: &TerminalSession, b: &mut Binding, now: Instant) {
+    pub fn bound_conversation_id(&self, terminal_id: &str) -> Option<String> {
+        let st = lock(&self.states).get(terminal_id).cloned()?;
+        let cid = lock(&st).conv_id.clone();
+        cid
+    }
+
+    pub fn latest_assistant_text(&self, mgr: &PtyManager, s: &TerminalSession) -> Option<String> {
+        let cid = {
+            let st = self.state(&s.id);
+            let mut b = lock(&st);
+            let _ = self.ensure_bound(mgr, s, &mut b, Instant::now());
+            b.conv_id.clone()?
+        };
+        let roots = if s.working_dir.is_empty() { Vec::new() } else { vec![s.working_dir.clone()] };
+        let msgs = read_messages(&transcript_path_for(&self.root, &cid), &roots);
+        msgs.into_iter().rev().find_map(|m| {
+            if m.get("role").and_then(Value::as_str) != Some("assistant") {
+                return None;
+            }
+            let text: String = m
+                .get("blocks")?
+                .as_array()?
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            (!text.is_empty()).then_some(text)
+        })
+    }
+
+    fn ensure_bound(&self, mgr: &PtyManager, s: &TerminalSession, b: &mut Binding, now: Instant) -> Option<String> {
         let interval = if b.conv_id.is_some() { REDISCOVER_BOUND } else { REDISCOVER_UNBOUND };
         let due = b.discover_checked.is_none_or(|t| now.duration_since(t) >= interval);
         if !due && b.conv_id.is_some() {
-            return;
+            return None;
         }
         if b.conv_id.is_some() && !s.is_alive() {
-            return;
+            return None;
         }
         b.discover_checked = Some(now);
         let expected = lock(&s.meta).antigravity_session_id.clone();
@@ -659,14 +691,9 @@ impl AntigravityBinder {
                 b.offset = 0;
                 lock(&self.ever_bound).entry(cid).or_insert_with(|| s.id.clone());
             }
-            if title.is_some() {
-                b.db_title = title;
-            }
-        } else if let Some(cid) = b.conv_id.clone() {
-            if let Some(t) = query_db_title(&self.root, &cid) {
-                b.db_title = Some(t);
-            }
+            return title;
         }
+        None
     }
 
     /// Incrementally ingest new transcript turns and return live context metadata to merge into usage summary.
@@ -677,8 +704,15 @@ impl AntigravityBinder {
         let throttled = b.checked.is_some_and(|t| now.duration_since(t) < REFRESH_MIN);
         if !throttled {
             b.checked = Some(now);
-            self.ensure_bound(mgr, s, &mut b, now);
+            let discover_title = self.ensure_bound(mgr, s, &mut b, now);
+            let mut pending_rename: Option<String> = None;
             if let Some(cid) = b.conv_id.clone() {
+                if let Some(t) = discover_title.or_else(|| query_db_title(&self.root, &cid)) {
+                    if b.db_title.as_deref() != Some(t.as_str()) {
+                        b.db_title = Some(t.clone());
+                        pending_rename = Some(t);
+                    }
+                }
                 let path = transcript_path_for(&self.root, &cid);
                 if let Ok(meta) = std::fs::metadata(&path) {
                     let len = meta.len();
@@ -761,8 +795,8 @@ impl AntigravityBinder {
                 if let Some(m) = &b.live_model {
                     tr.live_model = Some(m.clone());
                 }
-                if let Some(title) = &b.db_title {
-                    tr.cli_renamed = Some(title.clone());
+                if let Some(title) = pending_rename {
+                    tr.cli_renamed = Some(title);
                 }
             }
         }
@@ -951,5 +985,82 @@ mod tests {
         }
         binder.refresh(&mgr, &s, Some(&tracker));
         assert_eq!(tracker.session_summary("agy1")["total_tokens"], 51200);
+    }
+
+    #[test]
+    fn latest_assistant_text_and_refresh_only_emits_changed_db_title() {
+        let d = tempfile::tempdir().unwrap();
+        let cid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let tr = transcript_path_for(d.path(), cid);
+        std::fs::create_dir_all(tr.parent().unwrap()).unwrap();
+        let lines = [
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "content": "working in C:/code/title-test"
+            }),
+            json!({
+                "step_index": 1,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "content": "first reply"
+            }),
+            json!({
+                "step_index": 2,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "DONE",
+                "content": "tool output"
+            }),
+            json!({
+                "step_index": 3,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "thinking": "hmm",
+                "tool_calls": [{"name": "run_command"}]
+            }),
+        ];
+        std::fs::write(&tr, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+
+        let db_path = d.path().join("conversation_summaries.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, non_top_level INTEGER)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, 0)",
+            [cid, "Initial Title", r#"["file:///C:/code/title-test"]"#],
+        )
+        .unwrap();
+
+        let data_dir = tempfile::tempdir().unwrap();
+        let mgr = PtyManager::new(data_dir.path(), 8520);
+        let s = TerminalSession::bare("agy-t", "antigravity", "C:/code/title-test");
+        let binder = AntigravityBinder::new(Some(d.path().to_path_buf()));
+
+        assert_eq!(binder.bound_conversation_id("agy-t"), None);
+        assert_eq!(binder.latest_assistant_text(&mgr, &s).as_deref(), Some("first reply"));
+        assert_eq!(binder.bound_conversation_id("agy-t").as_deref(), Some(cid));
+
+        binder.refresh(&mgr, &s, None);
+        assert_eq!(lock(&s.tracker).cli_renamed.as_deref(), Some("Initial Title"));
+
+        // Clear cli_renamed like a manual Studio rename; unchanged DB title must not re-emit.
+        lock(&s.tracker).cli_renamed = None;
+        lock(&binder.state("agy-t")).checked = None;
+        binder.refresh(&mgr, &s, None);
+        assert_eq!(lock(&s.tracker).cli_renamed, None);
+
+        // Changing DB title emits once.
+        conn.execute("UPDATE conversation_summaries SET title = ?1 WHERE conversation_id = ?2", ["Renamed Title", cid]).unwrap();
+        lock(&binder.state("agy-t")).checked = None;
+        binder.refresh(&mgr, &s, None);
+        assert_eq!(lock(&s.tracker).cli_renamed.as_deref(), Some("Renamed Title"));
     }
 }

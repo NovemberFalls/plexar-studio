@@ -269,7 +269,11 @@ impl Services {
                 })
             });
         }
-        let agents = Arc::new(agents::AgentApi::with_deps(terminals.clone(), deps).with_home(home.clone()));
+        let agents = Arc::new(
+            agents::AgentApi::with_deps(terminals.clone(), deps)
+                .with_home(home.clone())
+                .with_binders(codex.clone(), antigravity.clone()),
+        );
 
         let mailbox = {
             let cell = cell.clone();
