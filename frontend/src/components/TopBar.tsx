@@ -24,6 +24,8 @@ import {
   groupsForHarness,
   resolveModelSelection,
   harnessModelServedName,
+  isAntigravityOrchestratorModel,
+  antigravitySupportsEffort,
 } from "../modelCatalog";
 // Lane math lives in utils/laneMath.js so the Workspace lane meter, this
 // quick-glance pill and Engine > Live all read the same arithmetic (see the
@@ -315,6 +317,12 @@ export default function TopBar({
   const modelFlagged = selectionUnserved || modelUnknown;
   const modelProvider = getModelProvider(model);
   const isOpenRouterModel = modelProvider === "openrouter";
+  const isAntigravityHarness = harness === "antigravity";
+  const effortUnavailableReason = isOpenRouterModel
+    ? "Not available for OpenRouter models"
+    : isAntigravityHarness && isAntigravityOrchestratorModel(model)
+      ? "Not available for Antigravity Orchestrator models"
+      : null;
   // Codex exposes no fast mode at all, so the toggle is dead there for the same
   // reason it is dead on OpenRouter: the backend has nothing to send.
   const fastEligible = isOpusModel(model) && !isOpenRouterModel && !isCodexHarness;
@@ -1193,28 +1201,28 @@ export default function TopBar({
         )}
       </div>
 
-      {/* Effort picker — not applicable to OpenRouter sessions (backend skips it) */}
+      {/* Effort picker — disabled when the selected provider/model rejects --effort */}
       <div className="relative">
         <button
-          onClick={() => { if (isOpenRouterModel) return; closeAll(); setEffortOpen((v) => !v); }}
-          disabled={isOpenRouterModel}
+          onClick={() => { if (effortUnavailableReason) return; closeAll(); setEffortOpen((v) => !v); }}
+          disabled={effortUnavailableReason !== null}
           className="flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full transition-colors hover-bg-elevated"
           style={{
             color: "var(--text-secondary)",
             border: "1px solid var(--border-color)",
             backgroundColor: "var(--bg-surface)",
-            opacity: isOpenRouterModel ? 0.45 : 1,
-            cursor: isOpenRouterModel ? "not-allowed" : "pointer",
+            opacity: effortUnavailableReason ? 0.45 : 1,
+            cursor: effortUnavailableReason ? "not-allowed" : "pointer",
           }}
           aria-label={`Effort: ${currentEffort.label}`}
           aria-expanded={effortOpen}
           aria-haspopup="listbox"
-          title={isOpenRouterModel ? "Not available for OpenRouter models" : "Default thinking effort for new sessions"}
+          title={effortUnavailableReason || "Default thinking effort for new sessions"}
         >
           {currentEffort.label}
           <ChevronDown size={10} />
         </button>
-        {effortOpen && !isOpenRouterModel && (
+        {effortOpen && !effortUnavailableReason && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setEffortOpen(false)} aria-hidden="true" />
             <div
@@ -1227,21 +1235,29 @@ export default function TopBar({
                 boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
               }}
             >
-              {EFFORT_OPTIONS.map((e) => (
-                <button
-                  key={e.id}
-                  role="option"
-                  aria-selected={e.id === effort}
-                  onClick={() => { setEffort(e.id); setEffortOpen(false); }}
-                  className="block w-full text-left text-xs px-3 py-1.5 transition-colors hover-bg-surface"
-                  style={{
-                    color: e.id === effort ? "var(--accent)" : "var(--text-secondary)",
-                    fontWeight: e.id === effort ? 600 : 400,
-                  }}
-                >
-                  {e.label}
-                </button>
-              ))}
+              {EFFORT_OPTIONS.map((e) => {
+                const optDisabled = isAntigravityHarness && !antigravitySupportsEffort(model, e.id);
+                return (
+                  <button
+                    key={e.id}
+                    role="option"
+                    aria-selected={e.id === effort}
+                    aria-disabled={optDisabled || undefined}
+                    disabled={optDisabled}
+                    onClick={() => { if (optDisabled) return; setEffort(e.id); setEffortOpen(false); }}
+                    className="block w-full text-left text-xs px-3 py-1.5 transition-colors hover-bg-surface"
+                    style={{
+                      color: optDisabled ? "var(--text-muted)" : e.id === effort ? "var(--accent)" : "var(--text-secondary)",
+                      fontWeight: e.id === effort ? 600 : 400,
+                      opacity: optDisabled ? 0.45 : 1,
+                      cursor: optDisabled ? "not-allowed" : "pointer",
+                    }}
+                    title={optDisabled ? "Not supported by this Antigravity model" : undefined}
+                  >
+                    {e.label}
+                  </button>
+                );
+              })}
             </div>
           </>
         )}

@@ -675,6 +675,34 @@ export function groupsForHarness(groups: ModelGroup[] | null | undefined, harnes
   return [...CODEX_MODEL_GROUPS, ...openrouter, ...local];
 }
 
+/** Flat `{ value, label }` options for a `<select>` (e.g. the Inspector), derived
+ *  from `groupsForHarness` so Antigravity and Codex never fall back to static
+ *  Claude/OpenRouter lists. */
+export function modelOptionsForHarness(
+  groups: ModelGroup[] | null | undefined,
+  harness: string,
+): { value: string; label: string }[] {
+  return groupsForHarness(groups, harness).flatMap((g) =>
+    (g.models || []).filter((m) => m.selectable !== false).map((m) => ({ value: m.id, label: m.label })),
+  );
+}
+
+/** Antigravity's Orchestrator presets accept no `--effort` flag (`agy` warns and
+ *  falls back to its account default model if one is passed). */
+export function isAntigravityOrchestratorModel(modelId: unknown): boolean {
+  return typeof modelId === "string" && modelId.startsWith("gemini-pro-orchestrator");
+}
+
+/** Mirrors `launch::antigravity_supports_effort`: `""` (Auto) is always valid,
+ *  Orchestrator presets take no effort, Carbon stops at `high`, and the other
+ *  Antigravity models stop at `xhigh` (`max` is unsupported). */
+export function antigravitySupportsEffort(modelId: unknown, effort: string): boolean {
+  if (!effort) return true;
+  if (isAntigravityOrchestratorModel(modelId)) return false;
+  if (modelId === "gemini-4-carbon") return effort === "low" || effort === "medium" || effort === "high";
+  return effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh";
+}
+
 /** The model a FRESH install starts on, and the Claude Code fallback.
  *
  *  A REAL catalog id, never the bare alias "sonnet". Both spawn the same model

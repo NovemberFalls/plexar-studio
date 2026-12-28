@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Loader, ExternalLink } from "lucide-react";
-import TopBar, { getModelProvider, MODELS } from "./components/TopBar";
+import TopBar, { getModelProvider } from "./components/TopBar";
 import {
   DEFAULT_HARNESS,
-  getModelHarness,
+  modelOptionsForHarness,
   reconcileModelForHarness,
   defaultModelForHarness,
   useModelCatalog,
@@ -392,10 +392,8 @@ export default function App() {
   }, []);
 
   const inspectorModelOptions = useMemo(
-    () => MODELS
-      .filter((m) => { const owner = getModelHarness(m.id); return owner === "any" || owner === harness; })
-      .map((m) => ({ value: m.id, label: m.label })),
-    [harness],
+    () => modelOptionsForHarness(modelGroups, harness),
+    [modelGroups, harness],
   );
 
   const sidebarPeers = useMemo(() => peers.map((p) => ({

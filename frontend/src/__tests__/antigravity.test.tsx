@@ -1,20 +1,29 @@
+import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 import {
   ANTIGRAVITY_MODEL_GROUPS,
+  FALLBACK_MODEL_GROUPS,
   HARNESSES,
   OPENROUTER_GROUP,
+  antigravitySupportsEffort,
   defaultModelForHarness,
   findModelEntry,
   getModelHarness,
   groupsForHarness,
+  isAntigravityOrchestratorModel,
+  modelOptionsForHarness,
   reconcileModelForHarness,
 } from "../modelCatalog.ts";
+import { ThemeProvider } from "../hooks/useTheme.tsx";
+import TopBar, { type TopBarProps } from "../components/TopBar.tsx";
 import { VendorIcon, vendorOf } from "../components/VendorIcon.tsx";
 import UsageLimitsPill from "../components/UsageLimitsPill.tsx";
 import NewSessionDialog from "../components/NewSessionDialog";
+
+const PartialTopBar = TopBar as unknown as React.ComponentType<Partial<TopBarProps>>;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -42,6 +51,80 @@ describe("Antigravity catalog", () => {
     expect(findModelEntry("gemini-helium")?.label).toBe("Gemini Helium");
     expect(findModelEntry("antigravity-default")?.label).toBe("Account default");
     expect(findModelEntry("gemini-pro-orchestrator")?.label).toBe("Orchestrator (Carbon)");
+  });
+
+  it("derives Inspector model options from the harness catalog instead of OpenRouter", () => {
+    const opts = modelOptionsForHarness(FALLBACK_MODEL_GROUPS, "antigravity");
+    expect(opts.map((o) => o.value)).toEqual(ANTIGRAVITY_MODEL_GROUPS[0].models.map((m) => m.id));
+    expect(opts.find((o) => o.value === "gemini-pro-orchestrator")?.label).toBe("Orchestrator (Carbon)");
+    expect(opts.some((o) => o.value === "deepseek/deepseek-v4-pro")).toBe(false);
+    const codexOpts = modelOptionsForHarness(FALLBACK_MODEL_GROUPS, "codex");
+    expect(codexOpts.some((o) => o.value === "gpt-6-astra")).toBe(true);
+  });
+
+  it("gates unsupported Antigravity model + effort combinations", () => {
+    expect(isAntigravityOrchestratorModel("gemini-pro-orchestrator")).toBe(true);
+    expect(isAntigravityOrchestratorModel("gemini-pro-orchestrator-neon")).toBe(true);
+    expect(isAntigravityOrchestratorModel("gemini-4-carbon")).toBe(false);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator", "")).toBe(true);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator", "low")).toBe(false);
+    expect(antigravitySupportsEffort("gemini-4-carbon", "high")).toBe(true);
+    expect(antigravitySupportsEffort("gemini-4-carbon", "xhigh")).toBe(false);
+    expect(antigravitySupportsEffort("gemini-4-neon", "xhigh")).toBe(true);
+    expect(antigravitySupportsEffort("gemini-4-neon", "max")).toBe(false);
+  });
+});
+
+describe("TopBar Effort pill under Antigravity", () => {
+  it("disables the Effort pill when an Orchestrator preset is selected", () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ configured: false }) })) as unknown as typeof fetch;
+    render(
+      <ThemeProvider>
+        <PartialTopBar
+          harness="antigravity"
+          model="gemini-pro-orchestrator"
+          setModel={vi.fn()}
+          permissionMode="bypassPermissions"
+          setPermissionMode={vi.fn()}
+          effort="low"
+          setEffort={vi.fn()}
+          fast={false}
+          setFast={vi.fn()}
+          sidebarOpen={false}
+          setSidebarOpen={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    const effortBtn = screen.getByRole("button", { name: /effort:/i });
+    expect(effortBtn).toBeDisabled();
+    expect(effortBtn).toHaveAttribute("title", "Not available for Antigravity Orchestrator models");
+  });
+
+  it("disables XHigh and Max inside the Effort listbox for Gemini Carbon", () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ configured: false }) })) as unknown as typeof fetch;
+    render(
+      <ThemeProvider>
+        <PartialTopBar
+          harness="antigravity"
+          model="gemini-4-carbon"
+          setModel={vi.fn()}
+          permissionMode="default"
+          setPermissionMode={vi.fn()}
+          effort="low"
+          setEffort={vi.fn()}
+          fast={false}
+          setFast={vi.fn()}
+          sidebarOpen={false}
+          setSidebarOpen={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    const effortBtn = screen.getByRole("button", { name: /effort:/i });
+    expect(effortBtn).not.toBeDisabled();
+    fireEvent.click(effortBtn);
+    expect(screen.getByRole("option", { name: "High" })).not.toBeDisabled();
+    expect(screen.getByRole("option", { name: "XHigh" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Max" })).toBeDisabled();
   });
 });
 
@@ -74,5 +157,18 @@ describe("NewSessionDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Antigravity" }));
     fireEvent.click(screen.getByRole("button", { name: "Create session" }));
     expect(onConfirm.mock.calls[0][3]).toMatchObject({ harness: "antigravity", model: "antigravity-default" });
+  });
+
+  it("disables Effort when an Antigravity Orchestrator preset is chosen", async () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })) as unknown as typeof fetch;
+    render(<NewSessionDialog recentLocations={["C:\\Code\\web"]} savedLocations={[]} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("listbox")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
+    fireEvent.click(screen.getByRole("button", { name: "Antigravity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Orchestrator (Carbon)" }));
+    const effortSelect = screen.getByRole("button", { name: "Effort" });
+    expect(effortSelect).toHaveAttribute("aria-disabled", "true");
+    expect(effortSelect).toHaveAttribute("title", "Antigravity Orchestrator presets do not support an effort flag.");
   });
 });

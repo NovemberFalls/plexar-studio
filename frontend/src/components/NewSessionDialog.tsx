@@ -80,6 +80,7 @@ import {
   groupsForHarness,
   reconcileModelForHarness,
   getModelProvider,
+  isAntigravityOrchestratorModel,
 } from "../modelCatalog";
 import { saveProfile, slugify } from "./LaunchProfiles";
 import type { LaunchProfile } from "./LaunchProfiles";
@@ -1013,8 +1014,12 @@ export default function NewSessionDialog({
                 value={effortSel}
                 options={peerChoices ? peerChoices.effortOptions : EFFORT_OPTIONS}
                 onChange={setEffortSel}
-                disabled={isPlexarHarness}
-                disabledReason={PLEXAR_HARNESS_CONFIG_REASON}
+                disabled={isPlexarHarness || (harnessSel === "antigravity" && isAntigravityOrchestratorModel(modelSel))}
+                disabledReason={
+                  isPlexarHarness
+                    ? PLEXAR_HARNESS_CONFIG_REASON
+                    : "Antigravity Orchestrator presets do not support an effort flag."
+                }
               />
               </>
               )}
