@@ -8,7 +8,17 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import type {
+  OrchRunRow,
+  Session,
+  SubagentRow,
+  TerminalWorkflowSummary,
+} from "../../features/workspace/types";
+import LiveStatusDeck from "../LiveStatusDeck";
+import { deriveAgentMood } from "../../utils/liveStatus";
+import type { RunLogEntry } from "../../utils/liveStatus";
 // sessionVocabulary.js is the single source for the permission-mode and effort
 // vocabularies. Imported rather than re-declared so adding a level in one place
 // cannot leave this panel offering a different set — this panel drives LIVE
@@ -411,6 +421,11 @@ interface InspectorProps {
   onEndBridge?: () => void;
   onOpenTranscript?: (() => void) | null;
   onCollapse?: () => void;
+  sessions?: Session[];
+  subagentsByTerminal?: Record<string, SubagentRow[]>;
+  workflowsByTerminal?: Record<string, TerminalWorkflowSummary>;
+  orchRuns?: readonly OrchRunRow[] | readonly unknown[];
+  onFocusSession?: (sessionIdOrTerminalId: string | number) => void;
 }
 
 export default function Inspector({
@@ -429,7 +444,56 @@ export default function Inspector({
   onEndBridge,
   onOpenTranscript,
   onCollapse,
+  sessions = [],
+  subagentsByTerminal = {},
+  workflowsByTerminal = {},
+  orchRuns = [],
+  onFocusSession,
 }: InspectorProps) {
+  const [tab, setTab] = useState<"session" | "live">("session");
+  const [historyRuns, setHistoryRuns] = useState<RunLogEntry[]>([]);
+
+  useEffect(() => {
+    if (tab !== "live") return;
+    let alive = true;
+    fetch("/api/runlog?limit=100")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { runs?: unknown } | null) => {
+        if (alive && Array.isArray(d?.runs)) setHistoryRuns(d.runs as RunLogEntry[]);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tab]);
+
+  const liveBadgeCount = useMemo(() => {
+    let count = 0;
+    for (const s of sessions) {
+      if (deriveAgentMood({ status: s.status, activityState: s.activityState }) !== "idle") count++;
+    }
+    for (const list of Object.values(subagentsByTerminal)) {
+      if (!Array.isArray(list)) continue;
+      for (const sub of list) {
+        if (deriveAgentMood({ status: sub.status }) !== "idle") count++;
+      }
+    }
+    for (const run of orchRuns as readonly OrchRunRow[]) {
+      for (const w of Array.isArray(run.workers) ? run.workers : []) {
+        const st = typeof (w as Record<string, unknown>).status === "string"
+          ? ((w as Record<string, unknown>).status as string)
+          : "";
+        if (deriveAgentMood({ status: st }) !== "idle") count++;
+      }
+    }
+    for (const summary of Object.values(workflowsByTerminal)) {
+      for (const item of summary?.items ?? []) {
+        if (item.status === "in_progress") count++;
+      }
+    }
+    return count;
+  }, [sessions, subagentsByTerminal, workflowsByTerminal, orchRuns]);
+
   const wf = Array.isArray(workflows) ? workflows : [];
   const isPlexarHarness = session?.harness === "plexar-harness";
   // A shell pane runs no model: model/permission/effort/fast do not apply and
@@ -477,7 +541,78 @@ export default function Inspector({
         </button>
       </div>
 
-      {session === null ? (
+      {/* Segmented switcher */}
+      <div
+        role="tablist"
+        aria-label="Inspector tabs"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: 4,
+          padding: "6px 12px",
+          borderBottom: "1px solid var(--cc-line)",
+          flexShrink: 0,
+        }}
+      >
+        {(["session", "live"] as const).map((t) => {
+          const active = tab === t;
+          return (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={t === "session" ? "inspector-tab-session" : "inspector-tab-live"}
+              onClick={() => setTab(t)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                height: 24,
+                borderRadius: 5,
+                border: `1px solid ${active ? "var(--cc-border)" : "transparent"}`,
+                background: active ? "var(--cc-elev)" : "transparent",
+                color: active ? "var(--cc-fg)" : "var(--cc-dim)",
+                fontSize: 11,
+                fontWeight: active ? 600 : 500,
+                cursor: "pointer",
+              }}
+            >
+              <span>{t === "session" ? "Session" : "Live"}</span>
+              {t === "live" && liveBadgeCount > 0 && (
+                <span
+                  style={{
+                    fontSize: 9,
+                    lineHeight: 1,
+                    padding: "2px 5px",
+                    borderRadius: 999,
+                    background: "color-mix(in srgb, var(--cc-working) 18%, transparent)",
+                    color: "var(--cc-working)",
+                  }}
+                >
+                  {liveBadgeCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "live" ? (
+        <div style={{ padding: 12 }}>
+          <LiveStatusDeck
+            compact
+            focusedSession={session as Session | null}
+            sessions={sessions}
+            subagentsByTerminal={subagentsByTerminal}
+            workflowsByTerminal={workflowsByTerminal}
+            orchRuns={orchRuns as readonly OrchRunRow[]}
+            historyRuns={historyRuns}
+            onFocusSession={onFocusSession}
+          />
+        </div>
+      ) : session === null ? (
         <div className="text-[11px]" style={{ padding: 16, color: "var(--cc-muted)" }}>
           No session focused.
         </div>

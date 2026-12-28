@@ -535,6 +535,13 @@ export default function App() {
     }
   }, [activeIds, toast]);
 
+  const focusSessionById = useCallback((id: string | number) => {
+    const s = sessions.find((x) => x.terminalId === id || x.id === id);
+    if (!s) return;
+    setActiveSection("work");
+    selectSession(s.id);
+  }, [sessions, selectSession]);
+
   const hideSession = useCallback((localId: string | number) => {
     setActiveIds((prev) => prev.map((id) => id === localId ? null : id));
   }, []);
@@ -1037,7 +1044,16 @@ export default function App() {
             )}
             {activeSection === "runlog" && (
               <ViewBoundary name="Run log" resetKey={activeSection}>
-                <div className="flex-1 min-w-0 overflow-auto"><RunLogView /></div>
+                <div className="flex-1 min-w-0 overflow-auto">
+                  <RunLogView
+                    sessions={sessions}
+                    focusedSession={focusedSession}
+                    subagentsByTerminal={subagentsByTerminal}
+                    workflowsByTerminal={workflowsByTerminal}
+                    orchRuns={orch.runs}
+                    onFocusSession={focusSessionById}
+                  />
+                </div>
               </ViewBoundary>
             )}
             {reviewSessionId && (
@@ -1076,6 +1092,11 @@ export default function App() {
                 onPopOut={() => focusedSession && popOutSession(focusedSession.id)}
                 onOpenTranscript={null}
                 onCollapse={() => setInspectorOpen(false)}
+                sessions={sessions}
+                subagentsByTerminal={subagentsByTerminal}
+                workflowsByTerminal={workflowsByTerminal}
+                orchRuns={orch.runs}
+                onFocusSession={focusSessionById}
               />
             )}
           </div>
