@@ -451,6 +451,10 @@ export default function NewSessionDialog({
   // ModelCatalogProvider), the static shared fallback otherwise — the same list
   // the command bar's model picker shows, never a fifth hand-written copy.
   const catalog = useModelCatalog();
+  useEffect(() => {
+    if (catalog.source !== "live") catalog.refresh?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [harnessSel, setHarnessSel] = useState(defaultHarness || DEFAULT_HARNESS);
   // NOT `catalog.models[0].id`. That was the same "substitute a plausible
   // model" defect the TopBar pill had: the dialog silently proposed whichever

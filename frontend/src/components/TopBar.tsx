@@ -281,7 +281,7 @@ export default function TopBar({
   );
 
   // Live, account-accurate catalog (falls back to the static list offline).
-  const { groups: modelGroups } = useModelCatalog();
+  const { groups: modelGroups, source: modelSource, refresh: refreshModels } = useModelCatalog();
   // The picker only OFFERS what the selected harness can run, but the pill's
   // label is looked up against the FULL list: a selection the harness cannot
   // run must still render its own name rather than silently reading as the
@@ -963,7 +963,12 @@ export default function TopBar({
       {/* Model picker */}
       <div className="relative">
         <button
-          onClick={() => { closeAll(); setModelOpen((v) => !v); }}
+          onClick={() => {
+            const opening = !modelOpen;
+            closeAll();
+            setModelOpen(opening);
+            if (opening && modelSource !== "live") refreshModels?.();
+          }}
           className="flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full transition-colors hover-bg-elevated"
           style={{
             color: modelFlagged ? "var(--cc-waiting, var(--text-secondary))" : "var(--text-secondary)",

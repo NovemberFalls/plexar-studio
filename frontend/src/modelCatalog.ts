@@ -12,13 +12,17 @@
  * ALSO what tests that render a component without <ModelCatalogProvider> see, so
  * it is kept as a complete, self-consistent group list.
  */
-import { createContext, createElement, useContext, useEffect, useState } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LocalModelsResponse, ModelEntry, ModelGroup, ProviderEntry } from "./types/api";
 
 import { useLocalModelsCatalog, offersModels, offersModelControl } from "./hooks/useLocalModels.ts";
 
 const POLL_MS = 10 * 60 * 1000; // models change on the order of weeks; 10 min is plenty
+const RETRY_FAST_MS = 3 * 1000;
+const RETRY_SLOW_MS = 15 * 1000;
+const RETRY_FAST_ATTEMPTS = 5;
+const REFRESH_THROTTLE_MS = 1000;
 
 // OpenRouter models are a different provider and never appear in Anthropic's
 // /v1/models — this group is ALWAYS static and appended after the live groups.
@@ -39,6 +43,10 @@ export const FALLBACK_MODEL_GROUPS: ModelGroup[] = [
   {
     label: "Opus",
     models: [
+      { id: "claude-opus-5-6", label: "Opus 5.6" },
+      { id: "claude-opus-5-6[1m]", label: "Opus 5.6 (1M)" },
+      { id: "claude-opus-5-5", label: "Opus 5.5" },
+      { id: "claude-opus-5-5[1m]", label: "Opus 5.5 (1M)" },
       { id: "claude-opus-5", label: "Opus 5" },
       { id: "claude-opus-5[1m]", label: "Opus 5 (1M)" },
       { id: "claude-opus-4-8", label: "Opus 4.8" },
@@ -48,17 +56,25 @@ export const FALLBACK_MODEL_GROUPS: ModelGroup[] = [
   {
     label: "Sonnet",
     models: [
+      { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+      { id: "claude-sonnet-5-6[1m]", label: "Sonnet 5.6 (1M)" },
+      { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+      { id: "claude-sonnet-5-5[1m]", label: "Sonnet 5.5 (1M)" },
       { id: "claude-sonnet-5", label: "Sonnet 5" },
       { id: "claude-sonnet-5[1m]", label: "Sonnet 5 (1M)" },
     ],
   },
   {
     label: "Haiku",
-    models: [{ id: "claude-haiku-4-5-20251001", label: "Haiku 4.5" }],
+    models: [
+      { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+      { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5" },
+    ],
   },
   {
     label: "Fable",
     models: [
+      { id: "claude-fable-5-2", label: "Fable 5.2" },
       { id: "claude-fable-5-1", label: "Fable 5.1" },
       { id: "claude-fable-5", label: "Fable 5" },
     ],
@@ -395,7 +411,7 @@ export function buildModelGroups(liveModels: LiveModel[] | null | undefined): Mo
 
 const flatten = (groups: ModelGroup[]): ModelEntry[] => groups.flatMap((g) => g.models);
 
-export interface ModelCatalog { groups: ModelGroup[]; models: ModelEntry[]; source: string }
+export interface ModelCatalog { groups: ModelGroup[]; models: ModelEntry[]; source: string; refresh?: () => void }
 
 const DEFAULT_CATALOG: ModelCatalog = {
   groups: FALLBACK_MODEL_GROUPS,
@@ -431,35 +447,82 @@ export function ModelCatalogProvider({ children }: { children?: ReactNode }) {
   const [baseGroups, setBaseGroups] = useState<ModelGroup[]>(FALLBACK_MODEL_GROUPS);
   const [source, setSource] = useState("fallback");
   const { providers, byProvider } = useLocalModelsCatalog();
+  const sourceRef = useRef("fallback");
+  const inFlightRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryCountRef = useRef(0);
+  const lastRefreshAtRef = useRef(0);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const load = useCallback(async (force = false) => {
+    if (cancelledRef.current || inFlightRef.current) return;
+    const now = Date.now();
+    if (force && now - lastRefreshAtRef.current < REFRESH_THROTTLE_MS) return;
+    lastRefreshAtRef.current = now;
+    inFlightRef.current = true;
+    clearTimer();
+    let gotLive = false;
+    try {
+      const res = await fetch("/api/models");
+      if (res.ok) {
+        const data = (await res.json()) as { models?: LiveModel[]; source?: string };
+        const nextSource = data.source || "live";
+        if (!cancelledRef.current && Array.isArray(data.models) && data.models.length > 0) {
+          setBaseGroups(buildModelGroups(data.models));
+          setSource(nextSource);
+          sourceRef.current = nextSource;
+        }
+        gotLive = nextSource === "live";
+      }
+    } catch {
+      /* keep current list and retry quickly while not live */
+    } finally {
+      inFlightRef.current = false;
+    }
+    if (cancelledRef.current) return;
+    if (gotLive) {
+      retryCountRef.current = 0;
+      timerRef.current = setTimeout(() => { void load(false); }, POLL_MS);
+    } else {
+      retryCountRef.current += 1;
+      const delay = retryCountRef.current <= RETRY_FAST_ATTEMPTS ? RETRY_FAST_MS : RETRY_SLOW_MS;
+      timerRef.current = setTimeout(() => { void load(false); }, delay);
+    }
+  }, [clearTimer]);
+
+  const refresh = useCallback(() => {
+    void load(true);
+  }, [load]);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const res = await fetch("/api/models");
-        if (!res.ok) return;
-        const data = (await res.json()) as { models?: LiveModel[]; source?: string };
-        if (cancelled || !Array.isArray(data.models) || data.models.length === 0) return;
-        setBaseGroups(buildModelGroups(data.models));
-        setSource(data.source || "live");
-      } catch {
-        /* keep fallback — best-effort, the picker still works offline */
-      }
-    }
-    load();
-    const iv = setInterval(load, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(iv);
+    cancelledRef.current = false;
+    void load(false);
+    const onWake = () => {
+      if (sourceRef.current !== "live") void load(true);
     };
-  }, []);
+    window.addEventListener("online", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      cancelledRef.current = true;
+      clearTimer();
+      window.removeEventListener("online", onWake);
+      window.removeEventListener("focus", onWake);
+    };
+  }, [load, clearTimer]);
 
   // Local groups are derived, not fetched: the shared store already holds the
   // registry and one cached response per provider it is allowed to ask.
   const localGroups = providers ? buildLocalGroups(providers, byProvider) : [];
 
   const groups = localGroups.length > 0 ? [...baseGroups, ...localGroups] : baseGroups;
-  const catalog = { groups, models: flatten(groups), source };
+  const catalog: ModelCatalog = { groups, models: flatten(groups), source, refresh };
   return createElement(ModelCatalogContext.Provider, { value: catalog }, children);
 }
 

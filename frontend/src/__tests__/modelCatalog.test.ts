@@ -5,7 +5,9 @@
  * buildModelGroups / FALLBACK_MODEL_GROUPS behavior is UNCHANGED by the
  * local-broker additions; those tests pin the existing fallback contract.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import React from "react";
+import { render, screen, act } from "@testing-library/react";
 import {
   buildModelGroups,
   buildLocalGroups,
@@ -19,6 +21,8 @@ import {
   UNSERVED_MODEL_SUFFIX,
   UNSERVED_MODEL_REASON,
   BROWSE_ONLY_NOTE,
+  ModelCatalogProvider,
+  useModelCatalog,
 } from "../modelCatalog.ts";
 
 describe("buildModelGroups — family grouping + fallback contract", () => {
@@ -361,5 +365,65 @@ describe("buildLocalGroups", () => {
     expect(buildLocalGroups(null, {})).toEqual([]);
     expect(buildLocalGroups(undefined, undefined)).toEqual([]);
     expect(buildLocalGroups([], {})).toEqual([]);
+  });
+});
+
+describe("FALLBACK_MODEL_GROUPS & ModelCatalogProvider retry", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("includes 5.6 and 5.5 models (with 1M variants for Opus/Sonnet) in fallback", () => {
+    const ids = FALLBACK_MODEL_GROUPS.flatMap((g) => g.models.map((m) => m.id));
+    for (const id of [
+      "claude-opus-5-6",
+      "claude-opus-5-6[1m]",
+      "claude-opus-5-5",
+      "claude-opus-5-5[1m]",
+      "claude-sonnet-5-6",
+      "claude-sonnet-5-6[1m]",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5[1m]",
+      "claude-haiku-5-5",
+      "claude-fable-5-2",
+    ]) {
+      expect(ids).toContain(id);
+    }
+  });
+
+  it("fast-retries after an initial failure/fallback response until live models arrive", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes("/api/models")) {
+        return { ok: true, json: async () => ({ providers: [] }) };
+      }
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          source: "live",
+          models: [{ id: "claude-opus-5-6", display_name: "Claude Opus 5.6" }],
+        }),
+      };
+    }));
+
+    function Probe() {
+      const { source, models } = useModelCatalog();
+      return React.createElement("div", { "data-testid": "probe" }, `${source}:${models[0]?.id ?? ""}`);
+    }
+
+    render(React.createElement(ModelCatalogProvider, null, React.createElement(Probe)));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId("probe").textContent).toMatch(/^fallback:/);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(screen.getByTestId("probe").textContent).toBe("live:claude-opus-5-6");
+    expect(calls).toBeGreaterThanOrEqual(2);
   });
 });

@@ -32,8 +32,15 @@ const GIT_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn fallback_models() -> Value {
     json!([
+        {"id": "claude-opus-5-6", "display_name": "Claude Opus 5.6"},
+        {"id": "claude-sonnet-5-6", "display_name": "Claude Sonnet 5.6"},
+        {"id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"},
+        {"id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5"},
+        {"id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"},
+        {"id": "claude-fable-5-2", "display_name": "Claude Fable 5.2"},
         {"id": "claude-opus-5", "display_name": "Claude Opus 5"},
         {"id": "claude-sonnet-5", "display_name": "Claude Sonnet 5"},
+        {"id": "claude-fable-5-1", "display_name": "Claude Fable 5.1"},
         {"id": "claude-fable-5", "display_name": "Claude Fable 5"},
         {"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8"},
         {"id": "claude-haiku-4-5-20251001", "display_name": "Claude Haiku 4.5"},
@@ -517,7 +524,7 @@ mod tests {
         let v = parse_models_payload(&json!({"data": [{"id": "claude-x", "display_name": ""}, {"id": "gpt-4"}, {"id": "claude-y", "display_name": "Y"}]})).unwrap();
         assert_eq!(v, json!([{"id": "claude-x", "display_name": "claude-x"}, {"id": "claude-y", "display_name": "Y"}]));
         assert!(parse_models_payload(&json!({"data": [{"id": "gpt"}]})).is_none());
-        assert_eq!(fallback_models().as_array().unwrap().len(), 5);
+        assert_eq!(fallback_models().as_array().unwrap().len(), 12);
     }
 
     #[test]
