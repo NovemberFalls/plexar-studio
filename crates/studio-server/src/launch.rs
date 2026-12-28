@@ -576,6 +576,13 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
                 tracing::info!(target: "studio.pty", "Effort level {effort:?} requested but skipped — not offered by the Plexar Harness");
             }
         }
+        "antigravity" => {
+            if antigravity_supports_effort(model, effort) {
+                argv.extend(["--effort".into(), effort.to_string()]);
+            } else if !effort.is_empty() {
+                tracing::info!(target: "studio.pty", "Effort level {effort:?} requested but skipped — not supported for Antigravity model {model:?}");
+            }
+        }
         "codex" if !effort.is_empty() => argv.extend(["-c".into(), format!("model_reasoning_effort={effort}")]),
         _ if !effort.is_empty() && provider == "openrouter" => {
             tracing::info!(target: "studio.pty", "Effort level {effort:?} requested but skipped — not supported for provider={provider}");
@@ -755,6 +762,23 @@ pub fn resolve_cli(harness: &str, search_path: &str, home: &Path) -> Result<(Str
     })
 }
 
+/// Whether `agy` accepts `--effort <effort>` for `model` without falling back to
+/// its account default (`Gemini Neon (High)`). Verified against `agy models` 1.6.4:
+/// Orchestrator presets take no `--effort` at all, Carbon/Claude stop at `high`,
+/// and all other Gemini families stop at `xhigh` (none support `max`).
+pub fn antigravity_supports_effort(model: &str, effort: &str) -> bool {
+    if effort.is_empty() || model.starts_with("gemini-pro-orchestrator") {
+        return false;
+    }
+    if ["-low", "-medium", "-high", "-xhigh"].iter().any(|s| model.ends_with(s)) {
+        return false;
+    }
+    if model == "gemini-4-carbon" || model.starts_with("claude-") {
+        return matches!(effort, "low" | "medium" | "high");
+    }
+    matches!(effort, "low" | "medium" | "high" | "xhigh")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -887,6 +911,28 @@ mod tests {
         assert_eq!(p.display_model, "gemini-4-neon");
         r.model = "claude-opus-5".into();
         assert!(build_plan(&r, &ctx()).is_ok(), "agy serves some Claude models");
+    }
+
+    #[test]
+    fn antigravity_skips_unsupported_effort_pairs() {
+        let argv = |model: &str, effort: &str| {
+            let mut r = req("antigravity");
+            r.model = model.into();
+            r.effort = effort.into();
+            build_plan(&r, &ctx()).unwrap().argv
+        };
+        // Orchestrator presets have no --effort tier in `agy`; passing one made
+        // `agy` warn and replace the model with "Gemini Neon (High)".
+        assert_eq!(argv("gemini-pro-orchestrator", "low"), s(&["agy", "--model", "gemini-pro-orchestrator"]));
+        assert_eq!(argv("gemini-pro-orchestrator-neon", "high"), s(&["agy", "--model", "gemini-pro-orchestrator-neon"]));
+        // Carbon stops at high; Neon/Helium/Hydrogen/default stop at xhigh.
+        assert_eq!(argv("gemini-4-carbon", "low"), s(&["agy", "--model", "gemini-4-carbon", "--effort", "low"]));
+        assert_eq!(argv("gemini-4-carbon", "xhigh"), s(&["agy", "--model", "gemini-4-carbon"]));
+        assert_eq!(argv("gemini-4-neon", "xhigh"), s(&["agy", "--model", "gemini-4-neon", "--effort", "xhigh"]));
+        assert_eq!(argv("gemini-4-neon", "max"), s(&["agy", "--model", "gemini-4-neon"]));
+        assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "low"), s(&["agy", "--effort", "low"]));
+        assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "max"), s(&["agy"]));
+        assert_eq!(argv("gemini-4-neon-low", "high"), s(&["agy", "--model", "gemini-4-neon-low"]));
     }
 
     #[test]
