@@ -580,7 +580,14 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
             if antigravity_supports_effort(model, effort) {
                 argv.extend(["--effort".into(), effort.to_string()]);
             } else if !effort.is_empty() {
-                tracing::info!(target: "studio.pty", "Effort level {effort:?} requested but skipped — not supported for Antigravity model {model:?}");
+                let handled_by_planner = match model {
+                    "gemini-pro-orchestrator" => matches!(effort, "low" | "medium" | "high"),
+                    "gemini-pro-orchestrator-neon" => matches!(effort, "low" | "medium" | "high" | "xhigh"),
+                    _ => false,
+                };
+                if !handled_by_planner {
+                    tracing::info!(target: "studio.pty", "Effort level {effort:?} requested but skipped — not supported for Antigravity model {model:?}");
+                }
             }
         }
         "codex" if !effort.is_empty() => argv.extend(["-c".into(), format!("model_reasoning_effort={effort}")]),
@@ -599,6 +606,20 @@ pub fn build_plan(req: &LaunchRequest, ctx: &LaunchCtx) -> Result<LaunchPlan, La
         }
     } else if req.fast {
         tracing::info!(target: "studio.pty", "Fast mode requested but skipped (harness={harness} provider={provider} model={model:?})");
+    }
+    if harness == "antigravity" {
+        if let Some(planner) = antigravity_orchestrator_planner(model, effort) {
+            let json = format!(r#"{{"orchestrator":{{"planner":"{planner}"}}}}"#);
+            let path = if ctx.write_fast_settings {
+                write_temp_settings_file("cockpit_agy_", json.as_bytes())
+            } else {
+                Some(format!("<agy-settings:{planner}>"))
+            };
+            if let Some(p) = path {
+                argv.extend(["--settings".into(), p.clone()]);
+                fast_settings_path = Some(p);
+            }
+        }
     }
 
     let display_model = if harness == "shell" {
@@ -675,11 +696,15 @@ pub fn build_custom_plan(
     Ok(plan)
 }
 
-fn write_fast_settings_file() -> Option<String> {
-    let f = tempfile::Builder::new().prefix("cockpit_fast_").suffix(".json").tempfile().ok()?;
-    std::fs::write(f.path(), br#"{"fastMode": true}"#).ok()?;
+fn write_temp_settings_file(prefix: &str, contents: &[u8]) -> Option<String> {
+    let f = tempfile::Builder::new().prefix(prefix).suffix(".json").tempfile().ok()?;
+    std::fs::write(f.path(), contents).ok()?;
     let (_, path) = f.keep().ok()?;
     Some(path.to_string_lossy().to_string())
+}
+
+fn write_fast_settings_file() -> Option<String> {
+    write_temp_settings_file("cockpit_fast_", br#"{"fastMode": true}"#)
 }
 
 /// `pwsh -NoLogo` when installed, else Windows PowerShell; `$SHELL` on POSIX.
@@ -760,6 +785,24 @@ pub fn resolve_cli(harness: &str, search_path: &str, home: &Path) -> Result<(Str
     } else {
         format!("Could not find the `claude` CLI. Install Claude Code (https://claude.com/download), then restart Plexar Studio so it picks up the new PATH. If `claude` is installed somewhere unusual, set the CLAUDE_CLI_PATH environment variable to its full path. Searched PATH plus: {list}")
     })
+}
+
+/// Resolved `orchestrator.planner` model ID passed via `agy --settings <file>`
+/// for Antigravity Orchestrator presets. Local `agy 1.6.4` rejects `--effort` on
+/// Orchestrator and ignores the preset's family name unless `orchestrator.planner`
+/// is set explicitly, falling back to the account default (`Gemini Neon (High)`).
+pub fn antigravity_orchestrator_planner(model: &str, effort: &str) -> Option<String> {
+    match model {
+        "gemini-pro-orchestrator" => {
+            let tier = if matches!(effort, "low" | "medium" | "high") { effort } else { "high" };
+            Some(format!("gemini-4-carbon-{tier}"))
+        }
+        "gemini-pro-orchestrator-neon" => {
+            let tier = if matches!(effort, "low" | "medium" | "high" | "xhigh") { effort } else { "high" };
+            Some(format!("gemini-4-neon-{tier}"))
+        }
+        _ => None,
+    }
 }
 
 /// Whether `agy` accepts `--effort <effort>` for `model` without falling back to
@@ -921,10 +964,6 @@ mod tests {
             r.effort = effort.into();
             build_plan(&r, &ctx()).unwrap().argv
         };
-        // Orchestrator presets have no --effort tier in `agy`; passing one made
-        // `agy` warn and replace the model with "Gemini Neon (High)".
-        assert_eq!(argv("gemini-pro-orchestrator", "low"), s(&["agy", "--model", "gemini-pro-orchestrator"]));
-        assert_eq!(argv("gemini-pro-orchestrator-neon", "high"), s(&["agy", "--model", "gemini-pro-orchestrator-neon"]));
         // Carbon stops at high; Neon/Helium/Hydrogen/default stop at xhigh.
         assert_eq!(argv("gemini-4-carbon", "low"), s(&["agy", "--model", "gemini-4-carbon", "--effort", "low"]));
         assert_eq!(argv("gemini-4-carbon", "xhigh"), s(&["agy", "--model", "gemini-4-carbon"]));
@@ -933,6 +972,47 @@ mod tests {
         assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "low"), s(&["agy", "--effort", "low"]));
         assert_eq!(argv(ANTIGRAVITY_DEFAULT_MODEL, "max"), s(&["agy"]));
         assert_eq!(argv("gemini-4-neon-low", "high"), s(&["agy", "--model", "gemini-4-neon-low"]));
+    }
+
+    #[test]
+    fn antigravity_orchestrator_passes_planner_settings() {
+        let plan = |model: &str, effort: &str| {
+            let mut r = req("antigravity");
+            r.model = model.into();
+            r.effort = effort.into();
+            build_plan(&r, &ctx()).unwrap()
+        };
+        let p = plan("gemini-pro-orchestrator", "");
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-high>"]));
+        assert_eq!(p.fast_settings_path.as_deref(), Some("<agy-settings:gemini-4-carbon-high>"));
+
+        let p = plan("gemini-pro-orchestrator", "low");
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-low>"]));
+        assert!(!p.argv.iter().any(|a| a == "--effort"));
+
+        let p = plan("gemini-pro-orchestrator", "xhigh");
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator", "--settings", "<agy-settings:gemini-4-carbon-high>"]));
+
+        let p = plan("gemini-pro-orchestrator-neon", "");
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-high>"]));
+
+        let p = plan("gemini-pro-orchestrator-neon", "xhigh");
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-xhigh>"]));
+
+        let p = plan("gemini-pro-orchestrator-neon", "max");
+        assert_eq!(p.argv, s(&["agy", "--model", "gemini-pro-orchestrator-neon", "--settings", "<agy-settings:gemini-4-neon-high>"]));
+
+        let mut c = ctx();
+        c.write_fast_settings = true;
+        let mut r = req("antigravity");
+        r.model = "gemini-pro-orchestrator".into();
+        r.effort = "low".into();
+        let p = build_plan(&r, &c).unwrap();
+        let path = p.fast_settings_path.expect("temp settings file should be created");
+        assert_eq!(p.argv, vec!["agy", "--model", "gemini-pro-orchestrator", "--settings", path.as_str()]);
+        let body = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(body, r#"{"orchestrator":{"planner":"gemini-4-carbon-low"}}"#);
     }
 
     #[test]
