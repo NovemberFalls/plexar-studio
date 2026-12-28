@@ -13,7 +13,6 @@ import {
   findModelEntry,
   getModelHarness,
   groupsForHarness,
-  isAntigravityOrchestratorModel,
   modelOptionsForHarness,
   reconcileModelForHarness,
 } from "../modelCatalog.ts";
@@ -63,11 +62,12 @@ describe("Antigravity catalog", () => {
   });
 
   it("gates unsupported Antigravity model + effort combinations", () => {
-    expect(isAntigravityOrchestratorModel("gemini-pro-orchestrator")).toBe(true);
-    expect(isAntigravityOrchestratorModel("gemini-pro-orchestrator-neon")).toBe(true);
-    expect(isAntigravityOrchestratorModel("gemini-4-carbon")).toBe(false);
     expect(antigravitySupportsEffort("gemini-pro-orchestrator", "")).toBe(true);
-    expect(antigravitySupportsEffort("gemini-pro-orchestrator", "low")).toBe(false);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator", "low")).toBe(true);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator", "high")).toBe(true);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator", "xhigh")).toBe(false);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator-neon", "xhigh")).toBe(true);
+    expect(antigravitySupportsEffort("gemini-pro-orchestrator-neon", "max")).toBe(false);
     expect(antigravitySupportsEffort("gemini-4-carbon", "high")).toBe(true);
     expect(antigravitySupportsEffort("gemini-4-carbon", "xhigh")).toBe(false);
     expect(antigravitySupportsEffort("gemini-4-neon", "xhigh")).toBe(true);
@@ -76,7 +76,7 @@ describe("Antigravity catalog", () => {
 });
 
 describe("TopBar Effort pill under Antigravity", () => {
-  it("disables the Effort pill when an Orchestrator preset is selected", () => {
+  it("keeps Effort enabled for Orchestrator (Carbon) and disables XHigh and Max", () => {
     globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ configured: false }) })) as unknown as typeof fetch;
     render(
       <ThemeProvider>
@@ -96,8 +96,39 @@ describe("TopBar Effort pill under Antigravity", () => {
       </ThemeProvider>,
     );
     const effortBtn = screen.getByRole("button", { name: /effort:/i });
-    expect(effortBtn).toBeDisabled();
-    expect(effortBtn).toHaveAttribute("title", "Not available for Antigravity Orchestrator models");
+    expect(effortBtn).not.toBeDisabled();
+    fireEvent.click(effortBtn);
+    expect(screen.getByRole("option", { name: "Low" })).not.toBeDisabled();
+    expect(screen.getByRole("option", { name: "Medium" })).not.toBeDisabled();
+    expect(screen.getByRole("option", { name: "High" })).not.toBeDisabled();
+    expect(screen.getByRole("option", { name: "XHigh" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Max" })).toBeDisabled();
+  });
+
+  it("keeps Effort enabled for Orchestrator (Neon), allowing XHigh and disabling Max", () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ configured: false }) })) as unknown as typeof fetch;
+    render(
+      <ThemeProvider>
+        <PartialTopBar
+          harness="antigravity"
+          model="gemini-pro-orchestrator-neon"
+          setModel={vi.fn()}
+          permissionMode="bypassPermissions"
+          setPermissionMode={vi.fn()}
+          effort="low"
+          setEffort={vi.fn()}
+          fast={false}
+          setFast={vi.fn()}
+          sidebarOpen={false}
+          setSidebarOpen={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    const effortBtn = screen.getByRole("button", { name: /effort:/i });
+    expect(effortBtn).not.toBeDisabled();
+    fireEvent.click(effortBtn);
+    expect(screen.getByRole("option", { name: "XHigh" })).not.toBeDisabled();
+    expect(screen.getByRole("option", { name: "Max" })).toBeDisabled();
   });
 
   it("disables XHigh and Max inside the Effort listbox for Gemini Carbon", () => {
@@ -159,7 +190,7 @@ describe("NewSessionDialog", () => {
     expect(onConfirm.mock.calls[0][3]).toMatchObject({ harness: "antigravity", model: "antigravity-default" });
   });
 
-  it("disables Effort when an Antigravity Orchestrator preset is chosen", async () => {
+  it("keeps Effort enabled when an Antigravity Orchestrator preset is chosen", async () => {
     globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })) as unknown as typeof fetch;
     render(<NewSessionDialog recentLocations={["C:\\Code\\web"]} savedLocations={[]} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("listbox")).toBeInTheDocument());
@@ -168,7 +199,6 @@ describe("NewSessionDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Model" }));
     fireEvent.click(screen.getByRole("button", { name: "Orchestrator (Carbon)" }));
     const effortSelect = screen.getByRole("button", { name: "Effort" });
-    expect(effortSelect).toHaveAttribute("aria-disabled", "true");
-    expect(effortSelect).toHaveAttribute("title", "Antigravity Orchestrator presets do not support an effort flag.");
+    expect(effortSelect).not.toHaveAttribute("aria-disabled", "true");
   });
 });

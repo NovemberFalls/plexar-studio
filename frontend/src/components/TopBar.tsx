@@ -24,7 +24,6 @@ import {
   groupsForHarness,
   resolveModelSelection,
   harnessModelServedName,
-  isAntigravityOrchestratorModel,
   antigravitySupportsEffort,
 } from "../modelCatalog";
 // Lane math lives in utils/laneMath.js so the Workspace lane meter, this
@@ -318,11 +317,6 @@ export default function TopBar({
   const modelProvider = getModelProvider(model);
   const isOpenRouterModel = modelProvider === "openrouter";
   const isAntigravityHarness = harness === "antigravity";
-  const effortUnavailableReason = isOpenRouterModel
-    ? "Not available for OpenRouter models"
-    : isAntigravityHarness && isAntigravityOrchestratorModel(model)
-      ? "Not available for Antigravity Orchestrator models"
-      : null;
   // Codex exposes no fast mode at all, so the toggle is dead there for the same
   // reason it is dead on OpenRouter: the backend has nothing to send.
   const fastEligible = isOpusModel(model) && !isOpenRouterModel && !isCodexHarness;
@@ -1201,28 +1195,28 @@ export default function TopBar({
         )}
       </div>
 
-      {/* Effort picker — disabled when the selected provider/model rejects --effort */}
+      {/* Effort picker — not applicable to OpenRouter sessions (backend skips it) */}
       <div className="relative">
         <button
-          onClick={() => { if (effortUnavailableReason) return; closeAll(); setEffortOpen((v) => !v); }}
-          disabled={effortUnavailableReason !== null}
+          onClick={() => { if (isOpenRouterModel) return; closeAll(); setEffortOpen((v) => !v); }}
+          disabled={isOpenRouterModel}
           className="flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full transition-colors hover-bg-elevated"
           style={{
             color: "var(--text-secondary)",
             border: "1px solid var(--border-color)",
             backgroundColor: "var(--bg-surface)",
-            opacity: effortUnavailableReason ? 0.45 : 1,
-            cursor: effortUnavailableReason ? "not-allowed" : "pointer",
+            opacity: isOpenRouterModel ? 0.45 : 1,
+            cursor: isOpenRouterModel ? "not-allowed" : "pointer",
           }}
           aria-label={`Effort: ${currentEffort.label}`}
           aria-expanded={effortOpen}
           aria-haspopup="listbox"
-          title={effortUnavailableReason || "Default thinking effort for new sessions"}
+          title={isOpenRouterModel ? "Not available for OpenRouter models" : "Default thinking effort for new sessions"}
         >
           {currentEffort.label}
           <ChevronDown size={10} />
         </button>
-        {effortOpen && !effortUnavailableReason && (
+        {effortOpen && !isOpenRouterModel && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setEffortOpen(false)} aria-hidden="true" />
             <div
