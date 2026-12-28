@@ -13,6 +13,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::path::{Component, Path};
 
 use crate::origin_guard::{self, GuardEnv};
 use crate::settings::{SettingsStore, UpdateError};
@@ -77,6 +78,7 @@ impl AppState {
 /// answering `cli: null` (it fills in on a later call).
 const CLI_VERSION_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
+#[cfg(feature = "embed-frontend")]
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../frontend/dist"]
 #[allow_missing = true]
@@ -215,6 +217,78 @@ fn internal(msg: String) -> Response {
 
 const SIDECAR_PREFIXES: [&str; 6] = ["/api/", "/ws/", "/remote/", "/shim/", "/v1/", "/.well-known/"];
 
+fn is_safe_rel(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.starts_with('/')
+        && !rel.contains(['\\', ':', '\0'])
+        && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+fn guess_mime(rel: &str) -> &'static str {
+    match Path::new(rel).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") | Some("map") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("wasm") => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn build_frontend_response(bytes: Vec<u8>, mime: &str, rel: &str) -> Response {
+    let mut resp = Response::new(Body::from(bytes));
+    if let Ok(v) = HeaderValue::from_str(mime) {
+        resp.headers_mut().insert(header::CONTENT_TYPE, v);
+    }
+    if rel.starts_with("assets/") {
+        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    }
+    resp
+}
+
+async fn serve_from_disk(dir: &Path, rel: &str) -> Option<Response> {
+    let root = tokio::fs::canonicalize(dir).await.ok()?;
+    let candidates: Vec<&str> = if is_safe_rel(rel) {
+        vec![rel, "index.html"]
+    } else {
+        vec!["index.html"]
+    };
+    for target in candidates {
+        let Ok(full) = tokio::fs::canonicalize(root.join(target)).await else {
+            continue;
+        };
+        if !full.starts_with(&root) {
+            continue;
+        }
+        if let Ok(bytes) = tokio::fs::read(&full).await {
+            return Some(build_frontend_response(bytes, guess_mime(target), target));
+        }
+    }
+    None
+}
+
+#[cfg(feature = "embed-frontend")]
+fn embedded_frontend(rel: &str) -> Response {
+    let (file, served_rel) = match Frontend::get(rel).filter(|_| !rel.is_empty()) {
+        Some(f) => (f, rel),
+        None => match Frontend::get("index.html") {
+            Some(f) => (f, "index.html"),
+            None => {
+                return (StatusCode::NOT_FOUND, "frontend not built (run npm run build in frontend)").into_response();
+            }
+        },
+    };
+    build_frontend_response(file.data.into_owned(), file.metadata.mimetype(), served_rel)
+}
+
 /// Serve the embedded frontend (the Tauri-free browser fallback UI).
 async fn frontend(method: Method, uri: axum::http::Uri) -> Response {
     if method != Method::GET && method != Method::HEAD {
@@ -225,22 +299,90 @@ async fn frontend(method: Method, uri: axum::http::Uri) -> Response {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))).into_response();
     }
     let rel = path.trim_start_matches('/');
-    let (file, rel) = match Frontend::get(rel).filter(|_| !rel.is_empty()) {
-        Some(f) => (f, rel),
-        None => match Frontend::get("index.html") {
-            Some(f) => (f, "index.html"),
-            None => {
-                return (StatusCode::NOT_FOUND, "frontend not built (run npm run build in frontend)").into_response();
-            }
-        },
-    };
-    let mime = file.metadata.mimetype().to_string();
-    let mut resp = Response::new(Body::from(file.data.into_owned()));
-    if let Ok(v) = HeaderValue::from_str(&mime) {
-        resp.headers_mut().insert(header::CONTENT_TYPE, v);
+    if let Some(dir) = std::env::var_os("STUDIO_FRONTEND_DIST_DIR").filter(|v| !v.is_empty()) {
+        if let Some(resp) = serve_from_disk(Path::new(&dir), rel).await {
+            return resp;
+        }
     }
-    if rel.starts_with("assets/") {
-        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    #[cfg(feature = "embed-frontend")]
+    {
+        embedded_frontend(rel)
     }
-    resp
+    #[cfg(not(feature = "embed-frontend"))]
+    {
+        (StatusCode::NOT_FOUND, "frontend not embedded (set STUDIO_FRONTEND_DIST_DIR or build with embed-frontend)").into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    #[test]
+    fn guess_mime_covers_known_types() {
+        assert_eq!(guess_mime("index.html"), "text/html; charset=utf-8");
+        assert_eq!(guess_mime("app.js"), "application/javascript; charset=utf-8");
+        assert_eq!(guess_mime("app.mjs"), "application/javascript; charset=utf-8");
+        assert_eq!(guess_mime("style.css"), "text/css; charset=utf-8");
+        assert_eq!(guess_mime("data.json"), "application/json");
+        assert_eq!(guess_mime("data.map"), "application/json");
+        assert_eq!(guess_mime("icon.svg"), "image/svg+xml");
+        assert_eq!(guess_mime("img.png"), "image/png");
+        assert_eq!(guess_mime("img.jpg"), "image/jpeg");
+        assert_eq!(guess_mime("img.jpeg"), "image/jpeg");
+        assert_eq!(guess_mime("img.webp"), "image/webp");
+        assert_eq!(guess_mime("favicon.ico"), "image/x-icon");
+        assert_eq!(guess_mime("font.woff2"), "font/woff2");
+        assert_eq!(guess_mime("font.woff"), "font/woff");
+        assert_eq!(guess_mime("font.ttf"), "font/ttf");
+        assert_eq!(guess_mime("app.wasm"), "application/wasm");
+        assert_eq!(guess_mime("file.HTML"), "text/html; charset=utf-8");
+        assert_eq!(guess_mime("no_extension"), "application/octet-stream");
+    }
+
+    #[test]
+    fn safe_rel_rejects_traversal() {
+        assert!(!is_safe_rel(""));
+        assert!(!is_safe_rel("../secret"));
+        assert!(!is_safe_rel("assets/../secret"));
+        assert!(!is_safe_rel("/etc/passwd"));
+        assert!(!is_safe_rel("C:/win"));
+        assert!(!is_safe_rel("a\\b"));
+        assert!(!is_safe_rel("a:b"));
+        assert!(!is_safe_rel("a\0b"));
+        assert!(!is_safe_rel("."));
+        assert!(is_safe_rel("index.html"));
+        assert!(is_safe_rel("assets/app.js"));
+        assert!(is_safe_rel("assets/sub/chunk.123.js"));
+    }
+
+    #[tokio::test]
+    async fn serve_from_disk_spa_and_traversal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dist = tmp.path().join("dist");
+        std::fs::create_dir_all(dist.join("assets")).unwrap();
+        std::fs::write(dist.join("index.html"), b"<html>index</html>").unwrap();
+        std::fs::write(dist.join("assets/app.js"), b"console.log(1);").unwrap();
+        std::fs::write(tmp.path().join("secret.txt"), b"secret").unwrap();
+
+        let resp = serve_from_disk(&dist, "assets/app.js").await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["content-type"], "application/javascript; charset=utf-8");
+        assert_eq!(resp.headers()["cache-control"], "public, max-age=31536000, immutable");
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"console.log(1);");
+
+        let resp = serve_from_disk(&dist, "some/spa/route").await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
+        assert!(resp.headers().get("cache-control").is_none());
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"<html>index</html>");
+
+        let resp = serve_from_disk(&dist, "../secret.txt").await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"<html>index</html>");
+    }
 }

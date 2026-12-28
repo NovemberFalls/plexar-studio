@@ -26,7 +26,7 @@ use crate::injection::{paste_and_submit, wait_for_idle_simple};
 use crate::launch::LaunchRequest;
 use crate::origin_guard::{self, GuardEnv};
 use crate::pty_manager::{PtyManager, TerminalSession};
-use crate::terminal_history::{coalesce_chunks, REPLAY_FRAME_BYTES};
+use crate::terminal_history::{coalesce_chunks, encode_binary_output_frames, REPLAY_FRAME_BYTES};
 
 const LOG: &str = "studio.server";
 const SESSION_ENDED: &str = "\r\n\x1b[33m[Session ended]\x1b[0m\r\n";
@@ -456,8 +456,9 @@ async fn ws_terminal(
     }
     let session = mgr.get_terminal(&id);
     let replay = q.get("replay").map(String::as_str) == Some("1");
+    let binary = q.get("binary").map(String::as_str) == Some("1");
     let cursor = q.get("after").and_then(|a| a.parse::<i64>().ok()).filter(|a| *a >= 0);
-    ws.on_upgrade(move |socket| handle_socket(socket, mgr, id, session, replay, cursor))
+    ws.on_upgrade(move |socket| handle_socket(socket, mgr, id, session, replay, binary, cursor))
 }
 
 async fn handle_socket(
@@ -466,6 +467,7 @@ async fn handle_socket(
     id: String,
     session: Option<Arc<TerminalSession>>,
     replay: bool,
+    binary: bool,
     cursor: Option<i64>,
 ) {
     let (mut sink, mut stream) = socket.split();
@@ -488,7 +490,7 @@ async fn handle_socket(
         }
     });
     let reader_task = if replay {
-        tokio::spawn(replay_to_ws(session.clone(), gen, cursor, tx.clone()))
+        tokio::spawn(replay_to_ws(session.clone(), gen, cursor, binary, tx.clone()))
     } else {
         tokio::spawn(queue_to_ws(session.clone(), gen, tx.clone()))
     };
@@ -562,7 +564,7 @@ fn frame(v: Value) -> Message {
 
 /// Event-driven replay: mark-seen BEFORE the snapshot (no lost wake-ups), send,
 /// then wait for the next change; the 0.5 s timeout is only a liveness re-check.
-async fn replay_to_ws(session: Arc<TerminalSession>, gen: u64, mut cursor: Option<i64>, tx: mpsc::UnboundedSender<Message>) {
+async fn replay_to_ws(session: Arc<TerminalSession>, gen: u64, mut cursor: Option<i64>, binary: bool, tx: mpsc::UnboundedSender<Message>) {
     let mut rx = session.changed.subscribe();
     let mut initial = true;
     let mut last_dims = session.dims();
@@ -574,12 +576,13 @@ async fn replay_to_ws(session: Arc<TerminalSession>, gen: u64, mut cursor: Optio
         if boundary && tx.send(frame(json!({"type": "replay_start", "reset": snap.reset, "truncated": snap.truncated}))).is_err() {
             return;
         }
-        for (seq, data) in coalesce_chunks(&snap.chunks, REPLAY_FRAME_BYTES) {
-            if !current(&session) {
-                return;
+        if binary {
+            for bytes in encode_binary_output_frames(&snap.chunks, REPLAY_FRAME_BYTES) {
+                if !current(&session) || tx.send(Message::Binary(bytes.into())).is_err() { return; }
             }
-            if tx.send(frame(json!({"type": "output", "seq": seq, "data": data}))).is_err() {
-                return;
+        } else {
+            for (seq, data) in coalesce_chunks(&snap.chunks, REPLAY_FRAME_BYTES) {
+                if !current(&session) || tx.send(frame(json!({"type": "output", "seq": seq, "data": data}))).is_err() { return; }
             }
         }
         cursor = Some(snap.sequence as i64);
@@ -772,6 +775,7 @@ async fn browse(State(mgr): State<Mgr>, Query(q): Query<HashMap<String, String>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal_history::BINARY_OUTPUT_TAG;
 
     #[test]
     fn browse_lists_sorted_with_metadata() {
@@ -797,5 +801,54 @@ mod tests {
         let v = browse_blocking(&join_str(&root, "al"), &[]);
         assert_eq!(v["dirs"].as_array().unwrap().len(), 1);
         assert!(v.get("truncated").is_none());
+    }
+
+    #[tokio::test]
+    async fn replay_to_ws_binary_and_text() {
+        let s = Arc::new(TerminalSession::bare("t1", "shell", "/tmp"));
+        s.history.lock().unwrap().append("hello 🦀");
+        s.active_consumer.store(1, Ordering::SeqCst);
+        s.set_alive(false, "test");
+
+        // Binary mode
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        replay_to_ws(s.clone(), 1, None, true, tx).await;
+        let m1 = rx.recv().await.unwrap();
+        assert!(matches!(m1, Message::Text(_)));
+        let m2 = rx.recv().await.unwrap();
+        let bin = match m2 {
+            Message::Binary(b) => b,
+            _ => panic!("expected binary message"),
+        };
+        assert_eq!(bin[0], BINARY_OUTPUT_TAG);
+        assert_eq!(u64::from_be_bytes(bin[1..9].try_into().unwrap()), 1);
+        assert_eq!(&bin[9..], "hello 🦀".as_bytes());
+        let m3 = rx.recv().await.unwrap();
+        assert!(matches!(m3, Message::Text(_)));
+        let m4 = rx.recv().await.unwrap();
+        assert!(matches!(m4, Message::Text(_)));
+
+        // Text mode
+        let s2 = Arc::new(TerminalSession::bare("t1", "shell", "/tmp"));
+        s2.history.lock().unwrap().append("hello 🦀");
+        s2.active_consumer.store(1, Ordering::SeqCst);
+        s2.set_alive(false, "test");
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        replay_to_ws(s2, 1, None, false, tx2).await;
+        let m1 = rx2.recv().await.unwrap();
+        assert!(matches!(m1, Message::Text(_)));
+        let m2 = rx2.recv().await.unwrap();
+        let txt = match m2 {
+            Message::Text(t) => t,
+            _ => panic!("expected text message"),
+        };
+        let v: Value = serde_json::from_str(&txt).unwrap();
+        assert_eq!(v["type"], "output");
+        assert_eq!(v["seq"], 1);
+        assert_eq!(v["data"], "hello 🦀");
+        let m3 = rx2.recv().await.unwrap();
+        assert!(matches!(m3, Message::Text(_)));
+        let m4 = rx2.recv().await.unwrap();
+        assert!(matches!(m4, Message::Text(_)));
     }
 }

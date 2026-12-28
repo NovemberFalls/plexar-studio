@@ -80,6 +80,7 @@ pub struct SessionStateTracker {
     pub claude_status_file: Option<std::path::PathBuf>,
     /// Antigravity prints "esc to cancel" while a turn runs, so it is not a prompt there.
     pub esc_cancels_turn: bool,
+    hook_state: Option<(&'static str, Instant)>,
 }
 
 impl Default for SessionStateTracker {
@@ -107,7 +108,13 @@ impl SessionStateTracker {
             osc_title: None,
             claude_status_file: None,
             esc_cancels_turn: false,
+            hook_state: None,
         }
+    }
+
+    pub fn apply_hook_state(&mut self, state: &'static str, now: Instant) {
+        self.state = state;
+        self.hook_state = Some((state, now));
     }
 
     pub fn context_percent(&self) -> Option<i64> {
@@ -120,7 +127,15 @@ impl SessionStateTracker {
 
     pub fn feed_at(&mut self, raw: &str, now: Instant) {
         self.last_output_time = now;
-        self.state = "busy";
+        match self.hook_state {
+            Some((st, at)) if st != "busy" && now.saturating_duration_since(at) < std::time::Duration::from_millis(500) => {
+                self.state = st;
+            }
+            _ => {
+                self.hook_state = None;
+                self.state = "busy";
+            }
+        }
         for m in OSC_TITLE_RE.captures_iter(raw) {
             let v = m[1].trim();
             if !v.is_empty() {
@@ -175,6 +190,23 @@ impl SessionStateTracker {
     }
 
     pub fn tick_at(&mut self, now: Instant) -> &'static str {
+        if let Some((st, at)) = self.hook_state {
+            if now.saturating_duration_since(at) < std::time::Duration::from_secs(15) {
+                if st == "idle" || st == "waiting" {
+                    self.state = st;
+                    return self.state;
+                }
+                if st == "busy" {
+                    if self.claude_says_idle() {
+                        self.hook_state = None;
+                        self.state = "idle";
+                    } else {
+                        self.state = "busy";
+                    }
+                    return self.state;
+                }
+            }
+        }
         let st = self.tick_screen(now);
         if st == "busy" && self.claude_says_idle() {
             self.state = "idle";
@@ -366,5 +398,47 @@ mod tests {
         assert_eq!(normalize_cli_title(Some(r"C:\Users\x\AppData\Local\OpenAI\Codex\bin\9ba\codex.exe")), None);
         assert_eq!(normalize_cli_title(Some(r"C:\Users\x\.local\bin\claude.exe")), None);
         assert_eq!(normalize_cli_title(Some("/usr/local/bin/codex")), None);
+    }
+
+    #[test]
+    fn apply_hook_state_holds_authoritative_states_and_clears() {
+        let mut t = SessionStateTracker::new();
+        let t0 = Instant::now();
+        t.feed_at("running...\r\nesc to interrupt", t0);
+        assert_eq!(t.tick_at(t0 + Duration::from_secs(2)), "busy");
+
+        // Authoritative "waiting" resists trailing redraw (<500ms) and stale busy footer (<15s).
+        let h_wait = t0 + Duration::from_secs(3);
+        t.apply_hook_state("waiting", h_wait);
+        assert_eq!(t.state, "waiting");
+        t.feed_at("\r\nesc to interrupt", h_wait + Duration::from_millis(200));
+        assert_eq!(t.state, "waiting");
+        assert_eq!(t.tick_at(h_wait + Duration::from_secs(5)), "waiting");
+
+        // Authoritative "idle" similarly resists trailing redraw and stale busy footer.
+        let h_idle = t0 + Duration::from_secs(10);
+        t.apply_hook_state("idle", h_idle);
+        assert_eq!(t.state, "idle");
+        t.feed_at("\r\nesc to interrupt", h_idle + Duration::from_millis(100));
+        assert_eq!(t.state, "idle");
+        assert_eq!(t.tick_at(h_idle + Duration::from_secs(4)), "idle");
+
+        // Output >= 500ms later clears the hook override and flips back to "busy".
+        t.feed_at("new output", h_idle + Duration::from_millis(600));
+        assert_eq!(t.state, "busy");
+
+        // Authoritative "busy" takes effect immediately over an idle prompt, until claude_says_idle().
+        let mut t2 = SessionStateTracker::new();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("hook.json");
+        t2.claude_status_file = Some(f.clone());
+        t2.feed_at("❯ ", t0);
+        let h_busy = t0 + Duration::from_secs(2);
+        assert_eq!(t2.tick_at(h_busy), "idle");
+        t2.apply_hook_state("busy", h_busy);
+        assert_eq!(t2.state, "busy");
+        assert_eq!(t2.tick_at(h_busy + Duration::from_secs(3)), "busy");
+        std::fs::write(&f, r#"{"status":"idle"}"#).unwrap();
+        assert_eq!(t2.tick_at(h_busy + Duration::from_secs(4)), "idle");
     }
 }

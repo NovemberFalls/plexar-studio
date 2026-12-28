@@ -323,7 +323,9 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     if (originRefused.current) return;
 
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}${path}${replayQuery(replayCursorRef.current)}`);
+    const useBinary = path.startsWith("/ws/terminal/");
+    const ws = new WebSocket(`${proto}//${location.host}${path}${replayQuery(replayCursorRef.current, { binary: useBinary })}`);
+    ws.binaryType = "arraybuffer";
     wsRef.current = ws;
     connectedTerminalIdRef.current = path;
 
@@ -337,7 +339,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     ws.onmessage = (evt) => {
       if (wsRef.current !== ws) return;
       // Handle heartbeat pings from server
-      if (evt.data && evt.data.startsWith('{"type":"ping"}')) {
+      if (typeof evt.data === "string" && evt.data.startsWith('{"type":"ping"}')) {
         try { ws.send('{"type":"pong"}'); } catch {}
         return;
       }
@@ -347,7 +349,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       // without this, a failed resize is silently recorded as "sent" and the
       // PTY size can diverge from xterm's size permanently. Self-healing;
       // no user-facing toast needed.
-      if (evt.data && evt.data.startsWith('{"type":"resize_failed"}')) {
+      if (typeof evt.data === "string" && evt.data.startsWith('{"type":"resize_failed"}')) {
         lastSentDimsRef.current = null;
         return;
       }
@@ -367,7 +369,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         begin: ({ full }) => { if (full) replayHoldRef.current?.begin(); },
         end: () => replayHoldRef.current?.release(),
         resize: followForeignSize,
-      })) enqueue(evt.data);
+      })) { if (typeof evt.data === "string") enqueue(evt.data); }
       // A held replay is written once, on release, not frame by frame.
       if (replayHoldRef.current?.active) return;
       if (!writeRafRef.current) {

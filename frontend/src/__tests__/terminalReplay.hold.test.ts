@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { consumeReplayFrame, createReplayCursor, createReplayHold, REPLAY_HOLD_MAX_MS } from "../utils/terminalReplay";
+import { consumeReplayFrame, createReplayCursor, createReplayHold, REPLAY_HOLD_MAX_MS, replayQuery, BINARY_OUTPUT_TAG } from "../utils/terminalReplay";
 
 // Owner, 2026-11-22: changing pages made every terminal run its history from the
 // top down. A full replay is now buffered out of sight and shown at the bottom.
@@ -81,5 +81,106 @@ describe("createReplayHold", () => {
     hold.cancel();
     expect(log.some((x) => x.startsWith("write"))).toBe(false);
     expect(log.at(-1)).toBe("show");
+  });
+});
+
+describe("replayQuery", () => {
+  it("returns correct query strings with and without binary flag", () => {
+    const cursor = createReplayCursor();
+    expect(replayQuery(cursor)).toBe("?replay=1");
+    expect(replayQuery(cursor, { binary: true })).toBe("?replay=1&binary=1");
+    cursor.seq = 7;
+    expect(replayQuery(cursor)).toBe("?replay=1&after=7");
+    expect(replayQuery(cursor, { binary: true })).toBe("?replay=1&binary=1&after=7");
+  });
+});
+
+describe("consumeReplayFrame binary", () => {
+  const makeBin = (seq: number, data: string) => {
+    const enc = new TextEncoder();
+    const bytes = enc.encode(data);
+    const buf = new ArrayBuffer(9 + bytes.length);
+    const view = new DataView(buf);
+    view.setUint8(0, BINARY_OUTPUT_TAG);
+    view.setBigUint64(1, BigInt(seq), false);
+    new Uint8Array(buf, 9).set(bytes);
+    return buf;
+  };
+
+  it("decodes multibyte UTF-8 and updates cursor", () => {
+    const cursor = createReplayCursor();
+    const enqueue = vi.fn();
+    const buf = makeBin(1, "héllo 🦀");
+    expect(consumeReplayFrame(buf, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(true);
+    expect(enqueue).toHaveBeenCalledWith("héllo 🦀");
+    expect(cursor.seq).toBe(1);
+  });
+
+  it("handles sliced Uint8Array view with non-zero byteOffset", () => {
+    const cursor = createReplayCursor();
+    const enqueue = vi.fn();
+    const enc = new TextEncoder();
+    const bytes = enc.encode("test");
+    // Build a buffer with 2 extra bytes at the start to create a non-zero byteOffset
+    const buf = new ArrayBuffer(2 + 9 + bytes.length);
+    const view = new DataView(buf, 2);
+    view.setUint8(0, BINARY_OUTPUT_TAG);
+    view.setBigUint64(1, BigInt(2), false);
+    new Uint8Array(buf, 2 + 9).set(bytes);
+    // Create a sliced view starting at offset 2 (non-zero byteOffset)
+    const slicedView = new Uint8Array(buf, 2);
+    expect(consumeReplayFrame(slicedView, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(true);
+    expect(enqueue).toHaveBeenCalledWith("test");
+    expect(cursor.seq).toBe(2);
+  });
+
+  it("handles sliced Uint8Array view with non-zero byteOffset (offset 1)", () => {
+    const cursor = createReplayCursor();
+    const enqueue = vi.fn();
+    const enc = new TextEncoder();
+    const bytes = enc.encode("test");
+    // Build a buffer with 1 extra byte at the start to create byteOffset 1
+    const buf = new ArrayBuffer(1 + 9 + bytes.length);
+    const view = new DataView(buf, 1);
+    view.setUint8(0, BINARY_OUTPUT_TAG);
+    view.setBigUint64(1, BigInt(3), false);
+    new Uint8Array(buf, 1 + 9).set(bytes);
+    // Create a sliced view starting at offset 1 (non-zero byteOffset)
+    const slicedView = new Uint8Array(buf, 1);
+    expect(consumeReplayFrame(slicedView, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(true);
+    expect(enqueue).toHaveBeenCalledWith("test");
+    expect(cursor.seq).toBe(3);
+  });
+
+  it("deduplicates when seq <= cursor.seq", () => {
+    const cursor = createReplayCursor();
+    cursor.seq = 5;
+    const enqueue = vi.fn();
+    const buf = makeBin(3, "old");
+    expect(consumeReplayFrame(buf, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(true);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("handles empty payload", () => {
+    const cursor = createReplayCursor();
+    const enqueue = vi.fn();
+    const buf = makeBin(10, "");
+    expect(consumeReplayFrame(buf, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(true);
+    expect(enqueue).toHaveBeenCalledWith("");
+    expect(cursor.seq).toBe(10);
+  });
+
+  it("rejects unknown tag and short buffer", () => {
+    const cursor = createReplayCursor();
+    const enqueue = vi.fn();
+    const badTag = new Uint8Array([0x02, 0, 0, 0, 0, 0, 0, 0, 1]);
+    expect(consumeReplayFrame(badTag, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(false);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(cursor.seq).toBeNull();
+
+    const short = new Uint8Array([0x01, 0, 0]);
+    expect(consumeReplayFrame(short, cursor, { reset: vi.fn(), enqueue, warning: vi.fn() })).toBe(false);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(cursor.seq).toBeNull();
   });
 });

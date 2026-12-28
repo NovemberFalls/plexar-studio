@@ -20,6 +20,7 @@ pub mod sessions {
         codex,
         codex_bind,
         fleet,
+        hooks,
         jsonl_discovery,
         mailbox,
         session_routes,

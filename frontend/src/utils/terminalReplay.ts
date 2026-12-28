@@ -5,8 +5,11 @@ export { attachCodexHistoryScroll } from "./codexHistoryScroll";
 export interface ReplayCursor { seq: number | null }
 export function createReplayCursor(): ReplayCursor { return { seq: null }; }
 
-export function replayQuery(cursor: ReplayCursor): string {
-  return `?replay=1${cursor.seq === null ? "" : `&after=${cursor.seq}`}`;
+export const BINARY_OUTPUT_TAG = 0x01;
+const utf8Decoder = new TextDecoder("utf-8");
+
+export function replayQuery(cursor: ReplayCursor, opts?: { binary?: boolean }): string {
+  return `?replay=1${opts?.binary ? "&binary=1" : ""}${cursor.seq === null ? "" : `&after=${cursor.seq}`}`;
 }
 
 // `begin`/`end` are optional and only observe the burst; they never touch the
@@ -29,6 +32,16 @@ interface ReplayFrame {
 }
 
 export function consumeReplayFrame(raw: unknown, cursor: ReplayCursor, { reset, enqueue, warning, begin, end, resize }: ReplayHandlers): boolean {
+  const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw instanceof Uint8Array ? raw : null;
+  if (bytes !== null) {
+    if (bytes.byteLength < 9 || bytes[0] !== BINARY_OUTPUT_TAG) return false;
+    const seq = Number(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(1, false));
+    if (!Number.isSafeInteger(seq)) return false;
+    if (cursor.seq !== null && seq <= cursor.seq) return true;
+    enqueue(utf8Decoder.decode(bytes.subarray(9)));
+    cursor.seq = seq;
+    return true;
+  }
   if (typeof raw !== "string" || !raw.startsWith("{")) return false;
   let frame: ReplayFrame | null;
   try { frame = JSON.parse(raw) as ReplayFrame | null; } catch { return false; }

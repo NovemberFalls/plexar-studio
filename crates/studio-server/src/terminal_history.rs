@@ -36,6 +36,19 @@ pub fn coalesce_chunks(chunks: &[(u64, String)], max_bytes: usize) -> Vec<(u64, 
     frames
 }
 
+/// Encode coalesced chunks into binary frames: `[0x01][seq: u64 BE][raw UTF-8 bytes]`.
+pub fn encode_binary_output_frames(chunks: &[(u64, String)], max_bytes: usize) -> Vec<Vec<u8>> {
+    coalesce_chunks(chunks, max_bytes).into_iter().map(|(seq, data)| {
+        let mut frame = Vec::with_capacity(9 + data.len());
+        frame.push(BINARY_OUTPUT_TAG);
+        frame.extend_from_slice(&seq.to_be_bytes());
+        frame.extend_from_slice(data.as_bytes());
+        frame
+    }).collect()
+}
+
+pub const BINARY_OUTPUT_TAG: u8 = 0x01;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub reset: bool,
@@ -47,8 +60,10 @@ pub struct Snapshot {
 #[derive(Debug)]
 pub struct TerminalHistory {
     pub max_bytes: usize,
-    chunks: VecDeque<(u64, String, usize)>,
+    buf: Vec<u8>,
+    head: usize,
     size: usize,
+    chunks: VecDeque<(u64, usize)>,
     pub sequence: u64,
     pub dropped: bool,
 }
@@ -61,34 +76,67 @@ impl Default for TerminalHistory {
 
 impl TerminalHistory {
     pub fn new(max_bytes: usize) -> Self {
-        TerminalHistory { max_bytes, chunks: VecDeque::new(), size: 0, sequence: 0, dropped: false }
+        TerminalHistory {
+            max_bytes,
+            buf: Vec::with_capacity(max_bytes.min(64 * 1024)),
+            head: 0,
+            size: 0,
+            chunks: VecDeque::new(),
+            sequence: 0,
+            dropped: false,
+        }
+    }
+
+    fn write_ring(&mut self, slice: &[u8]) {
+        if self.head == 0 && self.buf.len() == self.size && self.size + slice.len() <= self.max_bytes {
+            self.buf.extend_from_slice(slice);
+            return;
+        }
+        if self.buf.len() < self.max_bytes { self.buf.resize(self.max_bytes, 0); }
+        let tail = (self.head + self.size) % self.max_bytes;
+        let first = (self.max_bytes - tail).min(slice.len());
+        self.buf[tail..tail + first].copy_from_slice(&slice[..first]);
+        if first < slice.len() { self.buf[..slice.len() - first].copy_from_slice(&slice[first..]); }
+    }
+
+    fn read_chunk(&self, offset: usize, len: usize) -> String {
+        if len == 0 { return String::new(); }
+        let start = offset % self.max_bytes;
+        let first = (self.max_bytes - start).min(len);
+        let mut out = Vec::with_capacity(len);
+        out.extend_from_slice(&self.buf[start..start + first]);
+        if first < len { out.extend_from_slice(&self.buf[..len - first]); }
+        String::from_utf8(out).expect("ring chunk is valid UTF-8")
     }
 
     pub fn append(&mut self, data: &str) {
         self.sequence += 1;
-        let mut data = data.to_string();
-        if data.len() > self.max_bytes {
-            // Keep the last max_bytes bytes, starting on a char boundary.
-            let mut start = data.len() - self.max_bytes;
-            while !data.is_char_boundary(start) {
-                start += 1;
-            }
-            data = data[start..].to_string();
+        let mut slice = data.as_bytes();
+        if slice.len() > self.max_bytes {
+            let mut start = slice.len() - self.max_bytes;
+            while !data.is_char_boundary(start) { start += 1; }
+            slice = &slice[start..];
             self.dropped = true;
         }
-        let n = data.len();
-        self.chunks.push_back((self.sequence, data, n));
-        self.size += n;
-        while self.size > self.max_bytes {
+        let n = slice.len();
+        while self.size + n > self.max_bytes {
             match self.chunks.pop_front() {
-                Some((_, _, sz)) => {
+                Some((_, sz)) => {
+                    self.head = if self.max_bytes == 0 { 0 } else { (self.head + sz) % self.max_bytes };
                     self.size -= sz;
                     self.dropped = true;
                 }
                 None => break,
             }
         }
+        if self.size == 0 { self.head = 0; }
+        if n > 0 { self.write_ring(slice); }
+        self.chunks.push_back((self.sequence, n));
+        self.size += n;
     }
+
+    pub fn retained_bytes(&self) -> usize { self.size }
+    pub fn ring_capacity(&self) -> usize { self.buf.capacity() }
 
     /// `after` is the client's cursor (`None` = no cursor).
     pub fn snapshot(&self, after: Option<i64>) -> Snapshot {
@@ -97,17 +145,22 @@ impl TerminalHistory {
         let gap = matches!(after, Some(a) if a < first - 1 || a > seq);
         let reset = after.is_none() || gap;
         let chunks = if reset {
-            self.chunks.iter().map(|(s, d, _)| (*s, d.clone())).collect()
+            let mut out = Vec::new();
+            let mut offset = self.head;
+            for &(s, len) in &self.chunks {
+                out.push((s, self.read_chunk(offset, len)));
+                if self.max_bytes > 0 { offset = (offset + len) % self.max_bytes; }
+            }
+            out
         } else {
-            // An up-to-date cursor must not touch the deque at all.
             let a = after.unwrap_or(0);
             let mut out = Vec::new();
             if a < seq {
-                for (s, d, _) in self.chunks.iter().rev() {
-                    if (*s as i64) <= a {
-                        break;
-                    }
-                    out.push((*s, d.clone()));
+                let mut tail = self.head + self.size;
+                for &(s, len) in self.chunks.iter().rev() {
+                    if (s as i64) <= a { break; }
+                    tail -= len;
+                    out.push((s, self.read_chunk(tail, len)));
                 }
                 out.reverse();
             }
@@ -120,6 +173,7 @@ impl TerminalHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn c(v: &[(u64, &str)]) -> Vec<(u64, String)> {
         v.iter().map(|(s, d)| (*s, d.to_string())).collect()
@@ -182,5 +236,65 @@ mod tests {
         let s = h.snapshot(None);
         assert_eq!(s.chunks[0].1, "é");
         assert!(s.truncated);
+    }
+
+    #[test]
+    fn encode_binary_output_frames_basics() {
+        let chunks = c(&[(1, "a"), (2, "b")]);
+        let frames = encode_binary_output_frames(&chunks, 10);
+        assert_eq!(frames.len(), 1);
+        let f = &frames[0];
+        assert_eq!(f[0], BINARY_OUTPUT_TAG);
+        assert_eq!(&f[1..9], &2u64.to_be_bytes());
+        assert_eq!(&f[9..], b"ab");
+
+        let empty = encode_binary_output_frames(&[(1, "".to_string())], 10);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].len(), 9);
+        assert_eq!(empty[0][0], BINARY_OUTPUT_TAG);
+        assert_eq!(&empty[0][1..9], &1u64.to_be_bytes());
+    }
+
+    proptest! {
+        #[test]
+        fn proptest_matches_reference(cap in 0usize..128, ops in prop::collection::vec(any::<String>(), 1..20)) {
+            let mut h = TerminalHistory::new(cap);
+            let mut ref_chunks: VecDeque<(u64, String)> = VecDeque::new();
+            let mut ref_size = 0;
+            let mut ref_seq = 0;
+            let mut ref_dropped = false;
+
+            for data in ops {
+                h.append(&data);
+                ref_seq += 1;
+                let mut d = data.clone();
+                if d.len() > cap {
+                    let mut start = d.len() - cap;
+                    while !d.is_char_boundary(start) { start += 1; }
+                    d = d[start..].to_string();
+                    ref_dropped = true;
+                }
+                let n = d.len();
+                while ref_size + n > cap {
+                    if let Some((_, sz)) = ref_chunks.pop_front() {
+                        ref_size -= sz.len();
+                        ref_dropped = true;
+                    } else { break; }
+                }
+                ref_chunks.push_back((ref_seq, d));
+                ref_size += n;
+            }
+
+            let snap = h.snapshot(None);
+            let expected = Snapshot {
+                reset: true,
+                truncated: ref_dropped,
+                sequence: ref_seq,
+                chunks: ref_chunks.into_iter().collect(),
+            };
+            prop_assert_eq!(snap, expected);
+            prop_assert!(h.buf.len() <= cap);
+            prop_assert!(h.retained_bytes() <= cap);
+        }
     }
 }

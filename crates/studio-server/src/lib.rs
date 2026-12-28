@@ -64,6 +64,7 @@ pub mod harness_config;
 pub mod profiles;
 pub mod cli_health;
 pub mod harness_registry;
+pub mod hooks;
 pub mod domains;
 
 use axum::{middleware, Router};
@@ -446,6 +447,7 @@ pub fn app(svc: &Services) -> Router {
         })),
         system_routes::router(svc.system.clone()),
         agents::router(svc.agents.clone()),
+        hooks::router(Arc::new(hooks::HooksApi { agents: svc.agents.clone(), events: svc.events.clone() })),
         mailbox::router(svc.mailbox.clone()),
         subagents::router(svc.terminals.clone()),
         svc.remote.router(),
