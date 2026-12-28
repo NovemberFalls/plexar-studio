@@ -8,8 +8,8 @@
 // elsewhere) and relative "/api/..." calls would hit the webview's asset
 // protocol, not the sidecar.
 //
-// installApiBase() rewrites ONLY sidecar-owned relative paths (fetch and
-// WebSocket) to the sidecar's loopback address when the page is not served by
+// installApiBase() rewrites ONLY sidecar-owned relative paths (fetch,
+// WebSocket, and EventSource) to the sidecar's loopback address when the page is not served by
 // the sidecar itself. When the page IS served by the sidecar (the browser
 // fallback UI at http://127.0.0.1:8520) or by the Vite dev server (which
 // proxies), nothing is rewritten and behaviour is identical to the Python app.
@@ -69,4 +69,18 @@ export function installApiBase(): void {
     }
   }
   window.WebSocket = SidecarWebSocket as typeof WebSocket;
+
+  if (typeof window.EventSource === "function") {
+    const NativeEventSource = window.EventSource;
+    class SidecarEventSource extends NativeEventSource {
+      constructor(url: string | URL, eventSourceInitDict?: EventSourceInit) {
+        super(resolveSidecarUrl(url.toString()), eventSourceInitDict);
+      }
+    }
+    window.EventSource = SidecarEventSource as typeof EventSource;
+  }
+}
+
+export function _resetApiBaseForTests(): void {
+  installed = false;
 }

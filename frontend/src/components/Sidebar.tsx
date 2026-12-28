@@ -365,6 +365,14 @@ interface AgentRowProps {
   loadReport?: ((agent: SubagentRow) => Promise<{ text?: string } | null | undefined>) | null;
 }
 
+function agentKindLabel(agentType?: string): string {
+  if (agentType === "codex") return "Codex exec run";
+  if (agentType === "antigravity" || agentType?.startsWith("agy:")) return "Antigravity subagent";
+  if (agentType === "qwen" || agentType === "local") return "Qwen local worker";
+  if (agentType === "plexar-harness") return "Plexar Harness agent";
+  return "Claude Code agent";
+}
+
 function AgentRow({ agent, terminalId, loadReport = null }: AgentRowProps) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState<string | null>(null);
@@ -395,7 +403,7 @@ function AgentRow({ agent, terminalId, loadReport = null }: AgentRowProps) {
         onClick={toggle}
         className="flex items-center gap-1.5 w-full text-left hover-bg-surface"
         style={{ height: "22px", paddingLeft: "6px", borderRadius: "6px" }}
-        title={`${agent.description}\n${agent.agent_type}${agent.model ? ` · ${agent.model}` : ""} · ${agent.status} (${agent.agent_type === "codex" ? "Codex exec run" : "Claude Code agent"}, read-only)`}
+        title={`${agent.description}\n${agent.agent_type}${agent.model ? ` · ${agent.model}` : ""} · ${agent.status} (${agentKindLabel(agent.agent_type)}, read-only)`}
         aria-expanded={open}
       >
         <span
@@ -455,7 +463,7 @@ function SessionWithWorkers({ session, workers = [], agents = [], activeIds, onS
           className="text-[9px] flex-shrink-0 mr-1"
           style={{ color: waiting ? "var(--cc-waiting)" : "var(--cc-muted)" }}
           title={`${workers.length} worker${workers.length === 1 ? "" : "s"}: ${busy} working, ${waiting} waiting on you`
-            + (agents.length ? ` · ${agents.length} Claude agent${agents.length === 1 ? "" : "s"}, ${agentsRunning} running` : "")}
+            + (agents.length ? ` · ${agents.length} agent${agents.length === 1 ? "" : "s"}, ${agentsRunning} running` : "")}
         >
           {waiting ? `${waiting}!` : ""}{workers.length ? `${workers.length}w` : ""}
           {agents.length ? `${workers.length ? " " : ""}${agentsRunning}/${agents.length}a` : ""}

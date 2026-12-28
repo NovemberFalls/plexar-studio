@@ -134,6 +134,48 @@ describe("Sidebar: Claude Code's in-process agents (read-only)", () => {
     expect(screen.getAllByTestId("vendor-openai")).toHaveLength(2);
   });
 
+  it("renders distinct vendor icons for all agent types, updates folder mix, and fetches each report", async () => {
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ text: `report:${url}` }) }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const allKinds = {
+      p6: [
+        { id: "a-claude", agent_type: "general-purpose", description: "Claude task", status: "done" },
+        { id: "a-codex", agent_type: "codex", description: "Codex task", status: "done" },
+        { id: "a-agy", agent_type: "antigravity", description: "Antigravity task", status: "done" },
+        { id: "a-plexar", agent_type: "plexar-harness", description: "Harness task", status: "done" },
+        { id: "a-qwen", agent_type: "qwen", description: "Qwen task", status: "done" },
+      ],
+    };
+    render(
+      <Sidebar sessions={[parent3]} subagentsByTerminal={allKinds} activeIds={[]} onSelect={vi.fn()} onNew={vi.fn()}
+        onNewAt={vi.fn()} onDelete={vi.fn()} open savedLocations={[{ path: parent3.workdir }]} onAddLocations={vi.fn()}
+        onRemoveLocation={vi.fn()} onToggleLocationBypass={vi.fn()} />,
+    );
+    const rows = screen.getAllByTestId("agent-row");
+    expect(rows).toHaveLength(5);
+    expect(within(rows[0]).getByTestId("vendor-claude")).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId("vendor-openai")).toBeInTheDocument();
+    expect(within(rows[2]).getByTestId("vendor-google")).toBeInTheDocument();
+    expect(within(rows[3]).getByTestId("vendor-plexar")).toBeInTheDocument();
+    expect(within(rows[4]).getByTestId("vendor-qwen")).toBeInTheDocument();
+
+    // Folder vendor mix includes all 5 distinct vendors once each (plus rows/parent).
+    expect(screen.getAllByTestId("vendor-claude")).toHaveLength(3); // parent session + agent row + folder
+    expect(screen.getAllByTestId("vendor-openai")).toHaveLength(2); // agent row + folder
+    expect(screen.getAllByTestId("vendor-google")).toHaveLength(2); // agent row + folder
+    expect(screen.getAllByTestId("vendor-plexar")).toHaveLength(2); // agent row + folder
+    expect(screen.getAllByTestId("vendor-qwen")).toHaveLength(2); // agent row + folder
+
+    // Clicking each row fetches its own subagent report cleanly.
+    for (const a of allKinds.p6) {
+      fireEvent.click(screen.getByText(a.description));
+      expect(await screen.findByText(`report:/api/terminals/p6/subagents/${a.id}`)).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledWith(`/api/terminals/p6/subagents/${a.id}`);
+    }
+  });
+
   it("clicking an agent shows its latest text and never selects or opens a pane", async () => {
     const onSelect = vi.fn();
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ text: "STATUS: DONE" }) })));

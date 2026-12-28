@@ -129,9 +129,11 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
           }
           if (match) {
             claimed.add(match.id);
+            const resolvedName = match.name_source === "cli" && match.name ? match.name : (s.name || match.name);
             reattached.push({
               id: allocLocalId(),
-              name: s.name,
+              name: resolvedName,
+              backendName: match.name,
               terminalId: match.id,
               model: s.model || match.model || "sonnet",
               harness: match.harness || s.harness || "claude-code",

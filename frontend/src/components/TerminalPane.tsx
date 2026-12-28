@@ -878,13 +878,16 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   // via onBlur with the same stale value and send a duplicate PATCH.
   const renameCommittedRef = useRef(false);
 
+  const effectiveHarness = session.harness || "claude-code";
+  const supportsCliRename = effectiveHarness === "claude-code" || effectiveHarness === "antigravity";
+
   const startRename = useCallback(() => {
     if (isPeer) return;
     renameCommittedRef.current = false;
     setRenameValue(session.name);
-    setRenameSyncClaude(true);
+    setRenameSyncClaude(supportsCliRename);
     setRenaming(true);
-  }, [session.name, isPeer]);
+  }, [session.name, supportsCliRename, isPeer]);
 
   const cancelRename = useCallback(() => {
     renameCommittedRef.current = true;
@@ -897,8 +900,8 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     const trimmed = renameValue.trim();
     setRenaming(false);
     if (!trimmed || trimmed === session.name) return;
-    await onRenameSession?.(trimmed, renameSyncClaude);
-  }, [renameValue, renameSyncClaude, session.name, onRenameSession]);
+    await onRenameSession?.(trimmed, supportsCliRename ? renameSyncClaude : false);
+  }, [renameValue, renameSyncClaude, supportsCliRename, session.name, onRenameSession]);
 
   const activityState = session.activityState || (session.status === "running" ? "idle" : session.status);
   const isBusy = activityState === "busy";
@@ -1007,20 +1010,22 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
                   width: 120,
                 }}
               />
-              <label
-                className="flex items-center gap-1 text-[9px] flex-shrink-0"
-                style={{ color: "var(--text-muted)" }}
-                title="Also send /rename inside the Claude Code session"
-              >
-                <input
-                  type="checkbox"
-                  checked={renameSyncClaude}
-                  onChange={(e) => setRenameSyncClaude(e.target.checked)}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  aria-label="Also rename in Claude session"
-                />
-                sync
-              </label>
+              {supportsCliRename && (
+                <label
+                  className="flex items-center gap-1 text-[9px] flex-shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                  title="Also send /rename inside the CLI session"
+                >
+                  <input
+                    type="checkbox"
+                    checked={renameSyncClaude}
+                    onChange={(e) => setRenameSyncClaude(e.target.checked)}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    aria-label={effectiveHarness === "antigravity" ? "Also rename in Antigravity session" : "Also rename in Claude session"}
+                  />
+                  sync
+                </label>
+              )}
             </div>
           ) : (
             <span
