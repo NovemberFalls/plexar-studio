@@ -91,13 +91,14 @@ export interface GitStatusResponse {
 }
 
 export type StudioEvent =
-  | { kind: "snapshot"; seq: number; terminals: TerminalRecord[] }
+  | { kind: "snapshot"; seq: number; terminals: TerminalRecord[]; agent_approvals: JsonValue[] }
   | { kind: "terminal_updated"; seq: number; terminal: TerminalRecord }
   | { kind: "terminal_removed"; seq: number; id: string }
   | { kind: "attention_changed"; seq: number; count: number }
   | { kind: "heartbeat"; seq: number }
   | { kind: "system_stats_updated"; seq: number; stats: SystemStats }
-  | { kind: "subagents_updated"; seq: number; subagents: JsonValue };
+  | { kind: "subagents_updated"; seq: number; subagents: JsonValue }
+  | { kind: "approvals_updated"; seq: number; agent_approvals: JsonValue[] };
 "#.to_string()
 }
 

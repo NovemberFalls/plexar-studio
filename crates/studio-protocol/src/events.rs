@@ -3,13 +3,25 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StudioEvent {
-    Snapshot { seq: u64, terminals: Vec<crate::terminal::TerminalRecord> },
+    Snapshot { seq: u64, terminals: Vec<crate::terminal::TerminalRecord>, #[serde(default)] agent_approvals: Vec<serde_json::Value> },
     TerminalUpdated { seq: u64, terminal: Box<crate::terminal::TerminalRecord> },
     TerminalRemoved { seq: u64, id: String },
     AttentionChanged { seq: u64, count: usize },
     Heartbeat { seq: u64 },
     SystemStatsUpdated { seq: u64, stats: crate::system::SystemStats },
     SubagentsUpdated { seq: u64, subagents: serde_json::Value },
+    ApprovalsUpdated { seq: u64, agent_approvals: Vec<serde_json::Value> },
+}
+
+impl StudioEvent {
+    pub fn seq(&self) -> u64 {
+        match self {
+            Self::Snapshot { seq, .. } | Self::TerminalUpdated { seq, .. }
+            | Self::TerminalRemoved { seq, .. } | Self::AttentionChanged { seq, .. }
+            | Self::Heartbeat { seq } | Self::SystemStatsUpdated { seq, .. }
+            | Self::SubagentsUpdated { seq, .. } | Self::ApprovalsUpdated { seq, .. } => *seq,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -47,20 +59,20 @@ mod tests {
 
     #[test]
     fn snapshot_roundtrip_and_kind() {
-        let ev = StudioEvent::Snapshot { seq: 1, terminals: vec![make_record()] };
-        let val = serde_json::to_value(&ev).unwrap();
-        assert_eq!(val["kind"], "snapshot");
-        assert_eq!(val["seq"], 1);
-        assert!(val["terminals"].is_array());
-        // origin omitted inside terminal
-        assert!(val["terminals"][0].get("origin").is_none());
-        let round: StudioEvent = serde_json::from_value(val).unwrap();
-        assert_eq!(round, ev);
+        let ev = StudioEvent::Snapshot { seq: 1, terminals: vec![make_record()], agent_approvals: vec![serde_json::json!({"id": "a1"})] };
+        let mut val = serde_json::to_value(&ev).unwrap();
+        assert_eq!((ev.seq(), val["kind"].as_str(), val["seq"].as_u64()), (1, Some("snapshot"), Some(1)));
+        assert!(val["terminals"].is_array() && val["terminals"][0].get("origin").is_none());
+        assert_eq!(val["agent_approvals"][0]["id"], "a1");
+        assert_eq!(serde_json::from_value::<StudioEvent>(val.clone()).unwrap(), ev);
+        val.as_object_mut().unwrap().remove("agent_approvals");
+        assert!(matches!(serde_json::from_value::<StudioEvent>(val).unwrap(), StudioEvent::Snapshot { agent_approvals, .. } if agent_approvals.is_empty()));
     }
 
     #[test]
     fn terminal_updated_roundtrip_and_kind() {
         let ev = StudioEvent::TerminalUpdated { seq: 2, terminal: Box::new(make_record()) };
+        assert_eq!(ev.seq(), 2);
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "terminal_updated");
         assert_eq!(val["seq"], 2);
@@ -74,6 +86,7 @@ mod tests {
     #[test]
     fn terminal_removed_roundtrip_and_kind() {
         let ev = StudioEvent::TerminalRemoved { seq: 3, id: "x".to_string() };
+        assert_eq!(ev.seq(), 3);
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "terminal_removed");
         assert_eq!(val["seq"], 3);
@@ -85,6 +98,7 @@ mod tests {
     #[test]
     fn attention_changed_roundtrip_and_kind() {
         let ev = StudioEvent::AttentionChanged { seq: 4, count: 2 };
+        assert_eq!(ev.seq(), 4);
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "attention_changed");
         assert_eq!(val["seq"], 4);
@@ -96,6 +110,7 @@ mod tests {
     #[test]
     fn heartbeat_roundtrip_and_kind() {
         let ev = StudioEvent::Heartbeat { seq: 5 };
+        assert_eq!(ev.seq(), 5);
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "heartbeat");
         assert_eq!(val["seq"], 5);
@@ -113,6 +128,7 @@ mod tests {
             gpu_percent: None,
         };
         let ev = StudioEvent::SystemStatsUpdated { seq: 6, stats };
+        assert_eq!(ev.seq(), 6);
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "system_stats_updated");
         assert_eq!(val["seq"], 6);
@@ -125,11 +141,21 @@ mod tests {
     fn subagents_updated_roundtrip_and_kind() {
         let subagents = serde_json::json!([{"id": "s1", "status": "running"}]);
         let ev = StudioEvent::SubagentsUpdated { seq: 7, subagents };
+        assert_eq!(ev.seq(), 7);
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "subagents_updated");
         assert_eq!(val["seq"], 7);
         assert!(val["subagents"].is_array());
         let round: StudioEvent = serde_json::from_value(val).unwrap();
         assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn approvals_updated_roundtrip_and_kind() {
+        let ev = StudioEvent::ApprovalsUpdated { seq: 8, agent_approvals: vec![serde_json::json!({"id": "a1"})] };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!((ev.seq(), val["kind"].as_str(), val["seq"].as_u64()), (8, Some("approvals_updated"), Some(8)));
+        assert_eq!(val["agent_approvals"][0]["id"], "a1");
+        assert_eq!(serde_json::from_value::<StudioEvent>(val).unwrap(), ev);
     }
 }

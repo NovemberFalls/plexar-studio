@@ -77,6 +77,7 @@ pub mod ops {
     pub use crate::{
         app_paths,
         background_image,
+        events,
         importer,
         instance_guard,
         logging,

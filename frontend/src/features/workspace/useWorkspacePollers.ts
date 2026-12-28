@@ -4,11 +4,15 @@ import type { ToastAction, ToastType } from "../../components/Toast";
 import { orchEventToast, nextOrchCursor } from "../../utils/orchEvents";
 import { normalizeWorkdir } from "./layoutGrid";
 import type { DailyUsageSummary, FrameworkSummary, GitStatusResponse, LocalProviderHealth, LocalProviderMetrics, SavedLocation, SelectedProviderInfo, Session, SubagentRow, SystemStats, TerminalUsageSummary, TerminalWorkflowItem, TerminalWorkflowSummary } from "./types";
+import { isPushSupported, subscribeStudioEvents } from "../events/studioEventStream";
 
 export function useSystemStatsPoller(backendReady: boolean): SystemStats | null {
   const [systemStats, setSystemStats] = useState<SystemStats | null>(null);
   useEffect(() => {
     if (!backendReady) return;
+    if (isPushSupported()) {
+      return subscribeStudioEvents({ onSystemStats: setSystemStats });
+    }
     const fetchStats = async () => {
       try {
         const res = await fetch("/api/system");
@@ -30,6 +34,14 @@ export function useSubagentsPoller(backendReady: boolean): Record<string, Subage
   const [subagentsByTerminal, setSubagentsByTerminal] = useState<Record<string, SubagentRow[]>>({});
   useEffect(() => {
     if (!backendReady) return undefined;
+    if (isPushSupported()) {
+      return subscribeStudioEvents({
+        onSubagents: (s) => {
+          const map = s && typeof s === "object" && !Array.isArray(s) ? (s as unknown as Record<string, SubagentRow[]>) : {};
+          setSubagentsByTerminal(map);
+        },
+      });
+    }
     let cancelled = false;
     const load = async () => {
       try {
@@ -202,6 +214,9 @@ export function useFrameworkBadgesPoller(args: UseFrameworkBadgesPollerArgs) {
 
   const [attentionCount, setAttentionCount] = useState(0);
   useEffect(() => {
+    if (isPushSupported()) {
+      return subscribeStudioEvents({ onAttentionChanged: setAttentionCount });
+    }
     let cancelled = false;
     const poll = async () => {
       try {

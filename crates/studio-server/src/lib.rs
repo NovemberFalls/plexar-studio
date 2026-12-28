@@ -56,6 +56,7 @@ pub mod spend;
 #[allow(clippy::type_complexity)]
 pub mod usage;
 pub mod attention;
+pub mod events;
 pub mod runlog;
 pub mod review;
 pub mod fleet;
@@ -132,6 +133,8 @@ pub struct Services {
     pub harness: Arc<harness::HarnessApi>,
     pub dictation: Arc<dictation::DictationApi>,
     pub logs: Arc<dyn logs::LogControl>,
+    pub attention: Arc<attention::AttentionApi>,
+    pub events: Arc<events::EventBus>,
 }
 
 /// The context windows local providers published (`context_window.set_local_model_windows`).
@@ -273,6 +276,9 @@ impl Services {
                 Box::pin(async move { r.on_settings_changed(&patch).await })
             }));
         }
+        let attention = Arc::new(attention::AttentionApi::new(terminals.clone(), agents.clone(), mailbox.clone()));
+        let gw = remote.gateway.clone();
+        let events = events::EventBus::new(terminals.clone(), agents.clone(), attention.clone(), Some(Arc::new(move |id: &str| gw.is_remote_origin(id))));
         Services {
             core,
             terminals,
@@ -291,6 +297,8 @@ impl Services {
             harness,
             dictation,
             logs,
+            attention,
+            events,
         }
     }
 
@@ -449,7 +457,8 @@ pub fn app(svc: &Services) -> Router {
         logs::router(svc.logs.clone()),
         background_image::router(Arc::new(background_image::BackgroundApi::new(svc.data_dir.clone()))),
         dictation::router(svc.dictation.clone()),
-        attention::router(Arc::new(attention::AttentionApi::new(svc.terminals.clone(), svc.agents.clone(), svc.mailbox.clone()))),
+        attention::router(svc.attention.clone()),
+        events::EventBus::router(svc.events.clone()),
         runlog::router(Arc::new(runlog::RunlogApi::global())),
         review::router(Arc::new(review::ReviewApi::new(svc.terminals.clone()))),
         fleet::router(Arc::new(fleet::FleetApi::new(svc.terminals.clone()))),

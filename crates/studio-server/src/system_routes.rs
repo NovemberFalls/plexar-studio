@@ -166,7 +166,7 @@ async fn gpu_percent() -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse::<f64>().ok()
 }
 
-async fn system() -> Json<studio_protocol::system::SystemStats> {
+pub async fn sample_system_stats() -> studio_protocol::system::SystemStats {
     let (cpu, ram_pct, used, total) = blocking(|| {
         let mut sys = sysinfo::System::new();
         sys.refresh_cpu_usage();
@@ -181,13 +181,17 @@ async fn system() -> Json<studio_protocol::system::SystemStats> {
     .await
     .unwrap_or((0.0, 0.0, 0.0, 0.0));
     let gb = 1024f64.powi(3);
-    Json(studio_protocol::system::SystemStats {
+    studio_protocol::system::SystemStats {
         cpu_percent: round_to(cpu, 1),
         ram_percent: round_to(ram_pct, 1),
         ram_used_gb: round_to(used / gb, 1),
         ram_total_gb: round_to(total / gb, 1),
         gpu_percent: gpu_percent().await,
-    })
+    }
+}
+
+async fn system() -> Json<studio_protocol::system::SystemStats> {
+    Json(sample_system_stats().await)
 }
 
 // ------------------------------------------------------------------ CLI info

@@ -329,3 +329,16 @@ async fn harness_manager_routers_are_mounted() {
     let (s, _) = call(&app, "GET", "/api/review/nope", None, None).await;
     assert_ne!(s, StatusCode::METHOD_NOT_ALLOWED, "review router");
 }
+
+#[tokio::test]
+async fn events_sse_is_origin_guarded_and_streams_on_loopback() {
+    let r = rig_with_settings(None);
+    let app = app(&r.svc);
+    assert_eq!(call(&app, "GET", "/api/events", Some("http://evil.example"), None).await.0, StatusCode::FORBIDDEN);
+    let foreign = Request::builder().uri("/api/events").header("host", "studio.example.com").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(foreign).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let ok = Request::builder().uri("/api/events").header("host", "127.0.0.1:8520").body(Body::empty()).unwrap();
+    let resp = app.oneshot(ok).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers()[axum::http::header::CONTENT_TYPE].to_str().unwrap().starts_with("text/event-stream"));
+}

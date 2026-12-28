@@ -6,6 +6,7 @@ import { reconcileWorkers, restoredGrid } from "../../subsessions.ts";
 import type { ModelGroup } from "../../types/api";
 import { toRecords, type AgentApprovalRow, type CreateOptions, type MeResponse, type Session, type TerminalRecord } from "../workspace/types";
 import { loadSavedSessions, notifyActivityChange, saveSessions } from "../workspace/storage";
+import { isPushSupported, subscribeStudioEvents } from "../events/studioEventStream";
 
 export interface UseSessionLifecycleArgs {
   sessions: Session[]; setSessions: Dispatch<SetStateAction<Session[]>>;
@@ -190,9 +191,78 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
     }
   }, [sessions.length]);
 
+  const applyApprovals = useCallback((approvals: AgentApprovalRow[]) => {
+    setAgentApprovals((prev) => (
+      prev.length === approvals.length && prev.every((a, i) => a.id === approvals[i].id) ? prev : approvals
+    ));
+  }, []);
+
+  const applyTerminalSnapshot = useCallback((terminals: TerminalRecord[], approvals?: AgentApprovalRow[]) => {
+    if (approvals !== undefined) applyApprovals(approvals);
+    const termMap: Record<string, TerminalRecord> = {};
+    for (const t of terminals) {
+      termMap[t.id] = t;
+    }
+
+    setSessions((prev) => {
+        let changed = false;
+
+        const updated = prev.map((s) => {
+          if (!s.terminalId || !termMap[s.terminalId]) return s;
+          const t = termMap[s.terminalId];
+          const newState = t.activity_state;
+          const newTokens = t.tokens || 0;
+          const newCost = t.cost || 0;
+          const newContextPercent = t.context_percent ?? null;
+          const newClaudeSessionId = t.claude_session_id || null;
+          const newCodexSessionId = t.codex_session_id || s.codex_session_id || null;
+          const followsRename = typeof t.name === "string" && t.name.length > 0 && t.name !== s.backendName;
+          const newName = followsRename ? t.name : s.name;
+          const newBackendName = followsRename ? t.name : s.backendName;
+          const newModel = (typeof t.live_model === "string" && t.live_model && resolveLiveModel(t.live_model, modelGroupsRef.current)) || s.model;
+          if (
+            s.model === newModel &&
+            s.activityState === newState &&
+            s.tokens === newTokens &&
+            s.cost === newCost &&
+            s.context_percent === newContextPercent &&
+            s.claude_session_id === newClaudeSessionId &&
+            s.codex_session_id === newCodexSessionId &&
+            s.backendName === newBackendName
+          ) {
+            return s;
+          }
+          changed = true;
+          return { ...s, model: newModel, activityState: newState, tokens: newTokens, cost: newCost, context_percent: newContextPercent, claude_session_id: newClaudeSessionId, codex_session_id: newCodexSessionId, name: newName, backendName: newBackendName };
+        });
+
+        const result = reconcileWorkers(toRecords(changed ? updated : prev), terminals as unknown as import("../../types/api").TerminalListItem[], () => allocLocalId() as unknown as string) as unknown as Session[];
+
+        for (const s of result) {
+          if (!s.terminalId) continue;
+          notifyActivityChange(s.name, s.terminalId, prevStatesRef.current[s.terminalId], s.activityState);
+          prevStatesRef.current[s.terminalId] = s.activityState as string;
+        }
+
+        return result;
+      });
+  }, [applyApprovals, allocLocalId, modelGroupsRef, setSessions]);
+
   useEffect(() => {
     if (!backendReady) return;
     pollFailCount.current = 0;
+
+    if (isPushSupported()) {
+      const live = new Map<string, TerminalRecord>();
+      return subscribeStudioEvents({
+        onSnapshot: (terminals, approvals) => { live.clear(); for (const t of terminals) live.set(t.id, t); applyTerminalSnapshot([...live.values()], approvals as unknown as AgentApprovalRow[]); },
+        onTerminalUpdated: (t) => { live.set(t.id, t); applyTerminalSnapshot([...live.values()]); },
+        onTerminalRemoved: (id) => { live.delete(id); applyTerminalSnapshot([...live.values()]); },
+        onApprovalsUpdated: (approvals) => applyApprovals(approvals as unknown as AgentApprovalRow[]),
+        onDisconnect: () => { console.warn("[cockpit] Backend unreachable — entering recovery mode"); setBackendReady(false); setSessionsHydrated(false); restoredRef.current = false; },
+      });
+    }
+
     const poll = async () => {
       try {
         const res = await fetch("/api/terminals");
@@ -200,56 +270,8 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
         pollFailCount.current = 0;
         const data = await res.json();
         const approvals: AgentApprovalRow[] = Array.isArray(data.agent_approvals) ? data.agent_approvals : [];
-        setAgentApprovals((prev) => (
-          prev.length === approvals.length && prev.every((a, i) => a.id === approvals[i].id) ? prev : approvals
-        ));
-        const termMap: Record<string, TerminalRecord> = {};
-        for (const t of data.terminals) {
-          termMap[t.id] = t;
-        }
-
-        setSessions((prev) => {
-            let changed = false;
-
-            const updated = prev.map((s) => {
-              if (!s.terminalId || !termMap[s.terminalId]) return s;
-              const t = termMap[s.terminalId];
-              const newState = t.activity_state;
-              const newTokens = t.tokens || 0;
-              const newCost = t.cost || 0;
-              const newContextPercent = t.context_percent ?? null;
-              const newClaudeSessionId = t.claude_session_id || null;
-              const newCodexSessionId = t.codex_session_id || s.codex_session_id || null;
-              const followsRename = typeof t.name === "string" && t.name.length > 0 && t.name !== s.backendName;
-              const newName = followsRename ? t.name : s.name;
-              const newBackendName = followsRename ? t.name : s.backendName;
-              const newModel = (typeof t.live_model === "string" && t.live_model && resolveLiveModel(t.live_model, modelGroupsRef.current)) || s.model;
-              if (
-                s.model === newModel &&
-                s.activityState === newState &&
-                s.tokens === newTokens &&
-                s.cost === newCost &&
-                s.context_percent === newContextPercent &&
-                s.claude_session_id === newClaudeSessionId &&
-                s.codex_session_id === newCodexSessionId &&
-                s.backendName === newBackendName
-              ) {
-                return s;
-              }
-              changed = true;
-              return { ...s, model: newModel, activityState: newState, tokens: newTokens, cost: newCost, context_percent: newContextPercent, claude_session_id: newClaudeSessionId, codex_session_id: newCodexSessionId, name: newName, backendName: newBackendName };
-            });
-
-            const result = reconcileWorkers(toRecords(changed ? updated : prev), data.terminals, () => allocLocalId() as unknown as string) as unknown as Session[];
-
-            for (const s of result) {
-              if (!s.terminalId) continue;
-              notifyActivityChange(s.name, s.terminalId, prevStatesRef.current[s.terminalId], s.activityState);
-              prevStatesRef.current[s.terminalId] = s.activityState as string;
-            }
-
-            return result;
-          });
+        const terminals: TerminalRecord[] = Array.isArray(data.terminals) ? data.terminals : [];
+        applyTerminalSnapshot(terminals, approvals);
       } catch (_) {
         pollFailCount.current++;
         if (pollFailCount.current >= 3) {
@@ -263,7 +285,7 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
     const id = setInterval(poll, 3000);
     poll();
     return () => clearInterval(id);
-  }, [backendReady, modelGroupsRef, setSessions, allocLocalId]);
+  }, [backendReady, applyTerminalSnapshot, applyApprovals]);
 
   return {
     user, backendReady, setBackendReady, backendError, setBackendError,

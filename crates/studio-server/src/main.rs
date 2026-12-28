@@ -135,7 +135,7 @@ async fn serve(host: String, port: u16, data_dir: std::path::PathBuf, m3: Option
         });
     }
     let ticker = terminals.start_state_ticker();
-    let mut background = vec![ticker];
+    let mut background = vec![ticker, svc.events.start_background()];
     start_m3_loops(&svc, &mut background);
     svc.mailbox.start_background();
     // Providers: managed vLLM (opt-in, best-effort) and the samplers.
