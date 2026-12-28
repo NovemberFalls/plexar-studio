@@ -156,15 +156,17 @@ function UsageLimitsView({ open, onToggle, onClose, session }: UsageLimitsPillPr
 
   const load = useCallback(async (force = false) => {
     const generation = ++request.current;
-    if (!hasSession || harness === "antigravity" || (harness === "codex" && !terminalId)) {
-      setData({ available: false, detail: !hasSession ? "Focus a session to view its subscription limits." : harness === "antigravity" ? "Studio cannot read Antigravity limits. Run /usage in the session." : "Codex session limits are not available yet." });
+    if (!hasSession || (harness === "codex" && !terminalId)) {
+      setData({ available: false, detail: !hasSession ? "Focus a session to view its subscription limits." : "Codex session limits are not available yet." });
       setLoading(false);
       return;
     }
     try {
       const url = harness === "codex"
         ? `/api/terminals/${encodeURIComponent(terminalId ?? "")}/usage`
-        : `/api/anthropic/usage${force ? "?refresh=true" : ""}`;
+        : harness === "antigravity"
+          ? `/api/antigravity/usage${force ? "?refresh=true" : ""}`
+          : `/api/anthropic/usage${force ? "?refresh=true" : ""}`;
       const res = await fetch(url);
       if (!res.ok) return;
       const payload = await res.json();

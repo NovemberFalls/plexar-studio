@@ -168,13 +168,25 @@ describe("Antigravity vendor icon", () => {
 });
 
 describe("UsageLimitsPill under Antigravity", () => {
-  it("makes no fetch and says it cannot read the limits", async () => {
-    const fetchMock = vi.fn();
+  it("fetches /api/antigravity/usage and renders Gemini 5-hour and weekly quota bars", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        available: true,
+        limits: [
+          { kind: "gemini-5h", label: "Gemini (5-hour)", percent: 14.2, severity: "normal", resets_at: "2026-12-28T18:01:59Z" },
+          { kind: "gemini-weekly", label: "Gemini (weekly)", percent: 81.7, severity: "warning", resets_at: "2027-01-02T03:59:28Z" },
+        ],
+      }),
+    }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     render(<UsageLimitsPill open session={{ harness: "antigravity", terminalId: "t1" }} />);
-    expect(await screen.findByText("Studio cannot read Antigravity limits. Run /usage in the session.")).toBeInTheDocument();
+    expect(await screen.findAllByText("82%")).toHaveLength(2);
+    expect(screen.getByText("Gemini (5-hour)")).toBeInTheDocument();
+    expect(screen.getByText("Gemini (weekly)")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Antigravity subscription limits" })).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/antigravity\/usage/));
   });
 });
 
