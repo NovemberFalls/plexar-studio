@@ -532,6 +532,8 @@ export const ANTIGRAVITY_MODEL_GROUPS: ModelGroup[] = [
     harness: "antigravity",
     models: [
       { id: "antigravity-default", label: "Account default", provider: "antigravity" },
+      { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)", provider: "antigravity" },
+      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", provider: "antigravity" },
       { id: "gemini-4-neon", label: "Gemini Neon", provider: "antigravity" },
       { id: "gemini-4-carbon", label: "Gemini Carbon", provider: "antigravity" },
       { id: "gemini-helium", label: "Gemini Helium", provider: "antigravity" },

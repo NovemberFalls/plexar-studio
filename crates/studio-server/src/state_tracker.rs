@@ -12,9 +12,14 @@ static ANSI_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b\].*?\x1b\\").unwrap());
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d[\d,]*)\s*tokens?").unwrap());
 static COST_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$(\d+\.?\d*)").unwrap());
-static EFFORT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Set effort level to (\w+)").unwrap());
+static EFFORT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^[ \t●⎿✓✔ℹ>]*Set effort level to (\w+)[ \t]*\r?$").unwrap());
 // Claude Code's reply to /model, e.g. "Set model to Opus 5.5 (1M context)".
-static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Set model to ([^\r\n]+)").unwrap());
+// Anchored to its own status line without quotes/backslashes so code/prose
+// mentioning "Set model to ..." on screen never poisons `live_model`.
+static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)^[ \t●⎿✓✔ℹ>]*Set model to ([A-Za-z0-9][A-Za-z0-9 ._()/\[\]-]{0,63}?)[ \t]*\r?$"#).unwrap()
+});
 static CONTEXT_PCT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)context\D{0,30}?(\d{1,3})\s*%").unwrap());
 static OSC_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)").unwrap());
 static TITLE_LEADING_DECORATION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[^A-Za-z0-9_(\\[\"']*\\s*").unwrap());
@@ -440,5 +445,15 @@ mod tests {
         assert_eq!(t2.tick_at(h_busy + Duration::from_secs(3)), "busy");
         std::fs::write(&f, r#"{"status":"idle"}"#).unwrap();
         assert_eq!(t2.tick_at(h_busy + Duration::from_secs(4)), "idle");
+    }
+
+    #[test]
+    fn ignores_mid_line_prose_and_code_mentioning_set_model_to() {
+        let mut t = SessionStateTracker::new();
+        t.feed(r#"reading source: Regex::new(r"Set model to ([^\r\n]+)"), watching PID files, distinguishing Antigravity's "esc to""#);
+        t.feed("Note: you can Set model to Opus 5.5 in settings.\r\n");
+        assert_eq!(t.live_model, None);
+        t.feed("  ⎿  Set model to Claude Sonnet 5.5 (1M context)\r\n");
+        assert_eq!(t.live_model.as_deref(), Some("Claude Sonnet 5.5 (1M context)"));
     }
 }

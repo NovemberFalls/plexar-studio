@@ -23,10 +23,12 @@ describe("Antigravity catalog", () => {
     expect(HARNESSES.map((h) => h.id)).toContain("antigravity");
     expect(groupsForHarness([OPENROUTER_GROUP], "antigravity")).toBe(ANTIGRAVITY_MODEL_GROUPS);
     expect(ANTIGRAVITY_MODEL_GROUPS[0].models.map((m) => m.id)).toEqual([
-      "antigravity-default", "gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen",
+      "antigravity-default", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator",
+      "gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen",
     ]);
     expect(defaultModelForHarness("antigravity")).toBe("antigravity-default");
     expect(getModelHarness("gemini-4-neon")).toBe("antigravity");
+    expect(getModelHarness("gemini-pro-orchestrator-neon")).toBe("antigravity");
   });
 
   it("resets a model that cannot run there, and back", () => {
@@ -39,6 +41,7 @@ describe("Antigravity catalog", () => {
   it("resolves labels", () => {
     expect(findModelEntry("gemini-helium")?.label).toBe("Gemini Helium");
     expect(findModelEntry("antigravity-default")?.label).toBe("Account default");
+    expect(findModelEntry("gemini-pro-orchestrator")?.label).toBe("Orchestrator (Carbon)");
   });
 });
 

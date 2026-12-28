@@ -104,8 +104,10 @@ pub const CODEX_MODELS: [(&str, &str); 6] = [
 pub const CODEX_DEFAULT_MODEL: &str = "gpt-6-astra";
 
 /// Static on both sides (here and `modelCatalog.ts`); the reasons are noted there.
-pub const ANTIGRAVITY_MODELS: [(&str, &str); 5] = [
+pub const ANTIGRAVITY_MODELS: [(&str, &str); 7] = [
     ("antigravity-default", "Account default"),
+    ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+    ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
     ("gemini-4-neon", "Gemini Neon"),
     ("gemini-4-carbon", "Gemini Carbon"),
     ("gemini-helium", "Gemini Helium"),
