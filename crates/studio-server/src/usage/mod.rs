@@ -536,6 +536,95 @@ impl UsageTracker {
         Ok(n)
     }
 
+    /// Persist Antigravity (`agy`) per-turn usage events with `agy://{conv_id}`
+    /// provenance and idempotent `agy:{conv_id}:{step_index}` deduplication.
+    pub fn ingest_antigravity_events(
+        &self,
+        terminal_id: &str,
+        _jsonl_path: &str,
+        events: &[Value],
+        workdir: Option<&str>,
+    ) -> Result<usize, StoreError> {
+        struct AgyRow {
+            sid: String,
+            uuid: String,
+            ts: String,
+            model: String,
+            counts: [i64; 4],
+            cost: f64,
+            source: &'static str,
+        }
+        let mut rows = Vec::new();
+        for ev in events {
+            let Some(o) = ev.as_object() else { continue };
+            let s = |k: &str| o.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+            let (Some(sid), Some(uuid), Some(ts), Some(model)) =
+                (s("session_id"), s("uuid"), s("timestamp"), s("model"))
+            else {
+                continue;
+            };
+            if !uuid.starts_with(&format!("agy:{sid}:")) {
+                continue;
+            }
+            let mut counts = [0i64; 4];
+            let mut ok = true;
+            for (i, k) in ["input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens"].iter().enumerate() {
+                match o.get(*k) {
+                    Some(Value::Number(n)) if n.is_i64() || n.is_u64() => match n.as_i64() {
+                        Some(v) if v >= 0 => counts[i] = v,
+                        _ => ok = false,
+                    },
+                    _ => ok = false,
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let est = o.get("estimated_cost_usd").and_then(Value::as_f64).filter(|c| c.is_finite() && *c >= 0.0);
+            rows.push(AgyRow {
+                sid,
+                uuid,
+                ts,
+                model,
+                counts,
+                cost: est.unwrap_or(0.0),
+                source: if est.is_some() { PRICE_SOURCE_BACKFILL } else { PRICE_SOURCE_UNPRICED },
+            });
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut g = lock(&self.conn);
+        let tx = g.transaction()?;
+        let mut n = 0;
+        {
+            let mut st = tx.prepare(
+                "INSERT OR IGNORE INTO usage_events \
+                 (terminal_id,jsonl_path,message_uuid,ts,model,input_tokens,output_tokens,\
+                  cache_creation_tokens,cache_read_tokens,workdir,cost_usd,price_source) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            )?;
+            for r in &rows {
+                n += st.execute(params![
+                    terminal_id,
+                    format!("agy://{}", r.sid),
+                    r.uuid,
+                    r.ts,
+                    r.model,
+                    r.counts[0],
+                    r.counts[1],
+                    r.counts[2],
+                    r.counts[3],
+                    workdir,
+                    r.cost,
+                    r.source
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     /// One row recording a completed local-provider run. Best-effort: NEVER
     /// fails into the request path. Token counts are stored as observed
     /// (None when upstream reported none, never fabricated 0).

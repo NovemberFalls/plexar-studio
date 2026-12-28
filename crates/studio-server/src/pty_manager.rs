@@ -70,6 +70,7 @@ pub struct SessionMeta {
     pub live_model: Option<String>,
     pub claude_session_id: Option<String>,
     pub codex_session_id: Option<String>,
+    pub antigravity_session_id: Option<String>,
     pub cols: u16,
     pub rows: u16,
     pub effort: String,
@@ -705,6 +706,7 @@ impl PtyManager {
             m.model = plan.display_model.clone();
             m.claude_session_id = plan.claude_session_id.clone();
             m.codex_session_id = plan.codex_session_id.clone();
+            m.antigravity_session_id = (s.harness == "antigravity" && !req.resume_session_id.is_empty()).then(|| req.resume_session_id.clone());
             m.cols = cols;
             m.rows = rows;
             m.effort = req.effort.clone();
@@ -1173,7 +1175,8 @@ impl PtyManager {
             self.get_jsonl_path(s).and_then(|p| latest_custom_title(&p, 65536))
         } else {
             None
-        };
+        }
+        .or_else(|| lock(&s.tracker).cli_renamed.clone());
         if let Some(t) = &title {
             if t.eq_ignore_ascii_case("claude") || t.eq_ignore_ascii_case("codex") {
                 return None;

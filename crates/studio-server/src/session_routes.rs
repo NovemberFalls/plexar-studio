@@ -30,6 +30,8 @@ pub struct SessionApi {
     pub home: PathBuf,
     /// Codex rollout binding (usage + native transcript).
     pub codex: Arc<crate::codex_bind::CodexBinder>,
+    /// Antigravity conversation binding (usage + native transcript).
+    pub antigravity: Arc<crate::antigravity::AntigravityBinder>,
 }
 
 type St = Arc<SessionApi>;
@@ -103,6 +105,13 @@ async fn output(State(api): State<St>, UrlPath(id): UrlPath<String>, Query(q): Q
 
 async fn messages(State(api): State<St>, UrlPath(id): UrlPath<String>) -> Response {
     let Some(s) = api.mgr.get_terminal(&id) else { return not_found() };
+    if s.harness == "antigravity" {
+        let (m, agy, s2) = (api.mgr.clone(), api.antigravity.clone(), s.clone());
+        let body = blocking(move || agy.desktop_messages(&m, &s2))
+            .await
+            .unwrap_or_else(|| json!({"messages": [], "jsonl_path": null}));
+        return Json(body).into_response();
+    }
     let Some(path) = jsonl_of(&api, &s).await else {
         return Json(json!({"messages": [], "jsonl_path": null})).into_response();
     };
@@ -216,6 +225,12 @@ async fn usage(State(api): State<St>, UrlPath(id): UrlPath<String>) -> Response 
         let body = blocking(move || codex.refresh(&mgr, &s, tracker.as_deref())).await.unwrap_or_else(codex_usage_unavailable);
         return Json(body).into_response();
     }
+    let agy_info = if s.harness == "antigravity" {
+        let (mgr, agy, tracker, s2) = (api.mgr.clone(), api.antigravity.clone(), api.tracker.clone(), s.clone());
+        blocking(move || agy.refresh(&mgr, &s2, tracker.as_deref())).await
+    } else {
+        None
+    };
     let Some(tracker) = api.tracker.clone() else {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"reachable": false}))).into_response();
     };
@@ -224,6 +239,13 @@ async fn usage(State(api): State<St>, UrlPath(id): UrlPath<String>) -> Response 
     let mut summary = blocking(move || tracker.session_summary(&id2)).await.unwrap_or(Value::Null);
     if let Value::Object(m) = &mut summary {
         m.insert("effort".into(), if effort.is_empty() { Value::Null } else { json!(effort) });
+        if let Some(Value::Object(info)) = agy_info {
+            for k in ["context_percent", "context_tokens", "context_window", "live_model", "conversation_id"] {
+                if let Some(v) = info.get(k) {
+                    m.insert(k.into(), v.clone());
+                }
+            }
+        }
     }
     Json(summary).into_response()
 }

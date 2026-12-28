@@ -20,6 +20,9 @@ static EFFORT_RE: LazyLock<Regex> =
 static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?m)^[ \t●⎿✓✔ℹ>]*Set model to ([A-Za-z0-9][A-Za-z0-9 ._()/\[\]-]{0,63}?)[ \t]*\r?$"#).unwrap()
 });
+static RENAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^[ \t●⎿✓✔ℹ>]*(?:Conversation|Session) renamed to:[ \t]*([^\r\n]+?)[ \t]*\r?$").unwrap()
+});
 static CONTEXT_PCT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)context\D{0,30}?(\d{1,3})\s*%").unwrap());
 static OSC_TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)").unwrap());
 static TITLE_LEADING_DECORATION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[^A-Za-z0-9_(\\[\"']*\\s*").unwrap());
@@ -78,6 +81,7 @@ pub struct SessionStateTracker {
     pub derived_context_percent: Option<i64>,
     pub effort: Option<String>,
     pub live_model: Option<String>,
+    pub cli_renamed: Option<String>,
     pub osc_title: Option<String>,
     /// Claude Code's own record for this process (~/.claude/sessions/<pid>.json).
     /// Its "idle" overrides a stale on-screen "busy" (a partial redraw can leave
@@ -110,6 +114,7 @@ impl SessionStateTracker {
             derived_context_percent: None,
             effort: None,
             live_model: None,
+            cli_renamed: None,
             osc_title: None,
             claude_status_file: None,
             esc_cancels_turn: false,
@@ -187,6 +192,11 @@ impl SessionStateTracker {
         }
         if let Some(m) = MODEL_RE.captures(&clean) {
             self.live_model = Some(m[1].trim().to_string());
+        }
+        for m in RENAME_RE.captures_iter(&clean) {
+            if let Some(t) = normalize_cli_title(Some(&m[1])) {
+                self.cli_renamed = Some(t);
+            }
         }
     }
 
@@ -455,5 +465,14 @@ mod tests {
         assert_eq!(t.live_model, None);
         t.feed("  ⎿  Set model to Claude Sonnet 5.5 (1M context)\r\n");
         assert_eq!(t.live_model.as_deref(), Some("Claude Sonnet 5.5 (1M context)"));
+    }
+
+    #[test]
+    fn captures_cli_rename_lines() {
+        let mut t = SessionStateTracker::new();
+        t.feed("  ⎿  Conversation renamed to: p.mobile\r\n");
+        assert_eq!(t.cli_renamed.as_deref(), Some("p.mobile"));
+        t.feed("Session renamed to: studio-fix\r\n");
+        assert_eq!(t.cli_renamed.as_deref(), Some("studio-fix"));
     }
 }

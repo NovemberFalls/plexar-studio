@@ -50,6 +50,7 @@ pub mod window_watchdog;
 // (owned by their own card), surfaced only now that the modules are declared.
 #[allow(clippy::unnecessary_map_or)]
 pub mod anthropic_usage;
+pub mod antigravity;
 pub mod m3_support;
 pub mod pricing;
 pub mod spend;
@@ -78,6 +79,7 @@ pub struct BillingStores {
     pub pricing: Arc<pricing::PricingApi>,
     pub spend: Arc<spend::SpendGuard>,
     pub anthropic: Arc<anthropic_usage::AnthropicUsage>,
+    pub antigravity_usage: Arc<antigravity::AntigravityUsage>,
 }
 
 impl BillingStores {
@@ -98,7 +100,13 @@ impl BillingStores {
         });
         let pricing_api = Arc::new(pricing::PricingApi::new(store.clone()).with_key(key));
         let spend = Arc::new(spend::SpendGuard::new(tracker.clone(), store, Arc::new(move || settings.read())));
-        Ok(BillingStores { tracker, pricing: pricing_api, spend, anthropic: Arc::new(anthropic_usage::AnthropicUsage::new()) })
+        Ok(BillingStores {
+            tracker,
+            pricing: pricing_api,
+            spend,
+            anthropic: Arc::new(anthropic_usage::AnthropicUsage::new()),
+            antigravity_usage: Arc::new(antigravity::AntigravityUsage::default()),
+        })
     }
 }
 
@@ -130,6 +138,7 @@ pub struct Services {
     pub store: Arc<settings::SettingsStore>,
     pub providers: Arc<providers::Providers>,
     pub codex: Arc<codex_bind::CodexBinder>,
+    pub antigravity: Arc<antigravity::AntigravityBinder>,
     pub framework: Arc<framework::FrameworkApi>,
     pub harness: Arc<harness::HarnessApi>,
     pub dictation: Arc<dictation::DictationApi>,
@@ -225,6 +234,7 @@ impl Services {
             }));
         }
         let codex = Arc::new(codex_bind::CodexBinder::default());
+        let antigravity = Arc::new(antigravity::AntigravityBinder::default());
         let framework = Arc::new(framework::FrameworkApi::new(store.clone()));
         let harness = Arc::new(harness::HarnessApi::new(settings_keys::KeyResolver::new(store.clone()), data_dir.clone()));
         let dictation = {
@@ -268,7 +278,7 @@ impl Services {
             Arc::new(mailbox::MailboxApi::new(terminals.clone()).with_spend_hook(hook))
         };
 
-        let hooks = remote_hooks(&terminals, &uploads, &system, &cell, &codex, &framework);
+        let hooks = remote_hooks(&terminals, &uploads, &system, &cell, &codex, &antigravity, &framework);
         let remote = remote::Remote::new(core.clone(), terminals.clone(), &data_dir, hooks);
         {
             let r = remote.clone();
@@ -294,6 +304,7 @@ impl Services {
             store,
             providers,
             codex,
+            antigravity,
             framework,
             harness,
             dictation,
@@ -325,12 +336,26 @@ fn remote_hooks(
     system: &Arc<system_routes::SystemApi>,
     cell: &BillingCell,
     codex: &Arc<codex_bind::CodexBinder>,
+    antigravity: &Arc<antigravity::AntigravityBinder>,
     framework: &Arc<framework::FrameworkApi>,
 ) -> remote::Hooks {
     use serde_json::json;
     let mgr = terminals.clone();
     let messages_claude: remote::gateway::MessagesClaudeFn =
         Arc::new(move |s| mgr.get_jsonl_path(s).map(|p| transcripts::read_all_messages(&p)).unwrap_or_default());
+    let (mgr, agy) = (terminals.clone(), antigravity.clone());
+    let messages_antigravity: remote::gateway::MessagesAntigravityFn =
+        Arc::new(move |s, roots| agy.remote_messages(&mgr, s, roots));
+    let c = cell.clone();
+    let usage_limits: remote::gateway::UsageLimitsFn = Arc::new(move |force| {
+        let Some(m) = c.get() else { return json!({"available": false}) };
+        let antigravity_v = m.antigravity_usage.fetch_usage_blocking(force);
+        let anthropic_v = match tokio::runtime::Handle::try_current() {
+            Ok(h) => h.block_on(m.anthropic.fetch_usage(force)),
+            Err(_) => json!({"available": false, "limits": []}),
+        };
+        json!({"available": true, "anthropic": anthropic_v, "antigravity": antigravity_v})
+    });
     // Runs on the blocking pool (the gateway calls hooks through `blocking`).
     let (mgr, cx, c) = (terminals.clone(), codex.clone(), cell.clone());
     let transcript_codex: remote::gateway::TranscriptCodexFn = Arc::new(move |s, before, limit| {
@@ -399,6 +424,8 @@ fn remote_hooks(
     });
     remote::Hooks {
         messages_claude: Some(messages_claude),
+        messages_antigravity: Some(messages_antigravity),
+        usage_limits: Some(usage_limits),
         transcript_codex: Some(transcript_codex),
         upload_dir: Some(upload_dir),
         save_upload: Some(save_upload),
@@ -444,6 +471,7 @@ pub fn app(svc: &Services) -> Router {
             tracker: tracker.clone(),
             home: svc.home.clone(),
             codex: svc.codex.clone(),
+            antigravity: svc.antigravity.clone(),
         })),
         system_routes::router(svc.system.clone()),
         agents::router(svc.agents.clone()),
@@ -488,6 +516,7 @@ pub fn app(svc: &Services) -> Router {
         sub_routers.push(pricing::router::<()>(m3.pricing.clone()).layer(guard()));
         sub_routers.push(spend::router::<()>(m3.spend.clone()).layer(guard()));
         sub_routers.push(anthropic_usage::router::<()>(m3.anthropic.clone()).layer(guard()));
+        sub_routers.push(antigravity::router::<()>(m3.antigravity_usage.clone()).layer(guard()));
     }
     let mut app = Router::new();
     for r in sub_routers {

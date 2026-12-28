@@ -139,7 +139,9 @@ const UPLOAD_BODY_LIMIT: usize = 1024 * 1024 * 1024;
 
 type H0<T> = Option<Arc<dyn Fn() -> T + Send + Sync>>;
 pub type MessagesClaudeFn = Arc<dyn Fn(&TerminalSession) -> Vec<Value> + Send + Sync>;
+pub type MessagesAntigravityFn = Arc<dyn Fn(&TerminalSession, &[String]) -> Vec<Value> + Send + Sync>;
 pub type TranscriptCodexFn = Arc<dyn Fn(&TerminalSession, Option<i64>, usize) -> Value + Send + Sync>;
+pub type UsageLimitsFn = Arc<dyn Fn(bool) -> Value + Send + Sync>;
 pub type SaveUploadFn = Arc<dyn Fn(&str, &[u8]) -> Result<String, String> + Send + Sync>;
 pub type SubagentReportFn = Arc<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
 pub type LatestPreviewFn = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
@@ -153,6 +155,10 @@ pub type SpawnSessionFn = Arc<dyn Fn(LaunchRequest) -> BoxFuture<'static, Result
 pub struct Hooks {
     /// `jsonl_watcher.read_all_messages` for a Claude session.
     pub messages_claude: Option<MessagesClaudeFn>,
+    /// Native transcript messages for an Antigravity session.
+    pub messages_antigravity: Option<MessagesAntigravityFn>,
+    /// Combined subscription limits (`{anthropic, antigravity}`) for `/remote/v1/limits`.
+    pub usage_limits: Option<UsageLimitsFn>,
     /// `codex_transcript.transcript_page(rollout, before, limit)` as the desktop route returns it.
     pub transcript_codex: Option<TranscriptCodexFn>,
     pub upload_dir: H0<PathBuf>,
@@ -584,6 +590,7 @@ pub fn phone_router(gw: Arc<RemoteGateway>) -> Router {
         .route("/remote/v1/orch/runs", get(orch_runs))
         .route("/remote/v1/orch/events", get(orch_events))
         .route("/remote/v1/catalog", get(catalog))
+        .route("/remote/v1/limits", get(get_limits))
         .route("/remote/v1/sessions/{terminal_id}/messages", get(list_messages))
         .route("/remote/v1/sessions/{terminal_id}/upload", post(upload_to_session).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)))
         .route("/remote/v1/files", get(get_file))
@@ -1284,6 +1291,18 @@ async fn catalog(State(gw): Gw, headers: HeaderMap) -> Response {
     .into_response()
 }
 
+async fn get_limits(State(gw): Gw, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let _d = authed!(gw, headers);
+    let force = matches!(q.get("refresh").map(|s| s.to_lowercase()).as_deref(), Some("true" | "1" | "yes" | "on"));
+    let Some(hook) = gw.hooks.usage_limits.clone() else {
+        return Json(json!({"available": false})).into_response();
+    };
+    match blocking(move || hook(force)).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => r,
+    }
+}
+
 async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): UrlPath<String>, Query(q): Query<HashMap<String, String>>) -> Response {
     let _d = authed!(gw, headers);
     let limit_raw = match q.get("limit") {
@@ -1318,9 +1337,27 @@ async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
             Err(r) => return r,
         }
     } else if harness == "antigravity" {
-        // No transcript reader: never fall into another session's Codex rollout.
-        page = Vec::new();
-        complete = true;
+        if let Some(read) = gw.hooks.messages_antigravity.clone() {
+            let (g, s2) = (gw.clone(), session.clone());
+            let res = blocking(move || {
+                let roots = g.serve_roots(Some(&s2));
+                let mapped = read(&s2, &roots);
+                messages::page_by_id(&mapped, after.as_deref(), before.as_deref(), limit)
+            })
+            .await;
+            match res {
+                Ok((p, c, r)) => {
+                    page = p;
+                    complete = c;
+                    cursor_reset = r;
+                }
+                Err(r) => return r,
+            }
+        } else {
+            // No transcript reader: never fall into another session's Codex rollout.
+            page = Vec::new();
+            complete = true;
+        }
     } else {
         let Some(f) = gw.hooks.transcript_codex.clone() else { return error(503, "messages are not available") };
         // Codex ids are rollout byte offsets: its own `before` paging is used directly.

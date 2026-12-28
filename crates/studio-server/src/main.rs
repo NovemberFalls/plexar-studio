@@ -74,7 +74,7 @@ fn open_m3(data_dir: &std::path::Path) -> Option<M3> {
 fn start_m3_loops(svc: &Services, background: &mut Vec<tokio::task::JoinHandle<()>>) {
     if let Some(m) = svc.m3.get() {
         background.push(tokio::spawn(studio_server::pricing::refresh_loop(m.pricing.clone())));
-        background.push(usage_ingest_loop(svc.terminals.clone(), m.tracker.clone(), svc.codex.clone()));
+        background.push(usage_ingest_loop(svc.terminals.clone(), m.tracker.clone(), svc.codex.clone(), svc.antigravity.clone()));
     }
 }
 
@@ -240,20 +240,27 @@ fn usage_ingest_loop(
     mgr: Arc<PtyManager>,
     tracker: Arc<studio_server::usage::UsageTracker>,
     codex: Arc<studio_server::codex_bind::CodexBinder>,
+    antigravity: Arc<studio_server::antigravity::AntigravityBinder>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let (m, t, cx) = (mgr.clone(), tracker.clone(), codex.clone());
+            let (m, t, cx, agy) = (mgr.clone(), tracker.clone(), codex.clone(), antigravity.clone());
             let res = tokio::task::spawn_blocking(move || {
                 let all = m.all();
-                cx.prune(&all.iter().map(|s| s.id.clone()).collect());
+                let live_ids = all.iter().map(|s| s.id.clone()).collect();
+                cx.prune(&live_ids);
+                agy.prune(&live_ids);
                 for s in all {
                     if !s.is_alive() {
                         continue;
                     }
                     if s.harness == "codex" {
                         cx.refresh(&m, &s, Some(&t));
+                        continue;
+                    }
+                    if s.harness == "antigravity" {
+                        agy.refresh(&m, &s, Some(&t));
                         continue;
                     }
                     if s.harness != "claude-code" {
