@@ -282,7 +282,7 @@ impl Services {
             Arc::new(mailbox::MailboxApi::new(terminals.clone()).with_spend_hook(hook))
         };
 
-        let hooks = remote_hooks(&terminals, &uploads, &system, &cell, &codex, &antigravity, &framework);
+        let hooks = remote_hooks(&terminals, &uploads, &system, &cell, &codex, &antigravity, &framework, &harness, &agents);
         let remote = remote::Remote::new(core.clone(), terminals.clone(), &data_dir, hooks);
         {
             let r = remote.clone();
@@ -334,6 +334,7 @@ impl Services {
 }
 
 /// Every Studio Remote hook, from the producers this app has.
+#[allow(clippy::too_many_arguments)]
 fn remote_hooks(
     terminals: &Arc<pty_manager::PtyManager>,
     uploads: &Arc<uploads::Uploads>,
@@ -342,6 +343,8 @@ fn remote_hooks(
     codex: &Arc<codex_bind::CodexBinder>,
     antigravity: &Arc<antigravity::AntigravityBinder>,
     framework: &Arc<framework::FrameworkApi>,
+    harness: &Arc<harness::HarnessApi>,
+    agents: &Arc<agents::AgentApi>,
 ) -> remote::Hooks {
     use serde_json::json;
     let mgr = terminals.clone();
@@ -426,6 +429,182 @@ fn remote_hooks(
             })
         })
     });
+    let h_api = harness.clone();
+    let harness_models = Arc::new(move || h_api.list_models());
+    let ag_list = agents.clone();
+    let list_approvals = Arc::new(move || ag_list.pending_approvals());
+    let ag_ans = agents.clone();
+    let answer_approval: remote::gateway::AnswerApprovalFn = Arc::new(move |id, approve| {
+        let ag = ag_ans.clone();
+        Box::pin(async move { ag.decide_approval(&id, approve).await })
+    });
+    let (mgr_e, c_e, cx_e, agy_e) = (terminals.clone(), cell.clone(), codex.clone(), antigravity.clone());
+    let session_enrich: remote::gateway::SessionEnrichFn = Arc::new(move |s| {
+        use remote::gateway::SessionEnrichment;
+        use serde_json::Value;
+        let tracker = c_e.get().map(|m| m.tracker.clone());
+        let mut out = SessionEnrichment { usage: Value::Null, live_model: Value::Null, preview: None, updated_at: None };
+        let clip_preview = |role: &str, text: &str, ts: Value| -> Option<Value> {
+            let collapsed = preview::strip_markdown(text).split_whitespace().collect::<Vec<_>>().join(" ");
+            if collapsed.is_empty() {
+                return None;
+            }
+            let clipped = if collapsed.chars().count() > preview::MAX_PREVIEW_TEXT_LEN {
+                let cut: String = collapsed.chars().take(preview::MAX_PREVIEW_TEXT_LEN).collect();
+                format!("{}…", cut.trim_end())
+            } else {
+                collapsed
+            };
+            Some(json!({"role": role, "text": clipped, "timestamp": ts}))
+        };
+        let model_window = |model: &str| -> Option<i64> {
+            let ml = model.to_lowercase();
+            if ml.contains("[1m]") || ml.contains("1m") {
+                Some(1_000_000)
+            } else if ml.starts_with("claude-") || matches!(ml.as_str(), "opus" | "sonnet" | "haiku") {
+                Some(200_000)
+            } else {
+                None
+            }
+        };
+        match s.harness.as_str() {
+            "claude-code" => {
+                let (tr_ctx, tr_model) = {
+                    let t = s.tracker.lock().unwrap_or_else(|p| p.into_inner());
+                    (t.context_percent(), t.live_model.clone())
+                };
+                let meta_model = s.meta.lock().unwrap_or_else(|p| p.into_inner()).live_model.clone();
+                if let Some(tr) = tracker.as_deref() {
+                    let summary = tr.session_summary(&s.id);
+                    let latest = tr.latest_turn(&s.id);
+                    let total = summary.get("total_tokens").and_then(Value::as_i64).unwrap_or(0);
+                    let input_tokens = (total > 0).then(|| {
+                        summary.get("input_tokens").and_then(Value::as_i64).unwrap_or(0)
+                            + summary.get("cache_creation_tokens").and_then(Value::as_i64).unwrap_or(0)
+                            + summary.get("cache_read_tokens").and_then(Value::as_i64).unwrap_or(0)
+                    });
+                    let output_tokens = (total > 0).then(|| summary.get("output_tokens").and_then(Value::as_i64).unwrap_or(0));
+                    let cost_usd = (total > 0).then(|| summary.get("est_cost_usd").cloned()).flatten();
+                    let latest_model = latest.as_ref().and_then(|l| l.get("model").and_then(Value::as_str)).filter(|m| !m.is_empty()).map(str::to_string);
+                    let context_used = latest.as_ref().map(|l| {
+                        l.get("input_tokens").and_then(Value::as_i64).unwrap_or(0)
+                            + l.get("cache_read_tokens").and_then(Value::as_i64).unwrap_or(0)
+                    });
+                    let launch_model = s.meta.lock().unwrap_or_else(|p| p.into_inner()).model.clone();
+                    let eff_model = tr_model.as_deref().or(meta_model.as_deref()).or(latest_model.as_deref()).unwrap_or(&launch_model);
+                    let context_window = context_used.and_then(|_| model_window(eff_model));
+                    let context_pct = tr_ctx.or_else(|| match (context_used, context_window) {
+                        (Some(u), Some(w)) if w > 0 => Some(((u as f64 / w as f64) * 100.0).round().clamp(0.0, 100.0) as i64),
+                        _ => None,
+                    });
+                    if let Some(m) = tr_model.or(meta_model).or(latest_model).filter(|m| !m.is_empty()) {
+                        out.live_model = json!(m);
+                    }
+                    if total > 0 || context_pct.is_some() || context_used.is_some() {
+                        out.usage = json!({
+                            "context_used": context_used,
+                            "context_window": context_window,
+                            "context_pct": context_pct,
+                            "input_tokens": input_tokens,
+                            "output_tokens": output_tokens,
+                            "cost_usd": cost_usd,
+                        });
+                    }
+                } else if tr_ctx.is_some() {
+                    out.usage = json!({
+                        "context_used": null,
+                        "context_window": null,
+                        "context_pct": tr_ctx,
+                        "input_tokens": null,
+                        "output_tokens": null,
+                        "cost_usd": null,
+                    });
+                    if let Some(m) = tr_model.or(meta_model).filter(|m| !m.is_empty()) {
+                        out.live_model = json!(m);
+                    }
+                }
+            }
+            "codex" => {
+                let data = cx_e.refresh(&mgr_e, s, tracker.as_deref());
+                if data.get("usage_available").and_then(Value::as_bool) == Some(true) {
+                    let ctx_used = data.get("context_tokens").and_then(Value::as_i64);
+                    let ctx_win = data.get("context_window").and_then(Value::as_i64);
+                    let ctx_pct = match (ctx_used, ctx_win) {
+                        (Some(u), Some(w)) if w > 0 => Some(((u as f64 / w as f64) * 100.0).round().clamp(0.0, 100.0) as i64),
+                        _ => None,
+                    };
+                    let input_tokens = data.get("input_tokens").and_then(Value::as_i64).or_else(|| data.get("total_tokens").and_then(Value::as_i64));
+                    let output_tokens = data.get("output_tokens").and_then(Value::as_i64);
+                    let cost_usd = data.get("est_cost_usd").cloned().unwrap_or(Value::Null);
+                    out.usage = json!({
+                        "context_used": ctx_used,
+                        "context_window": ctx_win,
+                        "context_pct": ctx_pct,
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "cost_usd": cost_usd,
+                    });
+                }
+                if let Some(m) = data.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+                    out.live_model = json!(m);
+                }
+                let page = cx_e.transcript(&mgr_e, s, tracker.as_deref(), None, 5, "messages");
+                if let Some(rows) = page.get("messages").and_then(Value::as_array) {
+                    if let Some(last) = rows.iter().rev().find(|r| matches!(r.get("role").and_then(Value::as_str), Some("user" | "assistant")) && r.get("text").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty())) {
+                        let role = last.get("role").and_then(Value::as_str).unwrap_or("assistant");
+                        let text = last.get("text").and_then(Value::as_str).unwrap_or("");
+                        let ts = last.get("timestamp").cloned().unwrap_or(Value::Null);
+                        out.updated_at = ts.as_str().filter(|t| !t.is_empty()).map(str::to_string);
+                        out.preview = clip_preview(role, text, ts);
+                    }
+                }
+            }
+            "antigravity" => {
+                let info = agy_e.refresh(&mgr_e, s, tracker.as_deref());
+                let (pv, up) = agy_e.preview_and_updated_at(&mgr_e, s);
+                out.preview = pv;
+                out.updated_at = up;
+                if let Some(m) = info.get("live_model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+                    out.live_model = json!(m);
+                }
+                let ctx_used = info.get("context_tokens").and_then(Value::as_i64);
+                let ctx_win = info.get("context_window").and_then(Value::as_i64);
+                let ctx_pct = info.get("context_percent").and_then(Value::as_i64);
+                let (inp, out_t, cost) = if let Some(tr) = tracker.as_deref() {
+                    let sum = tr.session_summary(&s.id);
+                    let total = sum.get("total_tokens").and_then(Value::as_i64).unwrap_or(0);
+                    if total > 0 {
+                        (
+                            Some(sum.get("input_tokens").and_then(Value::as_i64).unwrap_or(0) + sum.get("cache_read_tokens").and_then(Value::as_i64).unwrap_or(0)),
+                            Some(sum.get("output_tokens").and_then(Value::as_i64).unwrap_or(0)),
+                            sum.get("est_cost_usd").cloned().unwrap_or(Value::Null),
+                        )
+                    } else {
+                        (None, None, Value::Null)
+                    }
+                } else {
+                    let t = s.tracker.lock().unwrap_or_else(|p| p.into_inner());
+                    if t.total_tokens > 0 {
+                        (Some(t.total_tokens as i64), None, json!(t.total_cost))
+                    } else {
+                        (None, None, Value::Null)
+                    }
+                };
+                if ctx_pct.is_some() || ctx_used.is_some() || inp.is_some() {
+                    out.usage = json!({
+                        "context_used": ctx_used,
+                        "context_window": ctx_win,
+                        "context_pct": ctx_pct,
+                        "input_tokens": inp,
+                        "output_tokens": out_t,
+                        "cost_usd": cost,
+                    });
+                }
+            }
+            _ => {}
+        }
+        out
+    });
     remote::Hooks {
         messages_claude: Some(messages_claude),
         messages_antigravity: Some(messages_antigravity),
@@ -434,9 +613,13 @@ fn remote_hooks(
         upload_dir: Some(upload_dir),
         save_upload: Some(save_upload),
         anthropic_models: Some(anthropic_models),
+        harness_models: Some(harness_models),
         recent_workdirs: Some(recent_workdirs),
         subagents: Some(subagents_fn),
         subagent_report: Some(subagent_report),
+        list_approvals: Some(list_approvals),
+        answer_approval: Some(answer_approval),
+        session_enrich: Some(session_enrich),
         orch_runs: Some(orch_runs),
         orch_events: Some(orch_events),
         latest_preview: Some(latest_preview),

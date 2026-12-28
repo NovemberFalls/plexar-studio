@@ -817,6 +817,71 @@ impl AntigravityBinder {
         read_messages(&transcript_path_for(&self.root, &cid), roots)
     }
 
+    /// Tail-read the latest DONE user/model text preview and transcript mtime for Remote v1.
+    pub fn preview_and_updated_at(&self, mgr: &PtyManager, s: &TerminalSession) -> (Option<Value>, Option<String>) {
+        let cid = {
+            let st = self.state(&s.id);
+            let mut b = lock(&st);
+            self.ensure_bound(mgr, s, &mut b, Instant::now());
+            b.conv_id.clone()
+        };
+        let Some(cid) = cid else { return (None, None) };
+        let path = transcript_path_for(&self.root, &cid);
+        let meta = match std::fs::metadata(&path) {
+            Ok(m) => m,
+            Err(_) => return (None, None),
+        };
+        let updated_at = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map(|d| crate::remote::util::iso_from_epoch(d.as_secs_f64()));
+        let len = meta.len();
+        let start = len.saturating_sub(crate::preview::DEFAULT_TAIL_BYTES);
+        let mut buf = Vec::new();
+        if let Ok(mut f) = std::fs::File::open(&path) {
+            if f.seek(SeekFrom::Start(start)).is_ok() {
+                let _ = f.read_to_end(&mut buf);
+            }
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let mut lines: Vec<&str> = text.lines().collect();
+        if start > 0 && !lines.is_empty() {
+            lines.remove(0);
+        }
+        let preview = lines.iter().rev().find_map(|line| {
+            let v = serde_json::from_str::<Value>(line.trim()).ok()?;
+            let o = v.as_object()?;
+            if o.get("status").and_then(Value::as_str) != Some("DONE") {
+                return None;
+            }
+            let (role, raw) = match (
+                o.get("source").and_then(Value::as_str).unwrap_or(""),
+                o.get("type").and_then(Value::as_str).unwrap_or(""),
+            ) {
+                ("USER_EXPLICIT", "USER_INPUT") => ("user", clean_user_prompt(o.get("content").and_then(Value::as_str).unwrap_or(""))),
+                ("MODEL", "PLANNER_RESPONSE") => ("assistant", o.get("content").and_then(Value::as_str).unwrap_or("").trim().to_string()),
+                _ => return None,
+            };
+            let collapsed = crate::preview::strip_markdown(&raw).split_whitespace().collect::<Vec<_>>().join(" ");
+            if collapsed.is_empty() {
+                return None;
+            }
+            let clipped = if collapsed.chars().count() > crate::preview::MAX_PREVIEW_TEXT_LEN {
+                let cut: String = collapsed.chars().take(crate::preview::MAX_PREVIEW_TEXT_LEN).collect();
+                format!("{}…", cut.trim_end())
+            } else {
+                collapsed
+            };
+            Some(json!({
+                "role": role,
+                "text": clipped,
+                "timestamp": o.get("created_at").cloned().unwrap_or(Value::Null),
+            }))
+        });
+        (preview, updated_at)
+    }
+
     pub fn desktop_messages(&self, mgr: &PtyManager, s: &TerminalSession) -> Value {
         let st = self.state(&s.id);
         let mut b = lock(&st);

@@ -249,48 +249,58 @@ pub(super) async fn list_approvals(State(api): State<Arc<AgentApi>>) -> Response
     json_resp(200, json!({"approvals": api.pending_approvals()}))
 }
 
+impl AgentApi {
+    /// Approve or deny a pending request. Shared by `/api/agent-approvals/{id}` and Remote v1.
+    pub async fn decide_approval(self: &Arc<Self>, approval_id: &str, approve: bool) -> Result<Value, (u16, Value)> {
+        let a = {
+            let mut t = lock(&self.approvals);
+            expire(&mut t);
+            match t.get(approval_id) {
+                Some(a) if a.status == "pending" => a.clone(),
+                _ => return Err((404, json!({"error": "no such pending request"}))),
+            }
+        };
+        if !approve {
+            self.set_status(&a.id, "denied", Some("the user declined".into()));
+            tracing::info!(target: LOG, "Approval {} ({}) denied", a.id, a.kind);
+            return Ok(approval_payload(self, &a.id));
+        }
+        let all = self.mgr.all();
+        let caller = all.iter().find(|s| s.id == a.caller_id).cloned();
+        let target = all.iter().find(|s| s.id == a.target_id).cloned();
+        let (Some(caller), Some(target)) = (caller, target) else {
+            self.set_status(&a.id, "failed", Some("session is gone".into()));
+            return Err((409, approval_payload(self, &a.id)));
+        };
+        if a.kind == "adopt" {
+            if let Some((_, why)) = self.adopt_refusal(&caller, &target) {
+                self.set_status(&a.id, "failed", Some(why));
+                return Err((409, approval_payload(self, &a.id)));
+            }
+            let previous = self.parent_of(&target);
+            self.set_parent(&target.id, &caller.id);
+            self.set_status(&a.id, "done", Some(format!("adopted (previous parent: {})", previous.as_deref().unwrap_or("none"))));
+            tracing::info!(target: LOG, "Session {} adopted {} (previous parent {:?})", caller.id, target.id, previous);
+        } else {
+            self.set_status(&a.id, "approved", None);
+            tokio::spawn(self.clone().run_self_refresh(a.id.clone()));
+        }
+        Ok(approval_payload(self, &a.id))
+    }
+}
+
 pub(super) async fn answer_approval(State(api): State<Arc<AgentApi>>, UrlPath(approval_id): UrlPath<String>, body: Bytes) -> Response {
     let approve = match json_body(&body).get("approve") {
         Some(Value::Bool(b)) => *b,
         _ => return err(400, "approve must be true or false"),
     };
-    let a = {
-        let mut t = lock(&api.approvals);
-        expire(&mut t);
-        match t.get(&approval_id) {
-            Some(a) if a.status == "pending" => a.clone(),
-            _ => return err(404, "no such pending request"),
-        }
-    };
-    if !approve {
-        api.set_status(&a.id, "denied", Some("the user declined".into()));
-        tracing::info!(target: LOG, "Approval {} ({}) denied", a.id, a.kind);
-        return approval_json(&api, &a.id, 200);
+    match api.decide_approval(&approval_id, approve).await {
+        Ok(payload) => json_resp(200, payload),
+        Err((status, payload)) => json_resp(status, payload),
     }
-    let all = api.mgr.all();
-    let caller = all.iter().find(|s| s.id == a.caller_id).cloned();
-    let target = all.iter().find(|s| s.id == a.target_id).cloned();
-    let (Some(caller), Some(target)) = (caller, target) else {
-        api.set_status(&a.id, "failed", Some("session is gone".into()));
-        return approval_json(&api, &a.id, 409);
-    };
-    if a.kind == "adopt" {
-        if let Some((_, why)) = api.adopt_refusal(&caller, &target) {
-            api.set_status(&a.id, "failed", Some(why));
-            return approval_json(&api, &a.id, 409);
-        }
-        let previous = api.parent_of(&target);
-        api.set_parent(&target.id, &caller.id);
-        api.set_status(&a.id, "done", Some(format!("adopted (previous parent: {})", previous.as_deref().unwrap_or("none"))));
-        tracing::info!(target: LOG, "Session {} adopted {} (previous parent {:?})", caller.id, target.id, previous);
-    } else {
-        api.set_status(&a.id, "approved", None);
-        tokio::spawn(api.clone().run_self_refresh(a.id.clone()));
-    }
-    approval_json(&api, &a.id, 200)
 }
 
-fn approval_json(api: &AgentApi, id: &str, status: u16) -> Response {
+fn approval_payload(api: &AgentApi, id: &str) -> Value {
     let a = lock(&api.approvals).get(id).cloned();
-    json_resp(status, json!({"approval": a.map(|a| a.public()).unwrap_or(Value::Null)}))
+    json!({"approval": a.map(|a| a.public()).unwrap_or(Value::Null)})
 }

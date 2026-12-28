@@ -44,7 +44,7 @@ use super::devices::{Device, DeviceStore, RedeemError};
 use super::lan::{lan_settings, LanListener};
 use super::messages::{self, FILES_MAX_BYTES, MAX_UPLOAD_FILES, MESSAGE_LIMIT_DEFAULT, SERVABLE_IMAGE_EXTENSIONS};
 use super::util::{detail, error, iso_from_epoch, lock, machine_name, write_json_atomic};
-use crate::injection::paste_and_submit;
+use crate::injection::{paste_and_submit, wait_for_idle_simple};
 use crate::launch::LaunchRequest;
 use crate::pty_manager::{CreateError, PtyManager, TerminalSession};
 use crate::routes::AppState;
@@ -53,9 +53,9 @@ use crate::terminal_history::{coalesce_chunks, REPLAY_FRAME_BYTES};
 const LOG: &str = "studio.remote";
 pub const PROTOCOL_VERSION: u64 = 1;
 
-/// The only session fields a phone is given. No jsonl_path, no cost, no tokens.
-pub const SESSION_FIELDS: [&str; 17] = [
-    "id", "name", "harness", "model", "working_dir", "alive", "activity_state", "created_at", "updated_at", "preview", "branch", "effort", "parent_id", "origin", "pending",
+/// The only session fields a phone is given. No jsonl_path, no session ids, no spawn_token.
+pub const SESSION_FIELDS: [&str; 19] = [
+    "id", "name", "harness", "model", "live_model", "working_dir", "alive", "activity_state", "created_at", "updated_at", "preview", "branch", "effort", "usage", "parent_id", "origin", "pending",
     "machine", "ended",
 ];
 
@@ -126,7 +126,9 @@ const ORCH_EVENTS_MAX: usize = 50;
 const ORCH_TEXT_MAX: usize = 160;
 
 /// What Studio offers a paired phone once remote access is on.
-pub const HANDSHAKE_CAPABILITIES: [&str; 6] = ["sessions", "terminal", "chat", "spawn", "upload", "files"];
+pub const HANDSHAKE_CAPABILITIES: [&str; 12] = [
+    "sessions", "terminal", "chat", "spawn", "upload", "files", "limits", "subagents", "answer", "approvals", "rename", "commands",
+];
 /// The product name the handshake answers with (matches `routes.rs`).
 pub const HANDSHAKE_NAME: &str = "Plexar Studio Rust";
 
@@ -145,6 +147,17 @@ pub type UsageLimitsFn = Arc<dyn Fn(bool) -> Value + Send + Sync>;
 pub type SaveUploadFn = Arc<dyn Fn(&str, &[u8]) -> Result<String, String> + Send + Sync>;
 pub type SubagentReportFn = Arc<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
 pub type LatestPreviewFn = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
+/// Per-session enrichment supplied by Studio's usage trackers and native binders.
+#[derive(Clone, Debug, Default)]
+pub struct SessionEnrichment {
+    pub usage: Value,
+    pub live_model: Value,
+    pub preview: Option<Value>,
+    pub updated_at: Option<String>,
+}
+
+pub type SessionEnrichFn = Arc<dyn Fn(&TerminalSession) -> SessionEnrichment + Send + Sync>;
+pub type AnswerApprovalFn = Arc<dyn Fn(String, bool) -> BoxFuture<'static, Result<Value, (u16, Value)>> + Send + Sync>;
 /// The app's one shared spawn path (`server._create_terminal_from_body`):
 /// `Err((status, body))` is an already-shaped refusal.
 pub type SpawnSessionFn = Arc<dyn Fn(LaunchRequest) -> BoxFuture<'static, Result<Arc<TerminalSession>, (u16, Value)>> + Send + Sync>;
@@ -166,11 +179,19 @@ pub struct Hooks {
     pub save_upload: Option<SaveUploadFn>,
     /// The desktop's `GET /api/models` body.
     pub anthropic_models: H0<Value>,
+    /// Cached Plexar Harness models (`HarnessApi::list_models`, never probes).
+    pub harness_models: H0<Value>,
     /// `usage_tracker.recent_workdirs(limit)`: `[{path, last_used}]`.
     pub recent_workdirs: Option<Arc<dyn Fn(usize) -> Vec<Value> + Send + Sync>>,
     pub subagents: H0<Value>,
     /// `Some(report)` for a known session+agent, else None.
     pub subagent_report: Option<SubagentReportFn>,
+    /// Pending agent approvals (`adopt` / `self_refresh`).
+    pub list_approvals: H0<Vec<Value>>,
+    /// Answer a pending agent approval.
+    pub answer_approval: Option<AnswerApprovalFn>,
+    /// Per-session live usage/model/preview/updated_at enrichment.
+    pub session_enrich: Option<SessionEnrichFn>,
     /// `framework_client.fetch_orch_runs(...)` envelope (`up`, `reason`, `runs`).
     pub orch_runs: H0<Value>,
     pub orch_events: Option<Arc<dyn Fn(Option<i64>) -> Value + Send + Sync>>,
@@ -389,21 +410,41 @@ impl RemoteGateway {
         entry.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()).map(|e| json!(e)).unwrap_or(Value::Null)
     }
 
-    /// The 14-field phone view of a desktop record. BLOCKING.
+    /// The 19-field phone view of a desktop record. BLOCKING.
     pub fn session_view(&self, entry: &Value) -> Value {
-        // The pane's LIVE conversation (follows /resume, restart, fork); else the stored path.
-        let live = entry
+        let session = entry
             .get("id")
             .and_then(Value::as_str)
-            .and_then(|id| self.terminals.get_terminal(id))
-            .and_then(|t| self.terminals.get_jsonl_path(&t))
+            .and_then(|id| self.terminals.get_terminal(id));
+        // The pane's LIVE conversation (follows /resume, restart, fork); else the stored path.
+        let live = session
+            .as_ref()
+            .and_then(|t| self.terminals.get_jsonl_path(t))
             .map(|p| p.to_string_lossy().into_owned());
-        let preview = live
-            .as_deref()
-            .or_else(|| entry.get("jsonl_path").and_then(Value::as_str))
-            .filter(|p| !p.is_empty())
-            .and_then(|p| self.hooks.latest_preview.as_ref().and_then(|f| f(p)))
+        let enrich = session
+            .as_ref()
+            .and_then(|t| self.hooks.session_enrich.as_ref().map(|f| f(t)))
+            .unwrap_or_default();
+        let preview = enrich
+            .preview
+            .or_else(|| {
+                live.as_deref()
+                    .or_else(|| entry.get("jsonl_path").and_then(Value::as_str))
+                    .filter(|p| !p.is_empty())
+                    .and_then(|p| self.hooks.latest_preview.as_ref().and_then(|f| f(p)))
+            })
             .unwrap_or(Value::Null);
+        let updated_at = enrich
+            .updated_at
+            .map(Value::String)
+            .unwrap_or_else(|| Self::session_updated_at(entry, live.as_deref()));
+        let live_model = if !enrich.live_model.is_null() {
+            enrich.live_model
+        } else if let Some(m) = session.as_ref().and_then(|t| lock(&t.tracker).live_model.clone()).filter(|s| !s.is_empty()) {
+            json!(m)
+        } else {
+            entry.get("live_model").cloned().unwrap_or(Value::Null)
+        };
         let branch = entry
             .get("working_dir")
             .and_then(Value::as_str)
@@ -415,14 +456,16 @@ impl RemoteGateway {
         let mut out = Map::new();
         for key in SESSION_FIELDS {
             let v = match key {
-                "updated_at" => Self::session_updated_at(entry, live.as_deref()),
+                "live_model" => live_model.clone(),
+                "updated_at" => updated_at.clone(),
                 "preview" => preview.clone(),
                 "branch" => branch.clone(),
                 "effort" => self.session_effort(entry),
+                "usage" => enrich.usage.clone(),
                 "origin" => json!(origin),
-                "pending" => entry.get("id").and_then(Value::as_str).and_then(|id| self.terminals.get_terminal(id)).and_then(|t| t.pending()).unwrap_or(Value::Null),
+                "pending" => session.as_ref().and_then(|t| t.pending()).unwrap_or(Value::Null),
                 "machine" => json!(super::peers::local_machine_name()),
-                "ended" => entry.get("id").and_then(Value::as_str).and_then(|id| self.terminals.get_terminal(id)).map(|t| ended_reason(&t)).unwrap_or(Value::Null),
+                "ended" => session.as_ref().map(|t| ended_reason(t)).unwrap_or(Value::Null),
                 k => entry.get(k).cloned().unwrap_or(Value::Null),
             };
             out.insert(key.to_string(), v);
@@ -577,11 +620,14 @@ pub fn phone_router(gw: Arc<RemoteGateway>) -> Router {
         .route("/remote/v1/pair", post(pair))
         .route("/remote/v1/hello", get(hello))
         .route("/remote/v1/sessions", get(list_sessions).post(create_session))
-        .route("/remote/v1/sessions/{terminal_id}", delete(close_session))
+        .route("/remote/v1/sessions/{terminal_id}", delete(close_session).patch(rename_session))
+        .route("/remote/v1/sessions/{terminal_id}/command", post(send_command))
         .route("/remote/v1/sessions/{terminal_id}/input", post(send_input))
         .route("/remote/v1/sessions/{terminal_id}/read", get(read_session))
         .route("/remote/v1/sessions/{terminal_id}/interrupt", post(interrupt))
         .route("/remote/v1/sessions/{terminal_id}/answer", post(answer))
+        .route("/remote/v1/approvals", get(list_approvals))
+        .route("/remote/v1/approvals/{approval_id}", post(answer_approval))
         .route("/remote/v1/subagents", get(list_subagents))
         .route("/remote/v1/sessions/{terminal_id}/subagents/{agent_id}", get(subagent_report))
         .route("/remote/v1/sessions/{terminal_id}/resize", post(resize))
@@ -761,8 +807,22 @@ async fn create_session(State(gw): Gw, headers: HeaderMap, body: Bytes) -> Respo
     if let Some(v) = text("harness") {
         req.harness = v;
     }
-    if let Some(v) = text("model") {
-        req.model = v;
+    match text("model").filter(|m| !m.trim().is_empty()) {
+        Some(v) => req.model = v,
+        None => {
+            req.model = match req.harness.as_str() {
+                "codex" => CODEX_DEFAULT_MODEL.to_string(),
+                "antigravity" => "antigravity-default".to_string(),
+                "plexar-harness" | "shell" => String::new(),
+                _ => "sonnet".to_string(),
+            };
+        }
+    }
+    if let Some(v) = text("resume_session_id") {
+        req.resume_session_id = v;
+    }
+    if let Some(v) = b.get("continue").and_then(Value::as_bool) {
+        req.continue_last = v;
     }
     match b.get("permission_mode") {
         None | Some(Value::Null) => {}
@@ -771,7 +831,7 @@ async fn create_session(State(gw): Gw, headers: HeaderMap, body: Bytes) -> Respo
     }
     match b.get("effort") {
         None | Some(Value::Null) => {}
-        Some(Value::String(e)) if EFFORTS.contains(&e.as_str()) => req.effort = e.clone(),
+        Some(Value::String(e)) if EFFORTS.contains(&e.as_str()) || (req.harness == "plexar-harness" && e == "off") => req.effort = e.clone(),
         Some(_) => return error(400, "unknown effort"),
     }
     match b.get("bypass") {
@@ -863,6 +923,100 @@ async fn close_session(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
     match blocking(move || t.kill_terminal(&terminal_id)).await {
         Ok(closed) => Json(json!({"closed": closed})).into_response(),
         Err(r) => r,
+    }
+}
+
+async fn rename_session(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): UrlPath<String>, body: Bytes) -> Response {
+    let _d = authed!(gw, headers);
+    let b = read_json(&body);
+    let name = match b.get("name").and_then(Value::as_str).map(str::trim) {
+        Some(s) if !s.is_empty() => s.to_string(),
+        _ => return error(400, "name is required"),
+    };
+    if name.chars().count() > 100 {
+        return error(400, "name must be 100 characters or fewer");
+    }
+    let sync = b.get("sync_cli").or_else(|| b.get("sync_claude")).map(truthy).unwrap_or(true);
+    let Some(session) = gw.terminals.rename_terminal(&terminal_id, &name) else {
+        return error(404, "unknown session");
+    };
+    let mut synced = false;
+    if sync
+        && session.is_alive()
+        && matches!(session.harness.as_str(), "claude-code" | "antigravity")
+        && wait_for_idle_simple(&gw.terminals, &terminal_id, Duration::from_secs(3)).await
+    {
+        synced = paste_and_submit(&gw.terminals, &terminal_id, &format!("/rename {name}")).await;
+    }
+    let g = gw.clone();
+    let tid = terminal_id.clone();
+    match blocking(move || {
+        let mut rec = g.terminals.session_to_dict(&session);
+        if g.is_remote_origin(&tid) {
+            rec["origin"] = json!("remote");
+        }
+        g.session_view(&rec)
+    })
+    .await
+    {
+        Ok(view) => Json(json!({"ok": true, "synced": synced, "session": view})).into_response(),
+        Err(r) => r,
+    }
+}
+
+const REMOTE_COMMAND_PREFIXES: [&str; 6] = ["/compact", "/clear", "/rename", "/model", "/fast", "/effort"];
+
+async fn send_command(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): UrlPath<String>, body: Bytes) -> Response {
+    let _d = authed!(gw, headers);
+    let b = read_json(&body);
+    let command = match b.get("command").and_then(Value::as_str) {
+        Some(s) if s.starts_with('/') => s.to_string(),
+        _ => return error(400, "command must start with '/'"),
+    };
+    if command.contains('\n') || command.contains('\r') {
+        return error(400, "command must be a single line");
+    }
+    if command.chars().count() > 500 {
+        return error(400, "command must be 500 characters or fewer");
+    }
+    if !REMOTE_COMMAND_PREFIXES.iter().any(|p| command.starts_with(p)) {
+        return error(400, &format!("command must start with one of: {}", REMOTE_COMMAND_PREFIXES.join(", ")));
+    }
+    match gw.terminals.get_terminal(&terminal_id) {
+        Some(s) if s.is_alive() => {}
+        _ => return error(404, "unknown session"),
+    }
+    if !wait_for_idle_simple(&gw.terminals, &terminal_id, Duration::from_secs(5)).await {
+        return error(409, "session is busy");
+    }
+    if !paste_and_submit(&gw.terminals, &terminal_id, &command).await {
+        return error(500, "failed to send command");
+    }
+    Json(json!({"ok": true})).into_response()
+}
+
+async fn list_approvals(State(gw): Gw, headers: HeaderMap) -> Response {
+    let _d = authed!(gw, headers);
+    let Some(f) = gw.hooks.list_approvals.clone() else {
+        return Json(json!({"approvals": []})).into_response();
+    };
+    match blocking(move || f()).await {
+        Ok(approvals) => Json(json!({"approvals": approvals})).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn answer_approval(State(gw): Gw, headers: HeaderMap, UrlPath(approval_id): UrlPath<String>, body: Bytes) -> Response {
+    let _d = authed!(gw, headers);
+    let Some(approve) = read_json(&body).get("approve").and_then(Value::as_bool) else {
+        return error(400, "approve must be true or false");
+    };
+    let Some(f) = gw.hooks.answer_approval.clone() else {
+        return error(404, "no such pending request");
+    };
+    match f(approval_id, approve).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err((status, payload)) => (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(payload)).into_response(),
     }
 }
 
@@ -1269,9 +1423,20 @@ async fn catalog(State(gw): Gw, headers: HeaderMap) -> Response {
         for m in data.get("models").and_then(Value::as_array).into_iter().flatten() {
             let Some(id) = m.get("id").and_then(Value::as_str).filter(|i| !i.is_empty()) else { continue };
             let label = m.get("display_name").filter(|v| truthy(v)).or_else(|| m.get("label").filter(|v| truthy(v))).and_then(Value::as_str).unwrap_or(id);
-            claude_models.push(json!({"id": id, "label": label}));
+            claude_models.push(json!({"id": id, "label": label, "efforts": EFFORTS}));
         }
     }
+    let mut harness_models: Vec<Value> = Vec::new();
+    if let Some(f) = gw.hooks.harness_models.clone() {
+        let data = blocking(move || f()).await.unwrap_or(Value::Null);
+        for m in data.get("models").and_then(Value::as_array).into_iter().flatten() {
+            let Some(id) = m.get("id").and_then(Value::as_str).filter(|i| !i.is_empty()) else { continue };
+            let label = m.get("label").filter(|v| truthy(v)).and_then(Value::as_str).unwrap_or(id);
+            let efforts = m.get("efforts").cloned().unwrap_or(Value::Null);
+            harness_models.push(json!({"id": id, "label": label, "efforts": efforts}));
+        }
+    }
+    let harness_default = harness_models.first().and_then(|m| m.get("id").cloned()).unwrap_or(Value::Null);
     let settings = gw.settings().await;
     let configured = settings.pointer("/sessions/model").and_then(Value::as_str).map(|m| m.trim().to_string()).unwrap_or_default();
     let claude_default = if !configured.is_empty() {
@@ -1279,11 +1444,24 @@ async fn catalog(State(gw): Gw, headers: HeaderMap) -> Response {
     } else {
         claude_models.first().and_then(|m| m.get("id").cloned()).unwrap_or(Value::Null)
     };
+    let agy_models: Vec<Value> = ANTIGRAVITY_MODELS
+        .iter()
+        .map(|(id, label)| {
+            let efforts: &[&str] = if matches!(*id, "gemini-4-carbon" | "gemini-pro-orchestrator") {
+                &["low", "medium", "high"]
+            } else {
+                &EFFORTS
+            };
+            json!({"id": id, "label": label, "efforts": efforts})
+        })
+        .collect();
     Json(json!({
         "harnesses": [
-            {"id": "claude-code", "label": "Claude Code", "models": claude_models, "default_model": claude_default},
-            {"id": "codex", "label": "Codex", "models": CODEX_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(), "default_model": CODEX_DEFAULT_MODEL},
-            {"id": "antigravity", "label": "Antigravity", "models": ANTIGRAVITY_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(), "default_model": "antigravity-default"},
+            {"id": "claude-code", "label": "Claude Code", "models": claude_models, "default_model": claude_default, "efforts": EFFORTS, "supports_permissions": true},
+            {"id": "codex", "label": "Codex", "models": CODEX_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label, "efforts": EFFORTS})).collect::<Vec<_>>(), "default_model": CODEX_DEFAULT_MODEL, "efforts": EFFORTS, "supports_permissions": true},
+            {"id": "antigravity", "label": "Antigravity", "models": agy_models, "default_model": "antigravity-default", "efforts": EFFORTS, "supports_permissions": true},
+            {"id": "plexar-harness", "label": "Plexar Harness", "models": harness_models, "default_model": harness_default, "efforts": ["off", "high"], "supports_permissions": true},
+            {"id": "shell", "label": "Shell", "models": [], "default_model": null, "efforts": [], "supports_permissions": false},
         ],
         "permission_modes": PERMISSION_MODES.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         "efforts": EFFORTS,
@@ -1358,7 +1536,7 @@ async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
             page = Vec::new();
             complete = true;
         }
-    } else {
+    } else if harness == "codex" {
         let Some(f) = gw.hooks.transcript_codex.clone() else { return error(503, "messages are not available") };
         // Codex ids are rollout byte offsets: its own `before` paging is used directly.
         let mut before_index: Option<i64> = None;
@@ -1388,6 +1566,10 @@ async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
         }
         page = mapped;
         complete = done;
+    } else {
+        // `shell`, `plexar-harness`, and custom harnesses have no chat transcript.
+        page = Vec::new();
+        complete = true;
     }
     let mut body = json!({"messages": page, "harness": harness, "activity_state": activity_state, "complete": complete, "pending": session.pending()});
     if cursor_reset {
@@ -1806,7 +1988,7 @@ async fn cloudflared_config(State(gw): Gw, Query(q): Query<HashMap<String, Strin
     }
     let port = gw.app_port();
     let config_yml = format!(
-        "tunnel: <tunnel-id>\ncredentials-file: %USERPROFILE%\\.cloudflared\\<tunnel-id>.json\n\ningress:\n  - hostname: {hostname}\n    path: ^/remote/v1/\n    service: http://127.0.0.1:{port}\n\n  - service: http_status:404\n"
+        "tunnel: <tunnel-id>\ncredentials-file: %USERPROFILE%\\.cloudflared\\<tunnel-id>.json\n\ningress:\n  - hostname: {hostname}\n    path: ^(/remote/v1/|/\\.well-known/plexar$)\n    service: http://127.0.0.1:{port}\n\n  - service: http_status:404\n"
     );
     let commands = [
         "cloudflared tunnel login".to_string(),
