@@ -124,8 +124,12 @@ async fn every_device_route_requires_a_device() {
         ("GET", "/remote/v1/sessions"),
         ("POST", "/remote/v1/sessions"),
         ("DELETE", "/remote/v1/sessions/a1"),
+        ("PATCH", "/remote/v1/sessions/a1"),
+        ("POST", "/remote/v1/sessions/a1/command"),
         ("POST", "/remote/v1/sessions/a1/input"),
         ("POST", "/remote/v1/sessions/a1/interrupt"),
+        ("GET", "/remote/v1/approvals"),
+        ("POST", "/remote/v1/approvals/x"),
         ("GET", "/remote/v1/subagents"),
         ("GET", "/remote/v1/sessions/a1/subagents/x"),
         ("POST", "/remote/v1/sessions/a1/resize"),
@@ -316,7 +320,7 @@ async fn cloudflared_config_and_hostname_reduction() {
     assert_eq!(s, StatusCode::OK, "{b}");
     assert_eq!(b["hostname"], "studio.example.com");
     let yml = b["config_yml"].as_str().unwrap();
-    assert!(yml.starts_with("tunnel: <tunnel-id>\ncredentials-file: %USERPROFILE%\\.cloudflared\\<tunnel-id>.json\n\ningress:\n  - hostname: studio.example.com\n    path: ^/remote/v1/\n    service: http://127.0.0.1:8520\n"), "{yml}");
+    assert!(yml.starts_with("tunnel: <tunnel-id>\ncredentials-file: %USERPROFILE%\\.cloudflared\\<tunnel-id>.json\n\ningress:\n  - hostname: studio.example.com\n    path: ^(/remote/v1/|/\\.well-known/plexar$)\n    service: http://127.0.0.1:8520\n"), "{yml}");
     assert!(yml.ends_with("\n  - service: http_status:404\n"));
     let cmds: Vec<&str> = b["commands"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
     assert_eq!(cmds.len(), 5);
@@ -442,7 +446,7 @@ async fn the_handshake_is_always_200_and_never_a_401() {
         let (s, b) = send(app.clone(), "GET", "/.well-known/plexar", token, TUNNEL_HOST, None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(b["authenticated"], false, "{token:?}");
-        assert_eq!(b["capabilities"], json!(["sessions", "terminal", "chat", "spawn", "upload", "files"]));
+        assert_eq!(b["capabilities"], json!(["sessions", "terminal", "chat", "spawn", "upload", "files", "limits", "subagents", "answer", "approvals", "rename", "commands"]));
         assert_eq!(b["detail"], json!({"remote_enabled": true}));
     }
     let req = Request::builder().uri("/.well-known/plexar").header("host", TUNNEL_HOST).header("authorization", "Basic xxx").body(Body::empty()).unwrap();
@@ -505,7 +509,7 @@ async fn sessions_carry_fifteen_fields_in_order_and_derive_the_rest() {
     assert_eq!(list.len(), 2);
     for v in list {
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, SESSION_FIELDS, "exactly the 17 fields, in order");
+        assert_eq!(keys, SESSION_FIELDS, "exactly the 19 fields, in order");
         assert_eq!(v["origin"], "desktop");
         assert_eq!(v["updated_at"], v["created_at"], "no transcript: created_at is the honest answer");
         assert!(v["preview"].is_null());
@@ -778,7 +782,11 @@ async fn catalog_shapes_default_model_rules_and_the_static_codex_list() {
     assert_eq!(s, StatusCode::OK);
     let claude = &b["harnesses"][0];
     assert_eq!((claude["id"].clone(), claude["label"].clone()), (json!("claude-code"), json!("Claude Code")));
-    assert_eq!(claude["models"], json!([{"id": "claude-opus-5", "label": "Opus 5"}, {"id": "claude-sonnet-5", "label": "Sonnet 5"}, {"id": "bare", "label": "bare"}]));
+    assert_eq!(claude["models"], json!([
+        {"id": "claude-opus-5", "label": "Opus 5", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"id": "claude-sonnet-5", "label": "Sonnet 5", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"id": "bare", "label": "bare", "efforts": ["low", "medium", "high", "xhigh"]}
+    ]));
     assert_eq!(claude["default_model"], "claude-opus-5", "first model when nothing is configured");
     let codex = &b["harnesses"][1];
     let ids: Vec<&str> = codex["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
@@ -1554,4 +1562,144 @@ fn input_receipt_is_queued_while_busy_delivered_when_idle_held_on_a_prompt() {
     p.on_output("Bash command\r\n\r\n  rm -rf build\r\n\r\nDo you want to proceed?\r\n\u{276f} 1. Yes\r\n  2. No, and tell Claude what to do differently (esc)\r\n");
     lock(&p.tracker).last_output_time -= Duration::from_secs(2);
     assert_eq!(input_receipt(&p), "held_for_approval");
+}
+
+// ------------------------------------------------------------------ Remote v1 parity
+
+#[tokio::test]
+async fn sessions_enrich_usage_and_live_model_without_leaks() {
+    let hooks = Hooks {
+        session_enrich: Some(Arc::new(|s| {
+            if s.id == "a1" {
+                SessionEnrichment {
+                    usage: json!({"context_used": 51200, "context_window": 200000, "context_pct": 26, "input_tokens": 50000, "output_tokens": 1200, "cost_usd": 0.1234}),
+                    live_model: json!("claude-sonnet-5"),
+                    preview: Some(json!({"role": "assistant", "text": "hello mobile", "timestamp": "2026-12-28T00:00:00Z"})),
+                    updated_at: Some("2026-12-28T00:00:00+00:00".into()),
+                }
+            } else {
+                SessionEnrichment { usage: Value::Null, live_model: Value::Null, preview: None, updated_at: None }
+            }
+        })),
+        ..Default::default()
+    };
+    let r = rig_with(hooks, true);
+    r.add_session("a1", "claude-code", "");
+    r.add_session("s1", "shell", "");
+    let (st, b) = r.call("GET", "/remote/v1/sessions", None).await;
+    assert_eq!(st, StatusCode::OK);
+    let list = b["sessions"].as_array().unwrap();
+    let a = list.iter().find(|v| v["id"] == "a1").unwrap();
+    assert_eq!(a["live_model"], "claude-sonnet-5");
+    assert_eq!(a["usage"]["context_pct"], 26);
+    assert_eq!(a["usage"]["context_used"], 51200);
+    assert_eq!(a["usage"]["context_window"], 200000);
+    assert_eq!(a["usage"]["cost_usd"], 0.1234);
+    assert_eq!(a["preview"]["text"], "hello mobile");
+    assert_eq!(a["updated_at"], "2026-12-28T00:00:00+00:00");
+    let sh = list.iter().find(|v| v["id"] == "s1").unwrap();
+    assert!(sh["usage"].is_null());
+    assert!(sh["live_model"].is_null());
+    let text = b.to_string();
+    for forbidden in ["jsonl_path", "claude_session_id", "spawn_token"] {
+        assert!(!text.contains(forbidden), "{forbidden}");
+    }
+}
+
+#[tokio::test]
+async fn five_harness_catalog_and_empty_messages_guard() {
+    let hooks = Hooks {
+        harness_models: Some(Arc::new(|| json!({"models": [{"id": r#"["plexar","qwen3.8-27b"]"#, "label": "Qwen 3.8 27B", "efforts": ["off", "high"]}]}))),
+        ..Default::default()
+    };
+    let r = rig_with(hooks, true);
+    let (st, b) = r.call("GET", "/remote/v1/catalog", None).await;
+    assert_eq!(st, StatusCode::OK);
+    let hs = b["harnesses"].as_array().unwrap();
+    let ids: Vec<&str> = hs.iter().map(|h| h["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["claude-code", "codex", "antigravity", "plexar-harness", "shell"]);
+    let agy_models = hs[2]["models"].as_array().unwrap();
+    let carbon = agy_models.iter().find(|m| m["id"] == "gemini-4-carbon").unwrap();
+    let neon = agy_models.iter().find(|m| m["id"] == "gemini-4-neon").unwrap();
+    let orch_carbon = agy_models.iter().find(|m| m["id"] == "gemini-pro-orchestrator").unwrap();
+    let orch_neon = agy_models.iter().find(|m| m["id"] == "gemini-pro-orchestrator-neon").unwrap();
+    assert_eq!(carbon["efforts"], json!(["low", "medium", "high"]));
+    assert_eq!(orch_carbon["efforts"], json!(["low", "medium", "high"]));
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+    assert_eq!(orch_neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+    assert_eq!(hs[3]["efforts"], json!(["off", "high"]));
+    assert_eq!(hs[3]["default_model"], json!(r#"["plexar","qwen3.8-27b"]"#));
+    assert_eq!(hs[4]["supports_permissions"], json!(false));
+    assert_eq!(hs[4]["efforts"], json!([]));
+
+    // `shell` and `plexar-harness` never fall through into Codex transcripts (even with no Codex hook).
+    r.add_session("sh1", "shell", "");
+    r.add_session("ph1", "plexar-harness", "");
+    for sid in ["sh1", "ph1"] {
+        let (st, m) = r.call("GET", &format!("/remote/v1/sessions/{sid}/messages"), None).await;
+        assert_eq!(st, StatusCode::OK, "{sid}");
+        assert_eq!((m["messages"].clone(), m["complete"].clone()), (json!([]), json!(true)));
+    }
+    // `plexar-harness` accepts effort "off" and does not reject omitted model as "sonnet".
+    let (st, b) = r.call("POST", "/remote/v1/sessions", Some(json!({"harness": "plexar-harness", "effort": "off", "workdir": r.dir.path().to_string_lossy()}))).await;
+    assert_ne!(st, StatusCode::BAD_REQUEST, "{b}");
+}
+
+#[tokio::test]
+async fn rename_command_and_approvals_routes_work() {
+    let seen = Arc::new(Mutex::new(Vec::<(String, bool)>::new()));
+    let s2 = seen.clone();
+    let hooks = Hooks {
+        list_approvals: Some(Arc::new(|| vec![json!({"id": "ap1", "kind": "adopt", "status": "pending"})])),
+        answer_approval: Some(Arc::new(move |id, approve| {
+            let s3 = s2.clone();
+            Box::pin(async move {
+                s3.lock().unwrap().push((id.clone(), approve));
+                if id == "ap1" {
+                    Ok(json!({"approval": {"id": id, "status": if approve { "done" } else { "denied" }}}))
+                } else {
+                    Err((404, json!({"error": "no such pending request"})))
+                }
+            })
+        })),
+        ..Default::default()
+    };
+    let r = rig_with(hooks, true);
+    let s = r.add_session("r1", "claude-code", "");
+    lock(&r.gw.origin_ids).insert("r1".into());
+    let (st, b) = r.call("PATCH", "/remote/v1/sessions/r1", Some(json!({"name": "  Fresh Name  ", "sync_cli": false}))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["ok"], true);
+    assert_eq!(b["session"]["name"], "Fresh Name");
+    assert_eq!(b["session"]["origin"], "remote");
+    assert_eq!(s.name(), "Fresh Name");
+
+    let (st, _) = r.call("PATCH", "/remote/v1/sessions/r1", Some(json!({"name": "   "}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = r.call("PATCH", "/remote/v1/sessions/r1", Some(json!({"name": "x".repeat(101)}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = r.call("PATCH", "/remote/v1/sessions/nope", Some(json!({"name": "ok"}))).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // Command validation.
+    let (st, _) = r.call("POST", "/remote/v1/sessions/r1/command", Some(json!({"command": "nope"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = r.call("POST", "/remote/v1/sessions/r1/command", Some(json!({"command": "/compact\nextra"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = r.call("POST", "/remote/v1/sessions/r1/command", Some(json!({"command": "/shell rm"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = r.call("POST", "/remote/v1/sessions/nope/command", Some(json!({"command": "/compact"}))).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // Approvals.
+    let (st, b) = r.call("GET", "/remote/v1/approvals", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(b["approvals"][0]["id"], "ap1");
+    let (st, _) = r.call("POST", "/remote/v1/approvals/ap1", Some(json!({"approve": "yes"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, b) = r.call("POST", "/remote/v1/approvals/ap1", Some(json!({"approve": true}))).await;
+    assert_eq!((st, b["approval"]["status"].clone()), (StatusCode::OK, json!("done")));
+    let (st, _) = r.call("POST", "/remote/v1/approvals/missing", Some(json!({"approve": false}))).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(*seen.lock().unwrap(), vec![("ap1".into(), true), ("missing".into(), false)]);
 }
