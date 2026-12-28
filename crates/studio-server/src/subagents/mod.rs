@@ -758,6 +758,7 @@ pub fn snapshot(mgr: &PtyManager) -> Value {
             if let Some((cid, _)) = crate::antigravity::discover_conversation(&agy, &s.working_dir, &s.created_at, expected.as_deref(), &claimed_agy) {
                 claimed_agy.insert(cid.clone());
                 let rows = list_antigravity_subagents(&agy, &cid, None);
+                log_finished_antigravity(&agy, &rows, &s.id, &title, &s.working_dir);
                 if !rows.is_empty() {
                     if let Value::Array(a) = out.entry(s.id.clone()).or_insert_with(|| json!([])) {
                         a.extend(rows);
@@ -805,6 +806,29 @@ fn log_finished(rows: &[Value], jsonl: Option<&Path>, session: &str, title: &str
             "id": log_id, "kind": "claude_agent", "parent_session_id": session, "parent_title": title, "cwd": cwd,
             "description": r["description"], "model": r["model"], "started": r["started_at"], "ended": ended,
             "status": status, "result_preview": latest_text(jsonl, id), "transcript_path": transcript,
+        }));
+    }
+}
+
+/// Index each finished/stopped Antigravity subagent row in the persistent run log, once per run.
+fn log_finished_antigravity(agy: &Path, rows: &[Value], session: &str, title: &str, cwd: &str) {
+    for r in rows {
+        let (Some(cid), Some(status)) = (
+            r["id"].as_str().filter(|id| safe_subagent_id(id)),
+            r["status"].as_str().filter(|s| *s != "running"),
+        ) else {
+            continue;
+        };
+        let log_id = format!("antigravity:{cid}");
+        if !crate::runlog::wants(&log_id) {
+            continue;
+        }
+        let result_preview = antigravity_subagent_report(agy, cid).and_then(|v| v["text"].as_str().map(str::to_string));
+        let transcript_path = Some(agy_transcript_path(agy, cid).to_string_lossy().to_string());
+        crate::runlog::record(json!({
+            "id": log_id, "kind": "antigravity_agent", "parent_session_id": session, "parent_title": title, "cwd": cwd,
+            "description": r["description"], "model": r["model"], "started": r["started_at"], "ended": r["updated_at"],
+            "status": status, "result_preview": result_preview, "transcript_path": transcript_path,
         }));
     }
 }

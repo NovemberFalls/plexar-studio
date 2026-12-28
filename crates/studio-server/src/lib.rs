@@ -676,7 +676,30 @@ pub fn app(svc: &Services) -> Router {
         dictation::router(svc.dictation.clone()),
         attention::router(svc.attention.clone()),
         events::EventBus::router(svc.events.clone()),
-        runlog::router(Arc::new(runlog::RunlogApi::global())),
+        runlog::router(Arc::new(runlog::RunlogApi::global().with_roots({
+            let (mgr_r, data_dir_r) = (svc.terminals.clone(), svc.data_dir.clone());
+            Arc::new(move || {
+                let mut out: Vec<PathBuf> = mgr_r
+                    .all()
+                    .into_iter()
+                    .map(|s| s.working_dir.clone())
+                    .filter(|w| !w.is_empty())
+                    .map(PathBuf::from)
+                    .collect();
+                if let Ok(raw) = std::fs::read_to_string(data_dir_r.join("remote_locations.json")) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if let Some(arr) = v.get("locations").and_then(serde_json::Value::as_array) {
+                            for item in arr {
+                                if let Some(p) = item.get("path").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
+                                    out.push(PathBuf::from(p));
+                                }
+                            }
+                        }
+                    }
+                }
+                out
+            })
+        }))),
         review::router(Arc::new(review::ReviewApi::new(svc.terminals.clone()))),
         fleet::router(Arc::new(fleet::FleetApi::new(svc.terminals.clone()))),
         harness_config::router(Arc::new(harness_config::HarnessConfigApi::new(svc.home.clone()))),

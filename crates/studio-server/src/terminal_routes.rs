@@ -219,17 +219,24 @@ pub async fn spawn_session(
     .await
     {
         Ok(Ok(r)) => r,
-        Ok(Err(m)) => return Err(SpawnFailure::Refused(m)),
+        Ok(Err(m)) => {
+            tracing::warn!(target: LOG, "spawn refused: {m}");
+            return Err(SpawnFailure::Refused(m));
+        }
         Err(e) => return Err(SpawnFailure::Failed(format!("Failed to spawn terminal: {e}"))),
     };
     if let Some(m) = mgr.codex_local_refusal(&req).await {
+        tracing::warn!(target: LOG, "spawn refused: {m}");
         return Err(SpawnFailure::Refused(m));
     }
     let m2 = mgr.clone();
     let res = tokio::task::spawn_blocking(move || m2.create_terminal_with(&req, cols, rows, parent_id, orch)).await;
     let session = match res {
         Ok(Ok(s)) => s,
-        Ok(Err(crate::pty_manager::CreateError::Refused(m))) => return Err(SpawnFailure::Refused(m)),
+        Ok(Err(crate::pty_manager::CreateError::Refused(m))) => {
+            tracing::warn!(target: LOG, "spawn refused: {m}");
+            return Err(SpawnFailure::Refused(m));
+        }
         Ok(Err(e)) => {
             tracing::error!(target: LOG, "spawn failed: {}", e.body());
             return Err(SpawnFailure::Failed(e.body()));
