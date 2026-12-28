@@ -4,7 +4,7 @@ import type { ToastAction, ToastType } from "../../components/Toast";
 import { getModelHarness, resolveLiveModel } from "../../modelCatalog";
 import { reconcileWorkers, restoredGrid } from "../../subsessions.ts";
 import type { ModelGroup } from "../../types/api";
-import { toRecords, type CreateOptions, type Dyn, type Session } from "../workspace/types";
+import { toRecords, type AgentApprovalRow, type CreateOptions, type MeResponse, type Session, type TerminalRecord } from "../workspace/types";
 import { loadSavedSessions, notifyActivityChange, saveSessions } from "../workspace/storage";
 
 export interface UseSessionLifecycleArgs {
@@ -17,11 +17,11 @@ export interface UseSessionLifecycleArgs {
 }
 
 export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiveIds, addLocations, createSession, allocLocalId, modelGroupsRef, toast }: UseSessionLifecycleArgs) {
-  const [user, setUser] = useState<Dyn | null>(null);
+  const [user, setUser] = useState<MeResponse | null>(null);
   const [backendReady, setBackendReady] = useState(false);
   const [backendError, setBackendError] = useState(false);
   const [sessionsHydrated, setSessionsHydrated] = useState(false);
-  const [agentApprovals, setAgentApprovals] = useState<Dyn[]>([]);
+  const [agentApprovals, setAgentApprovals] = useState<AgentApprovalRow[]>([]);
   const [dismissedApprovals, setDismissedApprovals] = useState<Set<string>>(() => new Set());
   const prevStatesRef = useRef<Record<string, string>>({});
   const restoredRef = useRef(false);
@@ -106,7 +106,7 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
         const res = await fetch("/api/terminals");
         if (!res.ok) throw new Error("Session restore unavailable");
         const data = await res.json();
-        const backendTerminals: Dyn[] = data.terminals || [];
+        const backendTerminals: TerminalRecord[] = data.terminals || [];
 
         const claimed = new Set<string>();
         const reattached: Session[] = [];
@@ -199,11 +199,11 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
         if (!res.ok) throw new Error("not ok");
         pollFailCount.current = 0;
         const data = await res.json();
-        const approvals = Array.isArray(data.agent_approvals) ? data.agent_approvals : [];
+        const approvals: AgentApprovalRow[] = Array.isArray(data.agent_approvals) ? data.agent_approvals : [];
         setAgentApprovals((prev) => (
           prev.length === approvals.length && prev.every((a, i) => a.id === approvals[i].id) ? prev : approvals
         ));
-        const termMap: Record<string, Dyn> = {};
+        const termMap: Record<string, TerminalRecord> = {};
         for (const t of data.terminals) {
           termMap[t.id] = t;
         }

@@ -62,7 +62,7 @@ import {
   APP_VERSION, EFFORT_KEY, FAST_KEY, FEATURED_KEY, FLIP_KEY, HARNESS_KEY,
   INSPECTOR_KEY, LAYOUT_KEY, LAYOUT_MODES, MODEL_KEY, ONBOARDING_KEY,
   PERMISSION_MODE_KEY, SHOW_AGENTS_KEY,
-  type CreateOptions, type Dyn, type Session,
+  type CreateOptions, type OrchRunRow, type SelectedProviderInfo, type Session, type WorkspacePreset,
 } from "./features/workspace/types";
 import {
   computeFillTracks, computeLayout, normalizeWorkdir,
@@ -212,7 +212,7 @@ export default function App() {
     try { localStorage.setItem("cockpit-local-enabled", String(localEnabled)); } catch (_) { /* ignore */ }
   }, [localEnabled]);
   const metricsWindow = "lifetime";
-  const [selectedProvider, setSelectedProvider] = useState<Dyn | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<SelectedProviderInfo | null>(null);
   const [dragSource, setDragSource] = useState<number | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(() => {
@@ -423,12 +423,12 @@ export default function App() {
     if (focusedRunId) setDockRunId(focusedRunId);
     else if (moved) setDockRunId(null);
   }, [focusedSessionId, focusedRunId]);
-  const pickRun = useCallback((run: Dyn, session?: Session | null) => {
-    setDockRunId(run.run_id);
+  const pickRun = useCallback((run: OrchRunRow, session?: Session | null) => {
+    setDockRunId(run.run_id ?? null);
     setDockOpenPersist(true);
     if (session) selectSession(session.id);
   }, [selectSession, setDockOpenPersist]);
-  const dockRun = dockRunId ? (orch.runs as Dyn[]).find((r) => r.run_id === dockRunId) || null : null;
+  const dockRun = dockRunId ? (orch.runs as readonly OrchRunRow[]).find((r) => r.run_id === dockRunId) || null : null;
 
   useEffect(() => { if (backendReady) prefetchFrameworkProbe(); }, [backendReady]);
 
@@ -829,7 +829,7 @@ export default function App() {
                 inspectorOpen={inspectorOpen} setInspectorOpen={setInspectorOpen}
                 runDockOpen={dockOpen} setRunDockOpen={setDockOpenPersist as React.Dispatch<React.SetStateAction<boolean>>}
                 layoutMode={layoutMode} setLayoutMode={setLayoutMode} fillWidth={fillWidth} setFillWidth={setFillWidth}
-                user={user} onToast={toast} localEnabled={localEnabled} setLocalEnabled={setLocalEnabled}
+                user={user ? { ...user } : null} onToast={toast} localEnabled={localEnabled} setLocalEnabled={setLocalEnabled}
                 localLaunchEnabled={localEnabled} localMetrics={localMetrics} localStatus={localStatus}
                 onOpenLocalBroker={() => setActiveSection("engine")} onLoadLocalModel={loadOrRestartLocalModel}
                 localBusyModelId={localBusyModelId} onPickerOpenChange={setModelPickerOpen}
@@ -875,7 +875,7 @@ export default function App() {
                   backendReady={backendReady}
                   workspacePresets={workspacePresets}
                   onSaveWorkspace={(name) => saveWorkspace(name, sessions)}
-                  onLoadWorkspace={(preset) => loadWorkspace(preset, createSession)}
+                  onLoadWorkspace={(preset) => loadWorkspace(preset as WorkspacePreset, createSession)}
                   onDeleteWorkspace={deleteWorkspace}
                   peers={sidebarPeers}
                   onSelectPeerSession={openPeerSession}

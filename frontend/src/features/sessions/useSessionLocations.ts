@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import type { ToastAction, ToastType } from "../../components/Toast";
 import { pageCount, pageOfSlot } from "../../utils/paneLayout";
-import { LOCATIONS_KEY, RECENTS_KEY, WORKSPACES_KEY, type Dyn, type SavedLocation, type Session } from "../workspace/types";
+import { LOCATIONS_KEY, RECENTS_KEY, WORKSPACES_KEY, type SavedLocation, type Session, type WorkspacePreset } from "../workspace/types";
 import { dedupeLocations } from "../workspace/layoutGrid";
 import { lsLoad, lsSave, loadSavedLocations } from "../workspace/storage";
 
@@ -30,9 +30,9 @@ export interface UseSessionLocationsResult {
   removeLocation: (dir: string) => void;
   toggleLocationBypass: (dir: string) => void;
   getLocationBypass: (dir: string) => boolean;
-  workspacePresets: Dyn[];
+  workspacePresets: WorkspacePreset[];
   saveWorkspace: (name: string, sessions: Session[]) => void;
-  loadWorkspace: (preset: Dyn, createSession: (name: string, workdir: string | undefined, sessionModel: string | undefined) => Promise<void>) => Promise<void>;
+  loadWorkspace: (preset: WorkspacePreset, createSession: (name: string, workdir: string | undefined, sessionModel: string | undefined) => Promise<void>) => Promise<void>;
   deleteWorkspace: (name: string) => void;
   page: number;
   setPage: Dispatch<SetStateAction<number>>;
@@ -101,7 +101,7 @@ export function useSessionLocations(args: UseSessionLocationsArgs): UseSessionLo
   }, [savedLocations]);
 
   // ── Workspace presets ──────────────────────────────────────────────
-  const [workspacePresets, setWorkspacePresets] = useState<Dyn[]>(() => lsLoad<Dyn[]>(WORKSPACES_KEY, []));
+  const [workspacePresets, setWorkspacePresets] = useState<WorkspacePreset[]>(() => lsLoad<WorkspacePreset[]>(WORKSPACES_KEY, []));
 
   const saveWorkspace = useCallback((name: string, sessions: Session[]) => {
     const preset = {
@@ -124,9 +124,9 @@ export function useSessionLocations(args: UseSessionLocationsArgs): UseSessionLo
     toast(`Workspace "${name}" saved`, "success");
   }, [layout, activeIds, toast]);
 
-  const loadWorkspace = useCallback(async (preset: Dyn, createSession: (name: string, workdir: string | undefined, sessionModel: string | undefined) => Promise<void>) => {
+  const loadWorkspace = useCallback(async (preset: WorkspacePreset, createSession: (name: string, workdir: string | undefined, sessionModel: string | undefined) => Promise<void>) => {
     setLayout(preset.layout);
-    for (const s of preset.sessions as Dyn[]) {
+    for (const s of preset.sessions) {
       await createSession(s.name, s.workdir, s.model);
     }
     toast(`Workspace "${preset.name}" loaded`, "success");

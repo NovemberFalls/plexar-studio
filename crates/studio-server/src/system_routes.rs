@@ -117,12 +117,12 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 // ------------------------------------------------------------------ health / identity
 
-async fn health(State(api): State<St>) -> Json<Value> {
-    Json(json!({"status": "ok", "sessions": api.mgr.len(), "uptime_seconds": api.started.elapsed().as_secs()}))
+async fn health(State(api): State<St>) -> Json<studio_protocol::system::HealthResponse> {
+    Json(studio_protocol::system::HealthResponse { status: "ok".into(), sessions: api.mgr.len(), uptime_seconds: api.started.elapsed().as_secs() })
 }
 
-async fn me() -> Json<Value> {
-    Json(json!({"authenticated": true, "mode": "local", "email": "local@localhost", "name": "Local User"}))
+async fn me() -> Json<studio_protocol::system::MeResponse> {
+    Json(studio_protocol::system::MeResponse { authenticated: true, mode: "local".into(), email: "local@localhost".into(), name: "Local User".into() })
 }
 
 fn windows_build_number() -> Option<i64> {
@@ -141,7 +141,12 @@ pub fn platform_info() -> Value {
     } else {
         ("linux", "unix")
     };
-    json!({"platform": plat, "pty_backend": backend, "build_number": windows_build_number()})
+    let info = studio_protocol::system::PlatformInfo {
+        platform: plat.into(),
+        pty_backend: backend.into(),
+        build_number: windows_build_number(),
+    };
+    serde_json::to_value(info).unwrap_or(Value::Null)
 }
 
 async fn platform() -> Json<Value> {
@@ -161,7 +166,7 @@ async fn gpu_percent() -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse::<f64>().ok()
 }
 
-async fn system() -> Json<Value> {
+async fn system() -> Json<studio_protocol::system::SystemStats> {
     let (cpu, ram_pct, used, total) = blocking(|| {
         let mut sys = sysinfo::System::new();
         sys.refresh_cpu_usage();
@@ -176,13 +181,13 @@ async fn system() -> Json<Value> {
     .await
     .unwrap_or((0.0, 0.0, 0.0, 0.0));
     let gb = 1024f64.powi(3);
-    Json(json!({
-        "cpu_percent": round_to(cpu, 1),
-        "ram_percent": round_to(ram_pct, 1),
-        "ram_used_gb": round_to(used / gb, 1),
-        "ram_total_gb": round_to(total / gb, 1),
-        "gpu_percent": gpu_percent().await,
-    }))
+    Json(studio_protocol::system::SystemStats {
+        cpu_percent: round_to(cpu, 1),
+        ram_percent: round_to(ram_pct, 1),
+        ram_used_gb: round_to(used / gb, 1),
+        ram_total_gb: round_to(total / gb, 1),
+        gpu_percent: gpu_percent().await,
+    })
 }
 
 // ------------------------------------------------------------------ CLI info
@@ -453,7 +458,7 @@ async fn browse_git(Query(q): Query<HashMap<String, String>>) -> Response {
 
 async fn git_status(Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(path) = q.get("path").cloned() else { return missing_query("path") };
-    let no = || Json(json!({"git": false})).into_response();
+    let no = || Json(studio_protocol::system::GitStatusResponse { git: false, branch: None, dirty: None, files_changed: None }).into_response();
     if !is_dir(&path).await {
         return no();
     }
@@ -464,7 +469,7 @@ async fn git_status(Query(q): Query<HashMap<String, String>>) -> Response {
     let branch = String::from_utf8_lossy(&b.stdout).trim().to_string();
     let Some(s) = run_git(&path, &["status", "--porcelain"], GIT_STATUS_TIMEOUT).await else { return no() };
     let n = nonblank_lines(&s.stdout);
-    Json(json!({"git": true, "branch": branch, "dirty": n > 0, "files_changed": n})).into_response()
+    Json(studio_protocol::system::GitStatusResponse { git: true, branch: Some(branch), dirty: Some(n > 0), files_changed: Some(n) }).into_response()
 }
 
 // ------------------------------------------------------------------ open-url

@@ -8,6 +8,8 @@ pub enum StudioEvent {
     TerminalRemoved { seq: u64, id: String },
     AttentionChanged { seq: u64, count: usize },
     Heartbeat { seq: u64 },
+    SystemStatsUpdated { seq: u64, stats: crate::system::SystemStats },
+    SubagentsUpdated { seq: u64, subagents: serde_json::Value },
 }
 
 #[cfg(test)]
@@ -97,6 +99,36 @@ mod tests {
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!(val["kind"], "heartbeat");
         assert_eq!(val["seq"], 5);
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn system_stats_updated_roundtrip_and_kind() {
+        let stats = crate::system::SystemStats {
+            cpu_percent: 10.0,
+            ram_percent: 20.0,
+            ram_used_gb: 4.0,
+            ram_total_gb: 16.0,
+            gpu_percent: None,
+        };
+        let ev = StudioEvent::SystemStatsUpdated { seq: 6, stats };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "system_stats_updated");
+        assert_eq!(val["seq"], 6);
+        assert!(val["stats"].is_object());
+        let round: StudioEvent = serde_json::from_value(val).unwrap();
+        assert_eq!(round, ev);
+    }
+
+    #[test]
+    fn subagents_updated_roundtrip_and_kind() {
+        let subagents = serde_json::json!([{"id": "s1", "status": "running"}]);
+        let ev = StudioEvent::SubagentsUpdated { seq: 7, subagents };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["kind"], "subagents_updated");
+        assert_eq!(val["seq"], 7);
+        assert!(val["subagents"].is_array());
         let round: StudioEvent = serde_json::from_value(val).unwrap();
         assert_eq!(round, ev);
     }

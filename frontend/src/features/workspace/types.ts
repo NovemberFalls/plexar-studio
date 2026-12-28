@@ -1,8 +1,20 @@
-import type { SessionRecord } from "../../types/api";
+import type { GitStatusResponse, MeResponse, SessionRecord, StudioEvent, SystemStats, TerminalRecord } from "../../types/api";
+import type { WorkflowSummaryRow } from "../../components/WorkflowsPanel";
+export type { GitStatusResponse, MeResponse, SessionRecord, StudioEvent, SystemStats, TerminalRecord };
+export type { LocalProviderInfo as SelectedProviderInfo } from "../../components/ProviderPicker";
+export type { LocalMetrics as LocalProviderMetrics } from "../../utils/laneMath";
+export type { OrchRun as OrchRunRow } from "../../utils/orchRuns";
+export type { SubagentRow } from "../../components/Sidebar";
 
-export type { SessionRecord };
-
-export type Dyn = Record<string, any>;
+export interface WorkspacePresetSession { name: string; model?: string; workdir?: string }
+export interface WorkspacePreset { name: string; layout: number; sessions: WorkspacePresetSession[]; activeIds: (number | null)[]; active?: boolean; [extra: string]: unknown }
+export interface AgentApprovalRow { id: string; kind?: string; caller_name?: string; target_name?: string; prompt?: string; detail?: string }
+export interface TerminalWorkflowItem extends WorkflowSummaryRow { [extra: string]: unknown }
+export interface TerminalWorkflowSummary { count: number; inProgressCount: number; items: TerminalWorkflowItem[] }
+export interface TerminalUsageSummary { output_tokens: number; input_tokens?: number | null; cache_read_tokens?: number | null; cache_creation_tokens?: number | null; total_tokens?: number; est_cost_usd?: number; effort?: string | null; context_percent?: number | null; contextPercent?: number | null; last_event_ts?: string | number | null; tokensPerSec?: number; [extra: string]: unknown }
+export interface DailyUsageSummary { day?: string; est_cost_usd?: number | null; input_tokens?: number | null; output_tokens?: number | null; cache_read_tokens?: number | null; cache_creation_tokens?: number | null; by_model?: Record<string, { est_cost_usd?: number | null; input_tokens?: number | null; output_tokens?: number | null }> }
+export interface FrameworkSummary { up?: boolean; pending_approvals?: number; [extra: string]: unknown }
+export interface LocalProviderHealth { ok?: boolean; reachable?: boolean; compatible?: boolean; detail?: string; service?: string; url?: string; provider?: { reachable?: boolean } | null; [extra: string]: unknown }
 
 export interface Session {
   id: number | string;

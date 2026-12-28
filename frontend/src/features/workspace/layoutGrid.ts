@@ -1,5 +1,5 @@
 import { firstEmptySlot } from "../../utils/paneLayout";
-import type { Dyn, SavedLocation, Session } from "./types";
+import type { GitStatusResponse, SavedLocation, Session } from "./types";
 
 export function gcd(a: number, b: number): number { return b === 0 ? a : gcd(b, a % b); }
 export function lcm(a: number, b: number): number { return (a * b) / gcd(a, b); }
@@ -94,7 +94,7 @@ export type RenderItem =
 export interface RenderItemsResult { items: RenderItem[]; tracks: number; spans: Map<number, number>; }
 export interface BuildRenderItemsArgs {
   scrollMode: boolean; layout: number; pageStart: number; fillWidth: boolean;
-  activeIds: (string | number | null)[]; sessions: Session[]; gitStatuses: Dyn; groupOrder: string[];
+  activeIds: (string | number | null)[]; sessions: Session[]; gitStatuses: Record<string, GitStatusResponse>; groupOrder: string[];
 }
 
 export function buildRenderItems(args: BuildRenderItemsArgs): RenderItemsResult {

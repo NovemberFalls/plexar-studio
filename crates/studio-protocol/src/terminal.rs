@@ -30,6 +30,15 @@ pub struct TerminalRecord {
     pub origin: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTerminalResponse { pub id: String, pub name: String, pub model: String, pub provider: String, pub created_at: String }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteTerminalResponse { pub status: String, pub id: String }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TerminalsListResponse { pub terminals: Vec<TerminalRecord>, pub agent_approvals: Vec<serde_json::Value> }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +127,41 @@ mod tests {
         // Round-trip
         let round = serde_json::from_value::<TerminalRecord>(val).unwrap();
         assert_eq!(round, record);
+    }
+
+    #[test]
+    fn terminal_response_structs_roundtrip() {
+        // CreateTerminalResponse
+        let create = CreateTerminalResponse {
+            id: "id-1".to_string(),
+            name: "term".to_string(),
+            model: "gpt-4".to_string(),
+            provider: "openai".to_string(),
+            created_at: "2024-01-01T00:00:00Z".to_string(),
+        };
+        let val = serde_json::to_value(&create).unwrap();
+        let keys: Vec<&str> = val.as_object().unwrap().keys().map(|s| s.as_str()).collect();
+        assert_eq!(keys, ["id", "name", "model", "provider", "created_at"]);
+        let round: CreateTerminalResponse = serde_json::from_value(val).unwrap();
+        assert_eq!(round, create);
+
+        // DeleteTerminalResponse
+        let delete = DeleteTerminalResponse { status: "ok".to_string(), id: "id-1".to_string() };
+        let val = serde_json::to_value(&delete).unwrap();
+        let keys: Vec<&str> = val.as_object().unwrap().keys().map(|s| s.as_str()).collect();
+        assert_eq!(keys, ["status", "id"]);
+        let round: DeleteTerminalResponse = serde_json::from_value(val).unwrap();
+        assert_eq!(round, delete);
+
+        // TerminalsListResponse
+        let list = TerminalsListResponse {
+            terminals: vec![make_record(None)],
+            agent_approvals: vec![serde_json::json!({"id": "a1"})],
+        };
+        let val = serde_json::to_value(&list).unwrap();
+        let keys: Vec<&str> = val.as_object().unwrap().keys().map(|s| s.as_str()).collect();
+        assert_eq!(keys, ["terminals", "agent_approvals"]);
+        let round: TerminalsListResponse = serde_json::from_value(val).unwrap();
+        assert_eq!(round, list);
     }
 }

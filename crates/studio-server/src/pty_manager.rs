@@ -10,7 +10,7 @@
 //! its own receiver, so nobody consumes anybody else's wake-up. A PTY read is
 //! never discarded: the thread blocks on the pipe and processes every byte.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -1096,7 +1096,7 @@ impl PtyManager {
     // ------------------------------------------------------------- records
 
     /// The REST record (`_session_to_dict`). Ticks the tracker; may flip alive. BLOCKING.
-    pub fn session_to_dict(&self, s: &TerminalSession) -> Value {
+    pub fn session_to_record(&self, s: &TerminalSession) -> studio_protocol::terminal::TerminalRecord {
         let alive = s.process_alive();
         if !alive {
             if s.is_alive() {
@@ -1111,35 +1111,42 @@ impl PtyManager {
             (t.state, t.total_tokens, t.total_cost, t.context_percent())
         };
         let m = lock(&s.meta);
-        json!({
-            "id": s.id,
-            "name": m.name,
-            "name_source": m.name_source,
-            "cli_title": m.cli_title,
-            "model": m.model,
-            "live_model": m.live_model,
-            "provider": s.provider,
-            "harness": s.harness,
-            "created_at": s.created_at,
-            "working_dir": s.working_dir,
-            "parent_id": s.parent_id(),
-            "codex_session_id": m.codex_session_id,
-            "jsonl_path": jsonl.as_ref().map(|p| p.to_string_lossy().to_string()),
-            "claude_session_id": if jsonl.is_some() { m.claude_session_id.clone() } else { None },
-            "bypass_permissions": s.bypass_permissions,
-            "cols": m.cols,
-            "rows": m.rows,
-            "alive": alive,
-            "activity_state": state,
-            "tokens": tokens,
-            "cost": cost,
+        studio_protocol::terminal::TerminalRecord {
+            id: s.id.clone(),
+            name: m.name.clone(),
+            name_source: m.name_source.clone(),
+            cli_title: m.cli_title.clone(),
+            model: m.model.clone(),
+            live_model: m.live_model.clone(),
+            provider: s.provider.clone(),
+            harness: s.harness.clone(),
+            created_at: s.created_at.clone(),
+            working_dir: s.working_dir.clone(),
+            parent_id: s.parent_id(),
+            codex_session_id: m.codex_session_id.clone(),
+            jsonl_path: jsonl.as_ref().map(|p| p.to_string_lossy().to_string()),
+            claude_session_id: if jsonl.is_some() { m.claude_session_id.clone() } else { None },
+            bypass_permissions: s.bypass_permissions,
+            cols: m.cols,
+            rows: m.rows,
+            alive,
+            activity_state: state.to_string(),
+            tokens,
+            cost,
             // Codex context comes from codex_usage (M3); null until then.
-            "context_percent": if s.harness == "codex" { None } else { ctx },
-        })
+            context_percent: if s.harness == "codex" { None } else { ctx },
+            origin: None,
+        }
     }
 
+    pub fn session_to_dict(&self, s: &TerminalSession) -> Value {
+        serde_json::to_value(self.session_to_record(s)).unwrap_or(Value::Null)
+    }
+    pub fn list_terminal_records(&self) -> Vec<studio_protocol::terminal::TerminalRecord> {
+        self.all().iter().map(|s| self.session_to_record(s)).collect()
+    }
     pub fn list_terminals(&self) -> Vec<Value> {
-        self.all().iter().map(|s| self.session_to_dict(s)).collect()
+        self.list_terminal_records().into_iter().map(|r| serde_json::to_value(r).unwrap_or(Value::Null)).collect()
     }
 
     // ------------------------------------------------------------- rename-follow
@@ -1526,7 +1533,7 @@ mod tests {
 
     fn write_title(p: &Path, title: &str) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        let line = json!({"type": "custom-title", "customTitle": title}).to_string();
+        let line = serde_json::json!({"type": "custom-title", "customTitle": title}).to_string();
         std::fs::write(p, format!("{line}\n")).unwrap();
     }
 

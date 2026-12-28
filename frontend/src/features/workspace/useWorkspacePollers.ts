@@ -3,10 +3,10 @@ import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import type { ToastAction, ToastType } from "../../components/Toast";
 import { orchEventToast, nextOrchCursor } from "../../utils/orchEvents";
 import { normalizeWorkdir } from "./layoutGrid";
-import type { Dyn, SavedLocation, Session } from "./types";
+import type { DailyUsageSummary, FrameworkSummary, GitStatusResponse, LocalProviderHealth, LocalProviderMetrics, SavedLocation, SelectedProviderInfo, Session, SubagentRow, SystemStats, TerminalUsageSummary, TerminalWorkflowItem, TerminalWorkflowSummary } from "./types";
 
-export function useSystemStatsPoller(backendReady: boolean): Dyn | null {
-  const [systemStats, setSystemStats] = useState<Dyn | null>(null);
+export function useSystemStatsPoller(backendReady: boolean): SystemStats | null {
+  const [systemStats, setSystemStats] = useState<SystemStats | null>(null);
   useEffect(() => {
     if (!backendReady) return;
     const fetchStats = async () => {
@@ -26,8 +26,8 @@ export function useSystemStatsPoller(backendReady: boolean): Dyn | null {
   return systemStats;
 }
 
-export function useSubagentsPoller(backendReady: boolean): Dyn {
-  const [subagentsByTerminal, setSubagentsByTerminal] = useState<Dyn>({});
+export function useSubagentsPoller(backendReady: boolean): Record<string, SubagentRow[]> {
+  const [subagentsByTerminal, setSubagentsByTerminal] = useState<Record<string, SubagentRow[]>>({});
   useEffect(() => {
     if (!backendReady) return undefined;
     let cancelled = false;
@@ -46,8 +46,8 @@ export function useSubagentsPoller(backendReady: boolean): Dyn {
   return subagentsByTerminal;
 }
 
-export function useGitStatusesPoller(backendReady: boolean, sessionsRef: RefObject<Session[]>, savedLocationsRef: RefObject<SavedLocation[]>): Dyn {
-  const [gitStatuses, setGitStatuses] = useState<Dyn>({});
+export function useGitStatusesPoller(backendReady: boolean, sessionsRef: RefObject<Session[]>, savedLocationsRef: RefObject<SavedLocation[]>): Record<string, GitStatusResponse> {
+  const [gitStatuses, setGitStatuses] = useState<Record<string, GitStatusResponse>>({});
   useEffect(() => {
     if (!backendReady) return;
     const fetchGit = async () => {
@@ -56,7 +56,7 @@ export function useGitStatusesPoller(backendReady: boolean, sessionsRef: RefObje
         ...savedLocationsRef.current.map((l) => l.path),
       ]);
       if (dirs.size === 0) return;
-      const results: Record<string, unknown> = {};
+      const results: Record<string, GitStatusResponse> = {};
       const entries = [...dirs];
       const fetches = entries.map(async (dir) => {
         try {
@@ -78,8 +78,8 @@ export function useGitStatusesPoller(backendReady: boolean, sessionsRef: RefObje
   return gitStatuses;
 }
 
-export function useWorkflowsPoller(backendReady: boolean, sessionsRef: RefObject<Session[]>): Dyn {
-  const [workflowsByTerminal, setWorkflowsByTerminal] = useState<Dyn>({});
+export function useWorkflowsPoller(backendReady: boolean, sessionsRef: RefObject<Session[]>): Record<string, TerminalWorkflowSummary> {
+  const [workflowsByTerminal, setWorkflowsByTerminal] = useState<Record<string, TerminalWorkflowSummary>>({});
   useEffect(() => {
     if (!backendReady) return;
     const controller = new AbortController();
@@ -93,8 +93,8 @@ export function useWorkflowsPoller(backendReady: boolean, sessionsRef: RefObject
             const res = await fetch(`/api/terminals/${s.terminalId}/workflows`, { signal });
             if (!res.ok) return;
             const data = await res.json();
-            const items = data.workflows || [];
-            const inProgressCount = items.filter((w: Dyn) => w.status === "in_progress").length;
+            const items: TerminalWorkflowItem[] = data.workflows || [];
+            const inProgressCount = items.filter((w) => w.status === "in_progress").length;
             setWorkflowsByTerminal((prev) => {
               const next = { ...prev, [s.terminalId as string]: { count: items.length, inProgressCount, items } };
               return next;
@@ -116,9 +116,9 @@ export function useWorkflowsPoller(backendReady: boolean, sessionsRef: RefObject
   return workflowsByTerminal;
 }
 
-export function useUsagePoller(backendReady: boolean, sessionsRef: RefObject<Session[]>): { usageByTerminal: Dyn; dailyUsage: Dyn | null } {
-  const [usageByTerminal, setUsageByTerminal] = useState<Dyn>({});
-  const [dailyUsage, setDailyUsage] = useState<Dyn | null>(null);
+export function useUsagePoller(backendReady: boolean, sessionsRef: RefObject<Session[]>): { usageByTerminal: Record<string, TerminalUsageSummary>; dailyUsage: DailyUsageSummary | null } {
+  const [usageByTerminal, setUsageByTerminal] = useState<Record<string, TerminalUsageSummary>>({});
+  const [dailyUsage, setDailyUsage] = useState<DailyUsageSummary | null>(null);
   const usageSamplesRef = useRef<Record<string, { output_tokens: number; t: number }>>({});
   useEffect(() => {
     if (!backendReady) return;
@@ -132,7 +132,7 @@ export function useUsagePoller(backendReady: boolean, sessionsRef: RefObject<Ses
           try {
             const res = await fetch(`/api/terminals/${s.terminalId}/usage`, { signal });
             if (!res.ok) return;
-            const data = await res.json();
+            const data = (await res.json()) as TerminalUsageSummary;
             const now = performance.now();
             const prevSample = usageSamplesRef.current[s.terminalId as string];
             let tokensPerSec = 0;
@@ -182,7 +182,7 @@ export interface UseFrameworkBadgesPollerArgs {
 
 export function useFrameworkBadgesPoller(args: UseFrameworkBadgesPollerArgs) {
   const { toast, sessions, setActiveSection, setTasksForcedBucket, setTasksForcedRun } = args;
-  const [frameworkSummary, setFrameworkSummary] = useState<Dyn | null>(null);
+  const [frameworkSummary, setFrameworkSummary] = useState<FrameworkSummary | null>(null);
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
@@ -218,7 +218,8 @@ export function useFrameworkBadgesPoller(args: UseFrameworkBadgesPollerArgs) {
 
   const tasksBadge = useMemo(() => {
     if (!frameworkSummary?.up) return null;
-    return frameworkSummary.pending_approvals > 0 ? frameworkSummary.pending_approvals : null;
+    const pending = frameworkSummary.pending_approvals ?? 0;
+    return pending > 0 ? pending : null;
   }, [frameworkSummary]);
 
   const frameworkEventsCursorRef = useRef<string | null>(null);
@@ -320,14 +321,14 @@ export function useFrameworkBadgesPoller(args: UseFrameworkBadgesPollerArgs) {
 export interface UseLocalProviderStatusPollerArgs {
   backendReady: boolean;
   localEnabled: boolean;
-  selectedProvider: Dyn | null;
+  selectedProvider: SelectedProviderInfo | Record<string, any> | null;
   metricsWindow: string;
 }
 
-export function useLocalProviderStatusPoller(args: UseLocalProviderStatusPollerArgs): { localStatus: Dyn | null; localMetrics: Dyn | null } {
+export function useLocalProviderStatusPoller(args: UseLocalProviderStatusPollerArgs): { localStatus: LocalProviderHealth | null; localMetrics: LocalProviderMetrics | null } {
   const { backendReady, localEnabled, selectedProvider, metricsWindow } = args;
-  const [localStatus, setLocalStatus] = useState<Dyn | null>(null);
-  const [localMetrics, setLocalMetrics] = useState<Dyn | null>(null);
+  const [localStatus, setLocalStatus] = useState<LocalProviderHealth | null>(null);
+  const [localMetrics, setLocalMetrics] = useState<LocalProviderMetrics | null>(null);
   const active = Boolean(backendReady && localEnabled && selectedProvider);
   const caps: string[] = selectedProvider?.capabilities || [];
   const hasHealth = active && caps.includes("health");

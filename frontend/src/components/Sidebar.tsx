@@ -35,10 +35,9 @@ export interface SubagentRow {
 
 export interface GitStatusRow {
   git?: boolean;
-  branch: string;
+  branch?: string;
   dirty?: boolean;
   files_changed?: number;
-  [extra: string]: unknown;
 }
 
 /** A paired machine as the sidebar receives it (hooks/usePeers, merged with its live state). */
@@ -564,7 +563,7 @@ function LocationNode({ node, depth = 0, sessionsByDir, workersOf = {}, agentsOf
         </button>
 
         {vendors.map((v) => <VendorIcon key={v} vendor={v} size={9} />)}
-        {git?.git && (
+        {git?.git && git.branch && (
           <span
             className="flex items-center gap-0.5 flex-shrink-0"
             title={`${git.branch}${git.dirty ? ` (${git.files_changed} changed)` : ""}`}

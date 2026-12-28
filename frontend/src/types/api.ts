@@ -1,17 +1,10 @@
 // Shared wire types. Shapes follow docs/rust-port/contract/server-routes.md.
 // Fields the server may omit are optional; dynamic JSON uses JsonValue.
 
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
-export type JsonObject = { [key: string]: JsonValue };
+import type { ActivityState, Harness, JsonValue } from "./protocol.gen";
+export * from "./protocol.gen";
 
-export type Harness = "claude-code" | "codex" | "antigravity" | "plexar-harness" | "shell";
-export type ActivityState = "idle" | "busy" | "waiting" | "starting" | (string & {});
+export type JsonObject = { [key: string]: JsonValue };
 
 /** One record from GET /api/terminals (`pty_manager._session_to_dict`). */
 export interface TerminalListItem {

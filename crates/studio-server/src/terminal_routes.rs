@@ -258,18 +258,15 @@ pub async fn spawn_session(
 }
 
 /// `{id, name, model, provider, created_at}`: what a create answers.
-pub fn create_record(session: &TerminalSession) -> Value {
+pub fn create_terminal_response(session: &TerminalSession) -> studio_protocol::terminal::CreateTerminalResponse {
     let (name, model) = {
         let m = session.meta.lock().unwrap_or_else(|p| p.into_inner());
         (m.name.clone(), m.model.clone())
     };
-    json!({
-        "id": session.id,
-        "name": name,
-        "model": model,
-        "provider": session.provider,
-        "created_at": session.created_at,
-    })
+    studio_protocol::terminal::CreateTerminalResponse { id: session.id.clone(), name, model, provider: session.provider.clone(), created_at: session.created_at.clone() }
+}
+pub fn create_record(session: &TerminalSession) -> Value {
+    serde_json::to_value(create_terminal_response(session)).unwrap_or(Value::Null)
 }
 
 async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::Extension<SpendGate>, body: Bytes) -> Response {
@@ -279,7 +276,7 @@ async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::E
     };
     let (req, cols, rows) = launch_request_from_body(&b);
     match spawn_session(&mgr, spend, req, cols, rows, None, Default::default()).await {
-        Ok(session) => Json(create_record(&session)).into_response(),
+        Ok(session) => Json(create_terminal_response(&session)).into_response(),
         Err(f @ SpawnFailure::Spend(_)) => (StatusCode::CONFLICT, Json(f.payload())).into_response(),
         Err(f) => (StatusCode::INTERNAL_SERVER_ERROR, Json(f.payload())).into_response(),
     }
@@ -288,14 +285,11 @@ async fn create_terminal(State(mgr): State<Mgr>, axum::Extension(spend): axum::E
 async fn list_terminals(State(mgr): State<Mgr>, axum::Extension(decor): axum::Extension<ListDecor>) -> Response {
     let d2 = decor.clone();
     let res = tokio::task::spawn_blocking(move || {
-        let mut t = mgr.list_terminals();
+        let mut t = mgr.list_terminal_records();
         if let Some(is_remote) = &d2.remote_origin {
-            for row in t.iter_mut() {
-                let remote = row.get("id").and_then(Value::as_str).is_some_and(|id| is_remote(id));
-                if remote {
-                    if let Some(o) = row.as_object_mut() {
-                        o.insert("origin".into(), json!("remote"));
-                    }
+            for row in &mut t {
+                if is_remote(&row.id) {
+                    row.origin = Some("remote".into());
                 }
             }
         }
@@ -304,7 +298,7 @@ async fn list_terminals(State(mgr): State<Mgr>, axum::Extension(decor): axum::Ex
     })
     .await;
     match res {
-        Ok((t, approvals)) => Json(json!({"terminals": t, "agent_approvals": approvals})).into_response(),
+        Ok((t, approvals)) => Json(studio_protocol::terminal::TerminalsListResponse { terminals: t, agent_approvals: approvals }).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
@@ -312,7 +306,7 @@ async fn list_terminals(State(mgr): State<Mgr>, axum::Extension(decor): axum::Ex
 async fn delete_terminal(State(mgr): State<Mgr>, UrlPath(id): UrlPath<String>) -> Response {
     let id2 = id.clone();
     match tokio::task::spawn_blocking(move || mgr.kill_terminal(&id2)).await {
-        Ok(true) => Json(json!({"status": "killed", "id": id})).into_response(),
+        Ok(true) => Json(studio_protocol::terminal::DeleteTerminalResponse { status: "killed".into(), id }).into_response(),
         _ => err(StatusCode::NOT_FOUND, "Terminal not found"),
     }
 }

@@ -1879,6 +1879,7 @@ mod request_log_tests {
     use axum::http::Request as HttpRequest;
     use std::io::Write;
     use tower::ServiceExt;
+    use tracing::instrument::WithSubscriber;
 
     #[derive(Clone, Default)]
     struct Buf(Arc<Mutex<Vec<u8>>>);
@@ -1902,14 +1903,13 @@ mod request_log_tests {
         let buf = Buf::default();
         let writer = buf.clone();
         let sub = tracing_subscriber::fmt().with_writer(move || writer.clone()).with_ansi(false).finish();
-        let _guard = tracing::subscriber::set_default(sub);
         let req = HttpRequest::builder()
             .uri("/remote/v1/sessions/t1/messages?code=123456")
             .header("host", "studio.example.com")
             .header("authorization", "Bearer SECRETTOKEN")
             .body(Body::empty())
             .unwrap();
-        let resp = router(gw).oneshot(req).await.unwrap();
+        let resp = router(gw).oneshot(req).with_subscriber(sub).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
         let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         let lines: Vec<&str> = out.lines().filter(|l| l.contains("studio.remote")).collect();

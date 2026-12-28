@@ -142,7 +142,7 @@ describe("buildRenderItems", () => {
       fillWidth: false,
       activeIds: [1, null, 2],
       sessions,
-      gitStatuses: { "\\home\\a": { branch: "main" } },
+      gitStatuses: { "\\home\\a": { git: true, branch: "main" } },
       groupOrder: [],
     });
     const headers = result.items.filter((i) => i.type === "header");
