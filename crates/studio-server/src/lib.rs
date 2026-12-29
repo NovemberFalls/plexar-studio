@@ -601,7 +601,17 @@ fn remote_hooks(
                     });
                 }
             }
-            _ => {}
+            _ => {
+                let pty_msgs = remote::messages::pty_messages(s, &[]);
+                if let Some(last) = pty_msgs.iter().rev().find_map(|m| {
+                    let role = m.get("role").and_then(Value::as_str)?;
+                    let text = m.get("blocks").and_then(Value::as_array)?.iter().find_map(|b| b.get("text").and_then(Value::as_str))?;
+                    let ts = m.get("timestamp").cloned().unwrap_or(Value::Null);
+                    clip_preview(role, text, ts)
+                }) {
+                    out.preview = Some(last);
+                }
+            }
         }
         out
     });

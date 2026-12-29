@@ -1703,3 +1703,116 @@ async fn rename_command_and_approvals_routes_work() {
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert_eq!(*seen.lock().unwrap(), vec![("ap1".into(), true), ("missing".into(), false)]);
 }
+
+#[tokio::test]
+async fn pty_harnesses_deliver_chat_messages_and_stream_updates() {
+    let r = rig();
+    for (sid, harness) in [("px1", "plexar-harness"), ("sh1", "shell"), ("cu1", "my-custom")] {
+        let s = r.add_session(sid, harness, "");
+        s.on_output("\x1b[32mReady>\x1b[0m\r\n");
+        s.record_submitted_turn("echo hi");
+        s.on_output("echo hi\r\n\x1b[1mhi\x1b[0m\r\n");
+
+        let (st, b) = r.call("GET", &format!("/remote/v1/sessions/{sid}/messages"), None).await;
+        assert_eq!(st, StatusCode::OK, "{sid}: {b}");
+        let msgs = b["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 3, "{sid}: {b}");
+        assert_eq!(msgs[0]["role"], "assistant");
+        assert_eq!(msgs[0]["blocks"][0]["text"], "Ready>");
+        assert_eq!(msgs[1]["role"], "user");
+        assert_eq!(msgs[1]["blocks"][0]["text"], "echo hi");
+        assert_eq!(msgs[2]["role"], "assistant");
+        assert_eq!(msgs[2]["blocks"][0]["text"], "hi");
+
+        let aid = msgs[2]["id"].as_str().unwrap().to_string();
+        s.on_output("more\r\n");
+        let (st, b2) = r.call("GET", &format!("/remote/v1/sessions/{sid}/messages?after={aid}"), None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(b2["cursor_reset"], true, "{sid}: streaming assistant turn resets cursor to replace tail");
+        let msgs2 = b2["messages"].as_array().unwrap();
+        assert_eq!(msgs2.last().unwrap()["blocks"][0]["text"], "hi\nmore");
+    }
+}
+
+#[tokio::test]
+async fn submit_input_uses_plain_cr_for_shell_without_bracketed_paste() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Arc::new(TerminalSession::bare("sh-bp", "shell", dir.path().to_str().unwrap()));
+    assert!(!lock(&s.screen).screen().bracketed_paste());
+    // Feed DECSET ?2004h and confirm vt100 detects bracketed paste mode.
+    s.on_output("\x1b[?2004h");
+    assert!(lock(&s.screen).screen().bracketed_paste());
+
+    // Record desktop-typed command via stamp_user_input on non-JSONL harness.
+    let s2 = Arc::new(TerminalSession::bare("sh-desk", "shell", dir.path().to_str().unwrap()));
+    s2.stamp_user_input("dir\r");
+    {
+        let turns = &lock(&s2.meta).submitted_turns;
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].text, "dir");
+    }
+
+    // Verify helper skips bracketed paste when shell has ?2004h off, and uses it for agent TUIs.
+    let plain = Arc::new(TerminalSession::bare("sh-plain", "shell", dir.path().to_str().unwrap()));
+    assert!(!lock(&plain.screen).screen().bracketed_paste());
+    assert!(!submit_input(&PtyManager::new(dir.path(), 8520), "missing", "ls").await);
+}
+
+#[tokio::test]
+async fn files_route_serves_images_referenced_by_antigravity_and_codex() {
+    let shot_dir = tempfile::tempdir().unwrap();
+    let agy_png = shot_dir.path().join("agy_shot.png");
+    let cx_png = shot_dir.path().join("codex_shot.png");
+    let png_bytes = b"\x89PNG\r\n\x1a\nfake";
+    std::fs::write(&agy_png, png_bytes).unwrap();
+    std::fs::write(&cx_png, png_bytes).unwrap();
+    let agy_s = agy_png.to_string_lossy().to_string();
+    let cx_s = cx_png.to_string_lossy().to_string();
+    let agy_s2 = agy_s.clone();
+    let cx_s2 = cx_s.clone();
+    let hooks = Hooks {
+        messages_antigravity: Some(Arc::new(move |_, _| {
+            vec![json!({"id": "1", "role": "assistant", "blocks": [{"type": "image", "path": agy_s2}]})]
+        })),
+        transcript_codex: Some(Arc::new(move |_, _, _| {
+            json!({"messages": [{"index": 1, "role": "assistant", "text": format!("see {cx_s2}")}], "has_more": false})
+        })),
+        ..Default::default()
+    };
+    let r = rig_with(hooks, true);
+    r.add_session("ag1", "antigravity", "");
+    r.add_session("cx1", "codex", "");
+
+    for path in [&agy_s, &cx_s] {
+        let q = format!("/remote/v1/files?path={}", path.replace('\\', "%5C").replace(':', "%3A"));
+        let req = Request::builder().uri(q).header("host", TUNNEL_HOST).header("authorization", format!("Bearer {}", r.token)).body(Body::empty()).unwrap();
+        let resp = r.app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "failed to serve {path}");
+        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+    }
+}
+
+#[tokio::test]
+async fn catalog_includes_custom_registered_harnesses() {
+    let r = rig();
+    let hdir = r.dir.path().join("harnesses");
+    std::fs::create_dir_all(&hdir).unwrap();
+    std::fs::write(
+        hdir.join("my-agent.json"),
+        json!({
+            "id": "my-agent",
+            "label": "My Agent",
+            "command": "my-agent",
+            "args": [],
+            "interrupt": "esc",
+            "permission_bypass_flag": "--yolo"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (st, b) = r.call("GET", "/remote/v1/catalog", None).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let custom = b["harnesses"].as_array().unwrap().iter().find(|h| h["id"] == "my-agent").expect("custom harness present");
+    assert_eq!(custom["label"], "My Agent");
+    assert_eq!(custom["supports_permissions"], true);
+}

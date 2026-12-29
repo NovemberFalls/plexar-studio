@@ -45,6 +45,171 @@ static IMAGE_TAG_RE: LazyLock<Regex> =
 
 static MD_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)").unwrap());
 
+static PTY_ANSI_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])").unwrap());
+
+const PTY_ASSISTANT_MAX_CHARS: usize = 16_000;
+
+/// Strip ANSI CSI/OSC/ESC sequences and collapse carriage-return overwrites into readable lines.
+pub fn clean_pty_output(raw: &str) -> String {
+    let no_ansi = PTY_ANSI_RE.replace_all(raw, "");
+    let normalized = no_ansi.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized
+        .split('\n')
+        .map(|line| {
+            let resolved = if line.contains('\r') {
+                line.rsplit('\r').find(|seg| !seg.trim().is_empty()).unwrap_or("")
+            } else {
+                line
+            };
+            resolved.trim_end()
+        })
+        .collect();
+    let start = lines.iter().position(|l| !l.trim().is_empty()).unwrap_or(lines.len());
+    let end = lines.iter().rposition(|l| !l.trim().is_empty()).map(|i| i + 1).unwrap_or(start);
+    lines[start..end].join("\n")
+}
+
+fn strip_echo_first_line(output: &str, user_text: &str) -> String {
+    let first_user = user_text.lines().next().unwrap_or("").trim();
+    if first_user.is_empty() {
+        return output.to_string();
+    }
+    let mut lines = output.split('\n');
+    let Some(first_out) = lines.next() else { return String::new() };
+    if first_out.trim() == first_user {
+        lines.collect::<Vec<_>>().join("\n").trim_start_matches('\n').to_string()
+    } else {
+        output.to_string()
+    }
+}
+
+fn pty_user_message(id: String, text: &str, ts: String, roots: &[String]) -> Option<Value> {
+    let (remaining, tag_paths) = extract_image_tags(text);
+    let mut blocks: Vec<Value> = Vec::new();
+    if !remaining.trim().is_empty() {
+        blocks.push(json!({"type": "text", "text": remaining}));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for p in tag_paths.into_iter().chain(image_paths_in(&remaining, roots)) {
+        if !seen.iter().any(|s| s == &p) {
+            seen.push(p.clone());
+            blocks.push(json!({"type": "image", "path": p}));
+        }
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": id,
+        "role": "user",
+        "timestamp": ts,
+        "blocks": blocks,
+    }))
+}
+
+fn pty_assistant_message(id: String, cleaned: &str, roots: &[String]) -> Option<Value> {
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut text = if trimmed.chars().count() > PTY_ASSISTANT_MAX_CHARS {
+        let skip = trimmed.chars().count() - PTY_ASSISTANT_MAX_CHARS;
+        format!("…\n{}", trimmed.chars().skip(skip).collect::<String>())
+    } else {
+        trimmed.to_string()
+    };
+    let mut blocks: Vec<Value> = Vec::new();
+    let mut shown: Vec<String> = Vec::new();
+    let refs = referenced_image_paths(&[text.clone()]);
+    for p in refs {
+        let resolved = real(&p);
+        let ok = !resolved.is_empty() && (Path::new(&resolved).is_file() || roots.iter().any(|r| within(&resolved, r)));
+        if ok && Path::new(&resolved).is_file() {
+            shown.push(p);
+        }
+    }
+    if !shown.is_empty() {
+        let replaced = MD_IMAGE_RE.replace_all(&text, |c: &regex::Captures| {
+            if shown.iter().any(|s| s == &c[1]) { String::new() } else { c[0].to_string() }
+        });
+        text = replaced.to_string();
+    }
+    if !text.trim().is_empty() {
+        blocks.push(json!({"type": "text", "text": text.trim()}));
+    }
+    for p in shown {
+        blocks.push(json!({"type": "image", "path": p}));
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": id,
+        "role": "assistant",
+        "timestamp": Value::Null,
+        "blocks": blocks,
+    }))
+}
+
+/// Synthesize unified chat messages from `session.history` and `submitted_turns`
+/// for non-JSONL harnesses (`plexar-harness`, `shell`, and custom harnesses).
+pub fn pty_messages(session: &crate::pty_manager::TerminalSession, roots: &[String]) -> Vec<Value> {
+    // Lock order: snapshot history and drop before locking meta.
+    let chunks = session.history.lock().unwrap_or_else(|p| p.into_inner()).snapshot(None).chunks;
+    let turns: Vec<_> = session
+        .meta
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .submitted_turns
+        .iter()
+        .cloned()
+        .collect();
+    let slice_chunks = |lo: u64, hi: Option<u64>| -> (String, u64) {
+        let mut raw = String::new();
+        let mut last = 0u64;
+        for (seq, data) in &chunks {
+            if *seq > lo && hi.is_none_or(|h| *seq <= h) {
+                raw.push_str(data);
+                last = *seq;
+            }
+        }
+        (raw, last)
+    };
+    let mut out = Vec::new();
+    if turns.is_empty() {
+        let (raw, last) = slice_chunks(0, None);
+        if last > 0 {
+            let cleaned = clean_pty_output(&raw);
+            if let Some(m) = pty_assistant_message(format!("pty-a-init-{last}"), &cleaned, roots) {
+                out.push(m);
+            }
+        }
+        return out;
+    }
+    let (pre_raw, pre_last) = slice_chunks(0, Some(turns[0].seq_before));
+    if pre_last > 0 {
+        let cleaned = clean_pty_output(&pre_raw);
+        if let Some(m) = pty_assistant_message(format!("pty-a-init-{pre_last}"), &cleaned, roots) {
+            out.push(m);
+        }
+    }
+    for (i, turn) in turns.iter().enumerate() {
+        if let Some(m) = pty_user_message(format!("pty-u-{i}"), &turn.text, turn.timestamp.clone(), roots) {
+            out.push(m);
+        }
+        let hi = turns.get(i + 1).map(|t| t.seq_before);
+        let (raw, last) = slice_chunks(turn.seq_before, hi);
+        if last > 0 {
+            let cleaned = strip_echo_first_line(&clean_pty_output(&raw), &turn.text);
+            if let Some(m) = pty_assistant_message(format!("pty-a-{i}-{last}"), &cleaned, roots) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- paths
 
 fn strip_verbatim(s: String) -> String {

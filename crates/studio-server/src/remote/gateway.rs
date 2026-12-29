@@ -520,18 +520,77 @@ impl RemoteGateway {
         roots.into_iter().filter(|r| !r.is_empty()).collect()
     }
 
-    /// True when `raw` appears verbatim as an image path in a live Claude
-    /// session's transcript: what lets /files serve a screenshot the CLI wrote
+    /// True when `raw` appears verbatim (or after path normalization) as an image path
+    /// in any live session's transcript: what lets /files serve a screenshot the CLI wrote
     /// to a temp dir (the path was named in the conversation the owner reads).
     fn transcript_references(&self, raw: &str) -> bool {
-        let Some(read) = &self.hooks.messages_claude else { return false };
-        for s in self.terminals.all() {
-            if s.harness != "claude-code" {
-                continue;
+        let raw_real = messages::real(raw);
+        let matches = |p: &str| p == raw || (!raw_real.is_empty() && messages::real(p) == raw_real);
+        let block_refs = |msg: &Value| -> bool {
+            let in_blocks = msg.get("blocks").and_then(Value::as_array).is_some_and(|bs| {
+                bs.iter().any(|b| {
+                    b.get("type").and_then(Value::as_str) == Some("image")
+                        && b.get("path").and_then(Value::as_str).is_some_and(matches)
+                })
+            });
+            if in_blocks {
+                return true;
             }
-            for e in read(&s) {
-                if messages::referenced_image_paths(&messages::entry_strings(&e)).iter().any(|p| p == raw) {
-                    return true;
+            let texts: Vec<String> = msg
+                .get("blocks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|b| b.get("text").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            messages::referenced_image_paths(&texts).iter().any(|p| matches(p))
+        };
+        for s in self.terminals.all() {
+            match s.harness.as_str() {
+                "claude-code" => {
+                    if let Some(read) = &self.hooks.messages_claude {
+                        for e in read(&s) {
+                            if messages::referenced_image_paths(&messages::entry_strings(&e)).iter().any(|p| matches(p)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                "antigravity" => {
+                    if let Some(read) = &self.hooks.messages_antigravity {
+                        for m in read(&s, &[]) {
+                            if block_refs(&m) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                "codex" => {
+                    if let Some(read) = &self.hooks.transcript_codex {
+                        let data = read(&s, None, 200);
+                        let texts: Vec<String> = data
+                            .get("messages")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|r| r.get("text").and_then(Value::as_str).map(str::to_string))
+                            .collect();
+                        if messages::referenced_image_paths(&texts).iter().any(|p| matches(p)) {
+                            return true;
+                        }
+                        for t in &texts {
+                            if messages::extract_image_tags(t).1.iter().any(|p| matches(p)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    for m in messages::pty_messages(&s, &[]) {
+                        if block_refs(&m) {
+                            return true;
+                        }
+                    }
                 }
             }
         }
@@ -1020,6 +1079,23 @@ async fn answer_approval(State(gw): Gw, headers: HeaderMap, UrlPath(approval_id)
     }
 }
 
+/// Submit text to a session: bracketed paste for agent TUIs (or any screen with DECSET `?2004h`),
+/// plain `text\r` for shells/custom CLIs without bracketed paste so no raw `^[[200~` escapes leak.
+async fn submit_input(terminals: &PtyManager, terminal_id: &str, text: &str) -> bool {
+    let Some(session) = terminals.get_terminal(terminal_id) else { return false };
+    if !matches!(session.harness.as_str(), "claude-code" | "codex" | "antigravity") {
+        session.record_submitted_turn(text);
+    }
+    let use_bp = matches!(session.harness.as_str(), "claude-code" | "codex" | "antigravity" | "plexar-harness")
+        || lock(&session.screen).screen().bracketed_paste();
+    if use_bp {
+        paste_and_submit(terminals, terminal_id, text).await
+    } else {
+        let line = format!("{}\r", text.trim_end_matches(['\r', '\n']));
+        terminals.write_pty_async(terminal_id, &line).await
+    }
+}
+
 async fn send_input(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): UrlPath<String>, body: Bytes) -> Response {
     let device = authed!(gw, headers);
     if gw.terminals.get_terminal(&terminal_id).is_none() {
@@ -1038,7 +1114,7 @@ async fn send_input(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): Url
     };
     // O4: what the CLI will do with it, judged before the write changes the screen.
     let receipt = gw.terminals.get_terminal(&terminal_id).map(|s| input_receipt(&s));
-    let accepted = if submit { paste_and_submit(&gw.terminals, &terminal_id, text).await } else { gw.terminals.write_pty_async(&terminal_id, text).await };
+    let accepted = if submit { submit_input(&gw.terminals, &terminal_id, text).await } else { gw.terminals.write_pty_async(&terminal_id, text).await };
     let receipt = if accepted { receipt.map(Value::from).unwrap_or(Value::Null) } else { Value::Null };
     Json(json!({"accepted": accepted, "duplicate": false, "receipt": receipt})).into_response()
 }
@@ -1455,14 +1531,28 @@ async fn catalog(State(gw): Gw, headers: HeaderMap) -> Response {
             json!({"id": id, "label": label, "efforts": efforts})
         })
         .collect();
+    let mut harnesses = vec![
+        json!({"id": "claude-code", "label": "Claude Code", "models": claude_models, "default_model": claude_default, "efforts": EFFORTS, "supports_permissions": true}),
+        json!({"id": "codex", "label": "Codex", "models": CODEX_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label, "efforts": EFFORTS})).collect::<Vec<_>>(), "default_model": CODEX_DEFAULT_MODEL, "efforts": EFFORTS, "supports_permissions": true}),
+        json!({"id": "antigravity", "label": "Antigravity", "models": agy_models, "default_model": "antigravity-default", "efforts": EFFORTS, "supports_permissions": true}),
+        json!({"id": "plexar-harness", "label": "Plexar Harness", "models": harness_models, "default_model": harness_default, "efforts": ["off", "high"], "supports_permissions": true}),
+        json!({"id": "shell", "label": "Shell", "models": [], "default_model": null, "efforts": [], "supports_permissions": false}),
+    ];
+    let data_dir = gw.data_dir.clone();
+    if let Ok(custom) = blocking(move || crate::harness_registry::HarnessRegistry::new(&data_dir).custom()).await {
+        for d in custom {
+            harnesses.push(json!({
+                "id": d.id,
+                "label": d.label,
+                "models": [],
+                "default_model": Value::Null,
+                "efforts": [],
+                "supports_permissions": d.permission_bypass_flag.is_some(),
+            }));
+        }
+    }
     Json(json!({
-        "harnesses": [
-            {"id": "claude-code", "label": "Claude Code", "models": claude_models, "default_model": claude_default, "efforts": EFFORTS, "supports_permissions": true},
-            {"id": "codex", "label": "Codex", "models": CODEX_MODELS.iter().map(|(id, label)| json!({"id": id, "label": label, "efforts": EFFORTS})).collect::<Vec<_>>(), "default_model": CODEX_DEFAULT_MODEL, "efforts": EFFORTS, "supports_permissions": true},
-            {"id": "antigravity", "label": "Antigravity", "models": agy_models, "default_model": "antigravity-default", "efforts": EFFORTS, "supports_permissions": true},
-            {"id": "plexar-harness", "label": "Plexar Harness", "models": harness_models, "default_model": harness_default, "efforts": ["off", "high"], "supports_permissions": true},
-            {"id": "shell", "label": "Shell", "models": [], "default_model": null, "efforts": [], "supports_permissions": false},
-        ],
+        "harnesses": harnesses,
         "permission_modes": PERMISSION_MODES.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         "efforts": EFFORTS,
     }))
@@ -1567,9 +1657,21 @@ async fn list_messages(State(gw): Gw, headers: HeaderMap, UrlPath(terminal_id): 
         page = mapped;
         complete = done;
     } else {
-        // `shell`, `plexar-harness`, and custom harnesses have no chat transcript.
-        page = Vec::new();
-        complete = true;
+        let (g, s2) = (gw.clone(), session.clone());
+        let res = blocking(move || {
+            let roots = g.serve_roots(Some(&s2));
+            let mapped = messages::pty_messages(&s2, &roots);
+            messages::page_by_id(&mapped, after.as_deref(), before.as_deref(), limit)
+        })
+        .await;
+        match res {
+            Ok((p, c, r)) => {
+                page = p;
+                complete = c;
+                cursor_reset = r;
+            }
+            Err(r) => return r,
+        }
     }
     let mut body = json!({"messages": page, "harness": harness, "activity_state": activity_state, "complete": complete, "pending": session.pending()});
     if cursor_reset {

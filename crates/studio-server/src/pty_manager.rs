@@ -33,6 +33,16 @@ const OUTPUT_QUEUE_MAX: usize = 200;
 const JSONL_STALE: Duration = Duration::from_secs(180);
 const CLI_TITLE_THROTTLE: Duration = Duration::from_secs(5);
 const DEAD_PURGE_AFTER: Duration = Duration::from_secs(30);
+const MAX_SUBMITTED_TURNS: usize = 200;
+
+/// One submitted input recorded for non-JSONL harnesses (plexar-harness, shell, custom)
+/// so Remote v1 `/messages` can reconstruct user/assistant chat turns from PTY history.
+#[derive(Debug, Clone)]
+pub struct SubmittedTurn {
+    pub seq_before: u64,
+    pub text: String,
+    pub timestamp: String,
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -88,6 +98,7 @@ pub struct SessionMeta {
     pub cli_title_checked: Option<Instant>,
     pub jsonl_title: Option<String>,
     pub fast_settings_path: Option<String>,
+    pub submitted_turns: VecDeque<SubmittedTurn>,
 }
 
 pub struct TerminalSession {
@@ -267,7 +278,28 @@ impl TerminalSession {
         lock(&self.meta).last_user_input
     }
 
+    pub fn record_submitted_turn(&self, text: &str) {
+        let clean = text.trim_end_matches(['\r', '\n']);
+        if clean.trim().is_empty() {
+            return;
+        }
+        // Lock order: read history sequence and drop before locking meta.
+        let seq_before = lock(&self.history).sequence;
+        let mut m = lock(&self.meta);
+        if m.submitted_turns.len() >= MAX_SUBMITTED_TURNS {
+            m.submitted_turns.pop_front();
+        }
+        m.submitted_turns.push_back(SubmittedTurn {
+            seq_before,
+            text: clean.to_string(),
+            timestamp: utc_isoformat(SystemTime::now()),
+        });
+    }
+
     pub fn stamp_user_input(&self, text: &str) {
+        // Lock order: read history sequence and drop before locking meta.
+        let seq_before = lock(&self.history).sequence;
+        let track_turns = !matches!(self.harness.as_str(), "claude-code" | "codex" | "antigravity");
         let mut m = lock(&self.meta);
         m.last_user_input = Some(Instant::now());
         // Strip bracketed-paste markers and other CSI sequences; a typed prompt
@@ -286,9 +318,20 @@ impl TerminalSession {
                     }
                 }
                 '\r' | '\n' => {
-                    let word = m.input_line.split_whitespace().next().unwrap_or("").to_string();
-                    if word.len() >= 4 && "/resume".starts_with(word.as_str()) {
+                    let line = m.input_line.clone();
+                    let word = line.split_whitespace().next().unwrap_or("");
+                    if word.len() >= 4 && "/resume".starts_with(word) {
                         m.resume_typed_at = Some(SystemTime::now());
+                    }
+                    if track_turns && !line.trim().is_empty() {
+                        if m.submitted_turns.len() >= MAX_SUBMITTED_TURNS {
+                            m.submitted_turns.pop_front();
+                        }
+                        m.submitted_turns.push_back(SubmittedTurn {
+                            seq_before,
+                            text: line,
+                            timestamp: utc_isoformat(SystemTime::now()),
+                        });
                     }
                     m.input_line.clear();
                 }
