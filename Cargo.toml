@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/studio-server", "app", "crates/studio-cli", "crates/studio-protocol"]
 
 [workspace.package]
-version = "3.3.0"
+version = "3.4.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 

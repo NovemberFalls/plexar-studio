@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] - 2026-12-30
+
+### Added
+- Multi-harness Live Status Deck, Run Log pictures/roadmap routes and Antigravity indexing, and an Inspector `Live` tab.
+- Antigravity (`agy`) Orchestrator effort presets and live 5-hour/weekly quota bars in the usage limits pill.
+- Cross-harness subagent tree covering Antigravity, Codex, and local Qwen `orch` runs.
+- Multiplexed `/api/events` SSE push spine and circular PTY ring buffer with binary WebSocket output frames.
+- Remote v1 multi-harness chat messages (including `plexar-harness`, `shell`, and custom harnesses), cross-harness file references, and 5-harness catalog.
+
+### Fixed
+- Antigravity session ID persistence and auto-restore across Studio restarts (including Undo Close and older `/resume` bindings).
+- TUI box-drawing guard on session title renames so terminal border glyphs cannot overwrite saved names.
+- Antigravity/Codex binder mutex deadlock that could stall new session creation and screenshot paste uploads.
+- Plain `Enter` submission for non-bracketed-paste shells from mobile.
+- Claude 5.5/5.6 model picker fallback entries and fast-retry/open-refresh.
+- Settings ▸ Remote phone device row now reads "Connect from phone" instead of showing a dead Connect button.
+
 ## [3.3.0] - 2026-12-25
 
 ### Added

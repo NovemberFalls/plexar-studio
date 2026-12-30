@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -33,9 +33,6 @@ const REDISCOVER_BOUND: Duration = Duration::from_secs(30);
 const REDISCOVER_UNBOUND: Duration = Duration::from_secs(10);
 const TOOL_RESULT_MAX: usize = 2000;
 const DISCOVER_SLACK_SECS: i64 = 2;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 static USER_REQUEST_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>").unwrap());
@@ -242,17 +239,12 @@ fn run_agy_usage_cli(home: &Path) -> Value {
         Ok(x) => x,
         Err(msg) => return unavailable("no_cli", &msg),
     };
-    let mut cmd = Command::new(&cli);
+    let mut cmd = crate::process::hidden_command(&cli);
     cmd.args(["usage", "--json"])
         .env("PATH", effective_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return unavailable("unreachable", &format!("Could not run `agy usage --json`: {e}")),
