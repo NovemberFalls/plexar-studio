@@ -28,6 +28,8 @@ pub struct TerminalRecord {
     pub context_percent: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antigravity_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +70,7 @@ mod tests {
             cost: 0.05,
             context_percent: None,
             origin,
+            antigravity_session_id: None,
         }
     }
 

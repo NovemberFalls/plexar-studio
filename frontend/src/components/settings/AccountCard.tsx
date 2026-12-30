@@ -274,6 +274,8 @@ export default function AccountCard({ get, setField }: Pick<SettingsPageProps, "
                     </span>
                   ) : d.paired ? (
                     <span style={{ fontSize: 11, color: "var(--cc-idle)" }}>Connected to {d.name}</span>
+                  ) : d.kind === "phone" ? (
+                    <span style={{ fontSize: 11, color: "var(--cc-dim)" }}>Connect from phone</span>
                   ) : (
                     <Button
                       label="Connect"

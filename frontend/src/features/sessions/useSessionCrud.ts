@@ -91,6 +91,7 @@ export function useSessionCrud(args: UseSessionCrudArgs): UseSessionCrudResult {
       id: localId, name: sessionName, terminalId: null, model: spawnModel, harness: useHarness,
       permissionMode: usePermissionMode, effort: spawnEffort, fast: useFast,
       codex_session_id: useHarness === "codex" ? options.resumeSessionId || null : null,
+      antigravity_session_id: useHarness === "antigravity" ? options.resumeSessionId || null : null,
       status: "starting", workdir: dir, bypassPermissions: !!options.bypassPermissions,
     };
     setSessions((prev) => [...prev, newSession]);
@@ -118,7 +119,7 @@ export function useSessionCrud(args: UseSessionCrudArgs): UseSessionCrudResult {
         setSessions((prev) => prev.map((s) => (s.id === localId ? { ...s, status: "error" } : s)));
         return;
       }
-      setSessions((prev) => prev.map((s) => s.id === localId ? { ...s, terminalId: data.id, status: "running", codex_session_id: data.codex_session_id || s.codex_session_id } : s));
+      setSessions((prev) => prev.map((s) => s.id === localId ? { ...s, terminalId: data.id, status: "running", codex_session_id: data.codex_session_id || s.codex_session_id, antigravity_session_id: data.antigravity_session_id || s.antigravity_session_id } : s));
     } catch (_err) {
       toast("Failed to create session", "error");
       setSessions((prev) => prev.map((s) => (s.id === localId ? { ...s, status: "error" } : s)));
@@ -138,7 +139,11 @@ export function useSessionCrud(args: UseSessionCrudArgs): UseSessionCrudResult {
     }
     setSessions((prev) => prev.filter((s) => s.id !== localId));
     setActiveIds((prev) => prev.map((id) => id === localId ? null : id));
-    const canResume = session.terminalId && (session.harness === "codex" ? !!session.codex_session_id : !!session.claude_session_id || session.status === "running");
+    const canResume = session.terminalId && (
+      session.harness === "codex" ? !!session.codex_session_id
+        : session.harness === "antigravity" ? !!session.antigravity_session_id
+          : !!session.claude_session_id || session.status === "running"
+    );
     if (!canResume) return;
     toast(`Closed "${session.name}"`, "info", 12000, {
       label: "Undo",
@@ -146,8 +151,8 @@ export function useSessionCrud(args: UseSessionCrudArgs): UseSessionCrudResult {
         createSession(session.name, session.workdir, session.model, {
           harness: session.harness, permissionMode: session.permissionMode, effort: session.effort,
           fast: session.fast, bypassPermissions: session.bypassPermissions,
-          ...(session.codex_session_id || session.claude_session_id
-            ? { resumeSessionId: session.codex_session_id || session.claude_session_id }
+          ...(session.codex_session_id || session.antigravity_session_id || session.claude_session_id
+            ? { resumeSessionId: session.codex_session_id || session.antigravity_session_id || session.claude_session_id }
             : { continueSession: true }),
         });
       },

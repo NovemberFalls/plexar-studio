@@ -27,10 +27,10 @@ export function saveSessions(sessions: Session[], activeIds: (string | number | 
   const toSave = sessions
     .filter((s) => s.status !== "history")
     .map(({ name, model, workdir, terminalId, harness, codex_session_id,
-      claude_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone, id,
+      claude_session_id, antigravity_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone, id,
       machine, machineLabel, remoteId }) => ({
       inGrid: shown.has(id), name, model, workdir, terminalId, harness, codex_session_id,
-      claude_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone,
+      claude_session_id, antigravity_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone,
       machine, machineLabel, remoteId,
     }));
   lsSave(SESSIONS_KEY, toSave);

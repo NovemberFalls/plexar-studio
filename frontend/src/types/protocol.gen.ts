@@ -35,6 +35,7 @@ export interface TerminalRecord {
   cost: number;
   context_percent: number | null;
   origin?: string;
+  antigravity_session_id?: string | null;
 }
 
 export interface CreateTerminalResponse {

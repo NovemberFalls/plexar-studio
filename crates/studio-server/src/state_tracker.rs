@@ -194,7 +194,15 @@ impl SessionStateTracker {
             self.live_model = Some(m[1].trim().to_string());
         }
         for m in RENAME_RE.captures_iter(&clean) {
-            if let Some(t) = normalize_cli_title(Some(&m[1])) {
+            let full = &m[0];
+            let raw_title = &m[1];
+            // Box-drawing glyphs mean this came from a TUI table/preview (e.g. agy's /resume list),
+            // never a CLI confirmation line.
+            let has_box = |s: &str| s.chars().any(|c| ('\u{2500}'..='\u{257f}').contains(&c));
+            if has_box(full) || has_box(raw_title) {
+                continue;
+            }
+            if let Some(t) = normalize_cli_title(Some(raw_title)) {
                 self.cli_renamed = Some(t);
             }
         }
@@ -474,5 +482,16 @@ mod tests {
         assert_eq!(t.cli_renamed.as_deref(), Some("p.mobile"));
         t.feed("Session renamed to: studio-fix\r\n");
         assert_eq!(t.cli_renamed.as_deref(), Some("studio-fix"));
+    }
+
+    #[test]
+    fn ignores_box_drawn_resume_table_lines_mentioning_rename() {
+        let mut t = SessionStateTracker::new();
+        t.feed("│ Session renamed to: DB title sync)│                             │ trees/v4-optimal/crates/studio-serv\r\n");
+        assert_eq!(t.cli_renamed, None);
+        t.feed("Session renamed to: p.studio │ extra\r\n");
+        assert_eq!(t.cli_renamed, None);
+        t.feed("Session renamed to: p.studio\r\n");
+        assert_eq!(t.cli_renamed.as_deref(), Some("p.studio"));
     }
 }

@@ -29,6 +29,7 @@ export interface Session {
   fast?: boolean;
   codex_session_id?: string | null;
   claude_session_id?: string | null;
+  antigravity_session_id?: string | null;
   bypassPermissions?: boolean;
   backendName?: string;
   parentTerminalId?: string | null;

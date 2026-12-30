@@ -374,6 +374,21 @@ fn parse_floor(created_at_iso: &str) -> Option<SystemTime> {
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 
+fn parse_db_time(raw: &str) -> Option<SystemTime> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("0001-") {
+        return None;
+    }
+    let normalized = trimmed.replacen(' ', "T", 1);
+    let dt = DateTime::parse_from_rfc3339(&normalized).ok()?.with_timezone(&Utc);
+    let secs = dt.timestamp().max(0) as u64;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+pub fn lookup_conversation_title(root: &Path, conv_id: &str) -> Option<String> {
+    query_db_title(root, conv_id)
+}
+
 fn query_db_title(root: &Path, conv_id: &str) -> Option<String> {
     let db_path = root.join("conversation_summaries.db");
     let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
@@ -396,6 +411,17 @@ pub fn discover_conversation(
     expected_id: Option<&str>,
     claimed: &HashSet<String>,
 ) -> Option<(String, Option<String>)> {
+    discover_conversation_with_resume(root, workdir, created_at_iso, expected_id, claimed, false)
+}
+
+pub fn discover_conversation_with_resume(
+    root: &Path,
+    workdir: &str,
+    created_at_iso: &str,
+    expected_id: Option<&str>,
+    claimed: &HashSet<String>,
+    allow_older_resume: bool,
+) -> Option<(String, Option<String>)> {
     if let Some(exp) = expected_id.filter(|s| !s.is_empty()) {
         if transcript_path_for(root, exp).is_file()
             || root.join("conversations").join(format!("{exp}.db")).is_file()
@@ -410,15 +436,21 @@ pub fn discover_conversation(
     if db_path.is_file() {
         if let Ok(conn) = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) {
             let _ = conn.busy_timeout(Duration::from_millis(250));
-            let mut best: Option<(bool, SystemTime, String, Option<String>)> = None;
+            let mut best_fresh: Option<(bool, SystemTime, String, Option<String>)> = None;
+            let mut best_any: Option<(bool, SystemTime, String, Option<String>)> = None;
             if let Ok(mut stmt) = conn.prepare(
-                "SELECT conversation_id, title, workspace_uris FROM conversation_summaries WHERE non_top_level = 0",
+                "SELECT conversation_id, title, workspace_uris, last_modified_time FROM conversation_summaries WHERE non_top_level = 0",
             ) {
                 if let Ok(rows) = stmt.query_map([], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3).unwrap_or_default(),
+                    ))
                 }) {
                     for row in rows.flatten() {
-                        let (cid, title, uris_raw) = row;
+                        let (cid, title, uris_raw, db_time_raw) = row;
                         if cid.is_empty() || claimed.contains(&cid) {
                             continue;
                         }
@@ -429,18 +461,25 @@ pub fn discover_conversation(
                                 continue;
                             }
                         }
-                        let (has_wal, Some(mtime)) = latest_conv_mtime(root, &cid) else { continue };
+                        let (has_wal, file_mtime) = latest_conv_mtime(root, &cid);
+                        let db_mtime = parse_db_time(&db_time_raw);
+                        let Some(mtime) = [file_mtime, db_mtime].into_iter().flatten().max() else { continue };
+                        let clean_title = (!title.trim().is_empty()).then(|| title.trim().to_string());
+                        if allow_older_resume
+                            && best_any.as_ref().is_none_or(|(bw, bm, _, _)| (has_wal, mtime) > (*bw, *bm))
+                        {
+                            best_any = Some((has_wal, mtime, cid.clone(), clean_title.clone()));
+                        }
                         if floor.is_some_and(|f| mtime < f) {
                             continue;
                         }
-                        let clean_title = (!title.trim().is_empty()).then(|| title.trim().to_string());
-                        if best.as_ref().is_none_or(|(bw, bm, _, _)| (has_wal, mtime) > (*bw, *bm)) {
-                            best = Some((has_wal, mtime, cid, clean_title));
+                        if best_fresh.as_ref().is_none_or(|(bw, bm, _, _)| (has_wal, mtime) > (*bw, *bm)) {
+                            best_fresh = Some((has_wal, mtime, cid, clean_title));
                         }
                     }
                 }
             }
-            if let Some((_, _, cid, title)) = best {
+            if let Some((_, _, cid, title)) = best_fresh.or(best_any) {
                 return Some((cid, title));
             }
         }
@@ -680,7 +719,19 @@ impl AntigravityBinder {
     }
 
     fn ensure_bound(&self, mgr: &PtyManager, s: &TerminalSession, b: &mut Binding, now: Instant) -> Option<String> {
-        let interval = if b.conv_id.is_some() { REDISCOVER_BOUND } else { REDISCOVER_UNBOUND };
+        let (expected, resume_typed_at) = {
+            let m = lock(&s.meta);
+            (m.antigravity_session_id.clone(), m.resume_typed_at)
+        };
+        let resume_recent = resume_typed_at
+            .is_some_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < Duration::from_secs(60));
+        let interval = if resume_recent {
+            Duration::from_secs(2)
+        } else if b.conv_id.is_some() {
+            REDISCOVER_BOUND
+        } else {
+            REDISCOVER_UNBOUND
+        };
         let due = b.discover_checked.is_none_or(|t| now.duration_since(t) >= interval);
         if !due && b.conv_id.is_some() {
             return None;
@@ -689,14 +740,22 @@ impl AntigravityBinder {
             return None;
         }
         b.discover_checked = Some(now);
-        let expected = lock(&s.meta).antigravity_session_id.clone();
         let claimed = self.claimed_for(mgr, &s.id, expected.is_some());
-        if let Some((cid, title)) = discover_conversation(&self.root, &s.working_dir, &s.created_at, expected.as_deref(), &claimed) {
+        let allow_older_resume = s.resumed_at_spawn || resume_typed_at.is_some();
+        if let Some((cid, title)) = discover_conversation_with_resume(
+            &self.root,
+            &s.working_dir,
+            &s.created_at,
+            expected.as_deref(),
+            &claimed,
+            allow_older_resume,
+        ) {
             if b.conv_id.as_deref() != Some(cid.as_str()) {
                 b.conv_id = Some(cid.clone());
                 b.offset = 0;
                 lock(&self.bound_by_pane).insert(s.id.clone(), cid.clone());
-                lock(&self.ever_bound).entry(cid).or_insert_with(|| s.id.clone());
+                lock(&self.ever_bound).entry(cid.clone()).or_insert_with(|| s.id.clone());
+                lock(&s.meta).antigravity_session_id = Some(cid);
             }
             return title;
         }
@@ -1192,5 +1251,45 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
+    }
+
+    #[test]
+    fn resume_allows_older_db_conversation_and_writes_antigravity_session_id() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("conversation_summaries.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, last_modified_time TEXT, non_top_level INTEGER)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, 0)",
+            ["old-cid", "p.studio", r#"["file:///C:/code/plexar-studio"]"#, "2020-01-01 00:00:00+00:00"],
+        )
+        .unwrap();
+
+        let data_dir = tempfile::tempdir().unwrap();
+        let mgr = PtyManager::new(data_dir.path(), 8522);
+        let pane = Arc::new(TerminalSession::bare("agy-res", "antigravity", "C:/code/plexar-studio"));
+        mgr.insert(pane.clone());
+        let binder = AntigravityBinder::new(Some(d.path().to_path_buf()));
+
+        // Fresh pane without /resume does not steal an old conversation.
+        let info = binder.refresh(&mgr, &pane, None);
+        assert!(info["conversation_id"].is_null());
+
+        // After typing /resume, discovery binds the older conversation and records its id on meta.
+        lock(&pane.meta).resume_typed_at = Some(SystemTime::now());
+        {
+            let st = binder.state(&pane.id);
+            let mut b = lock(&st);
+            b.checked = None;
+            b.discover_checked = None;
+        }
+        let info = binder.refresh(&mgr, &pane, None);
+        assert_eq!(info["conversation_id"].as_str(), Some("old-cid"));
+        assert_eq!(lock(&pane.meta).antigravity_session_id.as_deref(), Some("old-cid"));
+        assert_eq!(lock(&pane.tracker).cli_renamed.as_deref(), Some("p.studio"));
     }
 }

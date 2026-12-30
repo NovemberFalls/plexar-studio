@@ -122,7 +122,10 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
           if (!match && s.codex_session_id) {
             match = available.find((t) => t.harness === "codex" && t.codex_session_id === s.codex_session_id);
           }
-          if (!match && !s.terminalId && !s.codex_session_id) {
+          if (!match && s.antigravity_session_id) {
+            match = available.find((t) => t.harness === "antigravity" && t.antigravity_session_id === s.antigravity_session_id);
+          }
+          if (!match && !s.terminalId && !s.codex_session_id && !s.antigravity_session_id) {
             const candidates = available.filter((t) => t.name === s.name &&
               t.working_dir === s.workdir && (t.harness || getModelHarness(t.model)) === s.harness);
             if (candidates.length === 1) match = candidates[0];
@@ -141,6 +144,7 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
               effort: s.effort,
               fast: s.fast,
               codex_session_id: match.codex_session_id || s.codex_session_id || null,
+              antigravity_session_id: match.antigravity_session_id || s.antigravity_session_id || null,
               status: "running",
               workdir: s.workdir || match.working_dir || "",
               bypassPermissions: match.bypass_permissions || false,
@@ -159,6 +163,8 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
               reattached.push({ ...s, id: allocLocalId(), terminalId: null, status: "error" });
               toast(`Cannot restore "${s.name}": its Codex session ID was not recorded. Saved details were preserved.`, "error");
             }
+          } else if (s.harness === "antigravity" && s.antigravity_session_id) {
+            toResume.push(s);
           }
         }
 
@@ -172,7 +178,7 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
         }
         for (const s of toResume) {
           await createSession(s.name, s.workdir, s.model, {
-            harness: "codex", resumeSessionId: s.codex_session_id,
+            harness: s.harness || "codex", resumeSessionId: s.codex_session_id || s.antigravity_session_id,
             permissionMode: s.permissionMode, effort: s.effort, fast: s.fast,
             bypassPermissions: s.bypassPermissions,
           });
@@ -218,6 +224,7 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
           const newContextPercent = t.context_percent ?? null;
           const newClaudeSessionId = t.claude_session_id || null;
           const newCodexSessionId = t.codex_session_id || s.codex_session_id || null;
+          const newAgySessionId = t.antigravity_session_id || s.antigravity_session_id || null;
           const followsRename = typeof t.name === "string" && t.name.length > 0 && t.name !== s.backendName;
           const newName = followsRename ? t.name : s.name;
           const newBackendName = followsRename ? t.name : s.backendName;
@@ -230,12 +237,13 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
             s.context_percent === newContextPercent &&
             s.claude_session_id === newClaudeSessionId &&
             s.codex_session_id === newCodexSessionId &&
+            s.antigravity_session_id === newAgySessionId &&
             s.backendName === newBackendName
           ) {
             return s;
           }
           changed = true;
-          return { ...s, model: newModel, activityState: newState, tokens: newTokens, cost: newCost, context_percent: newContextPercent, claude_session_id: newClaudeSessionId, codex_session_id: newCodexSessionId, name: newName, backendName: newBackendName };
+          return { ...s, model: newModel, activityState: newState, tokens: newTokens, cost: newCost, context_percent: newContextPercent, claude_session_id: newClaudeSessionId, codex_session_id: newCodexSessionId, antigravity_session_id: newAgySessionId, name: newName, backendName: newBackendName };
         });
 
         const result = reconcileWorkers(toRecords(changed ? updated : prev), terminals as unknown as import("../../types/api").TerminalListItem[], () => allocLocalId() as unknown as string) as unknown as Session[];

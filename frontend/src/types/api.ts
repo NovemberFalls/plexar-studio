@@ -20,6 +20,7 @@ export interface TerminalListItem {
   working_dir?: string;
   parent_id?: string | null;
   codex_session_id?: string | null;
+  antigravity_session_id?: string | null;
   jsonl_path?: string | null;
   claude_session_id?: string | null;
   bypass_permissions?: boolean;
@@ -57,6 +58,7 @@ export interface SessionRecord {
   cost?: number;
   context_percent?: number | null;
   claude_session_id?: string | null;
+  antigravity_session_id?: string | null;
   machineLabel?: string;
   activityState?: ActivityState;
   effort?: string;

@@ -54,6 +54,7 @@ mod tests {
             cost: 0.01,
             context_percent: None,
             origin: None,
+            antigravity_session_id: None,
         }
     }
 

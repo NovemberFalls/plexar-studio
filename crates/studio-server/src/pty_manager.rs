@@ -750,6 +750,17 @@ impl PtyManager {
             m.claude_session_id = plan.claude_session_id.clone();
             m.codex_session_id = plan.codex_session_id.clone();
             m.antigravity_session_id = (s.harness == "antigravity" && !req.resume_session_id.is_empty()).then(|| req.resume_session_id.clone());
+            if let Some(cid) = &m.antigravity_session_id {
+                if let Some(db_title) = crate::antigravity::lookup_conversation_title(&self.home.join(".gemini").join("antigravity-cli"), cid) {
+                    m.cli_title = Some(db_title.clone());
+                    let is_default_name = req.name.trim().is_empty()
+                        || plan.name.strip_prefix("Session ").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+                    if is_default_name {
+                        m.name = db_title;
+                        m.name_source = "cli".into();
+                    }
+                }
+            }
             m.cols = cols;
             m.rows = rows;
             m.effort = req.effort.clone();
@@ -1192,6 +1203,7 @@ impl PtyManager {
             // Codex context comes from codex_usage (M3); null until then.
             context_percent: if s.harness == "codex" { None } else { ctx },
             origin: None,
+            antigravity_session_id: m.antigravity_session_id.clone(),
         }
     }
 
