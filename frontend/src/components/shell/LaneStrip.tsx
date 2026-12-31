@@ -2,7 +2,7 @@
    re-exported here so it stays unit-testable in isolation (see CLAUDE.md
    conventions for pure helpers alongside components). */
 import { ExternalLink, ChevronDown, Cpu } from "lucide-react";
-import type { CSSProperties, DragEvent } from "react";
+import { useState, type CSSProperties, type DragEvent } from "react";
 import { groupWorkers } from "../../subsessions";
 import type { SessionRecord } from "../../types/api";
 
@@ -43,16 +43,45 @@ export function formatDuration(seconds: unknown): string {
   return rem > 0 ? `${m}m${rem}s` : `${m}m`;
 }
 
+export function sortLaneSessions<T extends LaneSession>(
+  list: readonly T[],
+  paneSlotById?: Map<string | number, number> | null,
+): T[] {
+  if (!paneSlotById || typeof paneSlotById.get !== "function") return [...list];
+  return [...list].sort((a, b) => {
+    const sa = paneSlotById.get(a.id);
+    const sb = paneSlotById.get(b.id);
+    if (sa != null && sb != null) return sa - sb;
+    if (sa != null) return -1;
+    if (sb != null) return 1;
+    return 0;
+  });
+}
+
+function dropSide(e: DragEvent<HTMLDivElement>): "before" | "after" {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return rect.width > 0 && e.clientX >= rect.left + rect.width / 2 ? "after" : "before";
+}
+
 interface SessionChipProps {
   session: LaneSession;
   isFocused: boolean;
   paneSlot?: number | null;
   isPoppedOut: boolean;
+  isDragging?: boolean;
+  dropSideHint?: "before" | "after" | null;
   onSelectSession?: (id: string | number) => void;
   onChipDragStart?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
+  onChipDragEnd?: () => void;
+  onChipDragOver?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
+  onChipDragLeave?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
+  onChipDrop?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
 }
 
-function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSession, onChipDragStart }: SessionChipProps) {
+function SessionChip({
+  session, isFocused, paneSlot, isPoppedOut, isDragging = false, dropSideHint = null,
+  onSelectSession, onChipDragStart, onChipDragEnd, onChipDragOver, onChipDragLeave, onChipDrop,
+}: SessionChipProps) {
   // Mirror App.jsx's pane-grid derivation so the strip and the panes cannot
   // disagree: session.status only ever holds running/starting/exited — real
   // activity (busy/thinking/waiting/idle) lives on session.activityState.
@@ -85,6 +114,9 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
     style.background = "color-mix(in srgb, var(--cc-waiting) 12%, transparent)";
     style.border = "1px solid color-mix(in srgb, var(--cc-waiting) 40%, transparent)";
   }
+  if (isDragging) style.opacity = 0.45;
+  if (dropSideHint === "before") style.boxShadow = "-2px 0 0 0 var(--cc-accent)";
+  else if (dropSideHint === "after") style.boxShadow = "2px 0 0 0 var(--cc-accent)";
 
   return (
     <div
@@ -92,6 +124,10 @@ function SessionChip({ session, isFocused, paneSlot, isPoppedOut, onSelectSessio
       tabIndex={0}
       draggable
       onDragStart={(e) => onChipDragStart?.(e, session.id)}
+      onDragEnd={() => onChipDragEnd?.()}
+      onDragOver={(e) => onChipDragOver?.(e, session.id)}
+      onDragLeave={(e) => onChipDragLeave?.(e, session.id)}
+      onDrop={(e) => onChipDrop?.(e, session.id)}
       onClick={() => onSelectSession?.(session.id)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") onSelectSession?.(session.id);
@@ -283,6 +319,7 @@ interface LaneStripProps {
   onSelectSession?: (id: string | number) => void;
   onNew?: () => void;
   onChipDragStart?: (e: DragEvent<HTMLDivElement>, id: string | number) => void;
+  onReorderSession?: (fromId: string | number, targetId: string | number, side: "before" | "after") => void;
   lane?: LaneData | null;
   onOpenLaneDetails?: () => void;
   showAgents?: boolean;
@@ -297,17 +334,53 @@ export default function LaneStrip({
   onSelectSession,
   onNew,
   onChipDragStart,
+  onReorderSession,
   lane,
   onOpenLaneDetails,
   showAgents = true,
   onToggleAgents,
 }: LaneStripProps) {
+  const [dragId, setDragId] = useState<string | number | null>(null);
+  const [overState, setOverState] = useState<{ id: string | number; side: "before" | "after" } | null>(null);
   const all = Array.isArray(sessions) ? sessions : [];
   const { top } = groupWorkers(all as unknown as SessionRecord[]);
   const agentCount = all.length - top.length;
-  const list = showAgents ? all : (top as unknown as LaneSession[]);
+  const rawList = showAgents ? all : (top as unknown as LaneSession[]);
   const hasSlot = paneSlotById && typeof paneSlotById.get === "function";
   const hasPoppedOut = poppedOutIds && typeof poppedOutIds.has === "function";
+  const list = sortLaneSessions(rawList, hasSlot ? paneSlotById : null);
+
+  const handleDragStart = (e: DragEvent<HTMLDivElement>, id: string | number) => {
+    setDragId(id);
+    onChipDragStart?.(e, id);
+  };
+  const handleDragEnd = () => {
+    setDragId(null);
+    setOverState(null);
+  };
+  const handleDragOver = (e: DragEvent<HTMLDivElement>, targetId: string | number) => {
+    if (!onReorderSession || dragId === targetId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const side = dropSide(e);
+    if (overState?.id !== targetId || overState.side !== side) setOverState({ id: targetId, side });
+  };
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>, targetId: string | number) => {
+    if (overState?.id === targetId && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOverState(null);
+  };
+  const handleDrop = (e: DragEvent<HTMLDivElement>, targetId: string | number) => {
+    if (!onReorderSession) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const raw = e.dataTransfer?.getData?.("text/plain") || "";
+    const parsedId = raw.startsWith("session:") ? all.find((s) => String(s.id) === raw.slice(8))?.id ?? null : null;
+    const sourceId = dragId ?? parsedId;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const side = rect.width > 0 ? dropSide(e) : (overState?.id === targetId ? overState.side : "before");
+    setDragId(null);
+    setOverState(null);
+    if (sourceId != null && sourceId !== targetId) onReorderSession(sourceId, targetId, side);
+  };
 
   return (
     <div
@@ -334,8 +407,14 @@ export default function LaneStrip({
               isFocused={session.id === focusedSessionId}
               paneSlot={hasSlot ? (paneSlotById as Map<string | number, number>).get(session.id) : null}
               isPoppedOut={hasPoppedOut ? (poppedOutIds as Set<string | null | undefined>).has(session.terminalId) : false}
+              isDragging={dragId === session.id}
+              dropSideHint={overState?.id === session.id && dragId !== session.id ? overState.side : null}
               onSelectSession={onSelectSession}
-              onChipDragStart={onChipDragStart}
+              onChipDragStart={handleDragStart}
+              onChipDragEnd={handleDragEnd}
+              onChipDragOver={handleDragOver}
+              onChipDragLeave={handleDragLeave}
+              onChipDrop={handleDrop}
             />
           ))}
           <NewChip onNew={onNew} />

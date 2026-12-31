@@ -136,3 +136,32 @@ export function swapSlots(ids: ReadonlyArray<string | null>, fromIdx: number, to
   next[toIdx] = tmp;
   return next;
 }
+
+export function reorderActiveSlots<T extends string | number>(
+  ids: ReadonlyArray<T | null>,
+  fromId: T,
+  targetId: T,
+  side: "before" | "after",
+): (T | null)[] {
+  if (fromId === targetId) return [...ids];
+  const targetIdx = ids.indexOf(targetId);
+  if (targetIdx === -1) return [...ids];
+  const fromIdx = ids.indexOf(fromId);
+  if (fromIdx === -1) {
+    const next = [...ids];
+    next.splice(side === "after" ? targetIdx + 1 : targetIdx, 0, fromId);
+    return next;
+  }
+  const slots: number[] = [];
+  const items: T[] = [];
+  ids.forEach((id, idx) => {
+    if (id != null) { slots.push(idx); items.push(id); }
+  });
+  const fi = items.indexOf(fromId);
+  const [moved] = items.splice(fi, 1);
+  const ti = items.indexOf(targetId);
+  items.splice(side === "after" ? ti + 1 : ti, 0, moved);
+  const next: (T | null)[] = [...ids];
+  slots.forEach((slotIdx, i) => { next[slotIdx] = items[i]; });
+  return next;
+}

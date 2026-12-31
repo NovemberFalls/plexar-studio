@@ -84,10 +84,24 @@ export function groupWorkers(sessions: SessionRecord[]): { top: SessionRecord[];
   return { top, workersOf };
 }
 
-/** Which reattached sessions go back on screen: exactly those that were, or for a
- *  record saved before `inGrid` existed, every session that is not a worker. */
-export function restoredGrid(reattached: SessionRecord[]): string[] {
-  return reattached
-    .filter((s) => (s.inGrid === undefined ? !s.parentTerminalId : s.inGrid))
-    .map((s) => s.id);
+export function restoredGrid(reattached: SessionRecord[]): (string | null)[] {
+  const wanted = reattached.filter((s) => (s.inGrid === undefined ? !s.parentTerminalId : s.inGrid));
+  const hasSlots = wanted.some((s) => typeof s.gridSlot === "number" && Number.isInteger(s.gridSlot) && s.gridSlot >= 0);
+  if (!hasSlots) return wanted.map((s) => s.id);
+  const out: (string | null)[] = [];
+  const unslotted: SessionRecord[] = [];
+  for (const s of wanted) {
+    if (typeof s.gridSlot === "number" && Number.isInteger(s.gridSlot) && s.gridSlot >= 0 && out[s.gridSlot] == null) {
+      while (out.length <= s.gridSlot) out.push(null);
+      out[s.gridSlot] = s.id;
+    } else {
+      unslotted.push(s);
+    }
+  }
+  for (const s of unslotted) {
+    const empty = out.indexOf(null);
+    if (empty >= 0) out[empty] = s.id;
+    else out.push(s.id);
+  }
+  return out;
 }

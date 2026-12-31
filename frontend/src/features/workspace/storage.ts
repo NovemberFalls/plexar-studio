@@ -23,16 +23,22 @@ export function loadSavedSessions(): Session[] {
 }
 
 export function saveSessions(sessions: Session[], activeIds: (string | number | null | undefined)[] = []): void {
-  const shown = new Set(activeIds.filter((id) => id != null));
+  const slotOf = new Map<string | number, number>();
+  activeIds.forEach((id, idx) => { if (id != null && !slotOf.has(id)) slotOf.set(id, idx); });
   const toSave = sessions
     .filter((s) => s.status !== "history")
     .map(({ name, model, workdir, terminalId, harness, codex_session_id,
       claude_session_id, antigravity_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone, id,
-      machine, machineLabel, remoteId }) => ({
-      inGrid: shown.has(id), name, model, workdir, terminalId, harness, codex_session_id,
-      claude_session_id, antigravity_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone,
-      machine, machineLabel, remoteId,
-    }));
+      machine, machineLabel, remoteId }) => {
+      const slot = slotOf.get(id);
+      return {
+        inGrid: slot != null,
+        ...(slot != null ? { gridSlot: slot } : {}),
+        name, model, workdir, terminalId, harness, codex_session_id,
+        claude_session_id, antigravity_session_id, permissionMode, effort, fast, bypassPermissions, backendName, parentTerminalId, fromPhone,
+        machine, machineLabel, remoteId,
+      };
+    });
   lsSave(SESSIONS_KEY, toSave);
 }
 

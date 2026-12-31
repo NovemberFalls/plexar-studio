@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.2] - 2026-12-30
+
+### Fixed
+- Top session strip (`LaneStrip`) now displays placed sessions in ascending pane-slot order (`1, 2, 3, ...`) instead of creation order, with unplaced sessions after.
+- Grid slot positions (`gridSlot`) are now persisted and restored across reloads.
+
+### Added
+- Drag and drop session chips in the top session strip to reorder their pane slots (with left/right drop indicator).
+
 ## [3.4.1] - 2026-12-30
 
 ### Added

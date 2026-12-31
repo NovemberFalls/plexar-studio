@@ -53,6 +53,7 @@ export interface SessionRecord {
   parentTerminalId?: string | null;
   fromPhone?: boolean;
   inGrid?: boolean;
+  gridSlot?: number | null;
   bypassPermissions?: boolean;
   tokens?: number;
   cost?: number;

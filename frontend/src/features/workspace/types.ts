@@ -34,6 +34,7 @@ export interface Session {
   backendName?: string;
   parentTerminalId?: string | null;
   fromPhone?: boolean;
+  gridSlot?: number | null;
   machine?: string | null;
   machineLabel?: string;
   remoteId?: string | null;

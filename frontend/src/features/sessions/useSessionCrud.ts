@@ -4,7 +4,7 @@ import type { ToastAction, ToastType } from "../../components/Toast";
 import { getModelProvider } from "../../components/TopBar";
 import { parseLocalModelId } from "../../modelCatalog";
 import { DEFAULT_SPAWN_COLS, DEFAULT_SPAWN_ROWS } from "../../utils/terminalFit";
-import { pageOfSlot, swapSlots } from "../../utils/paneLayout";
+import { pageOfSlot, reorderActiveSlots, swapSlots } from "../../utils/paneLayout";
 import { peersApi, peerCreateBody, peerSessionRecord, describePeerStatus } from "../../utils/peers";
 import type { PeerEntry, RemoteSessionRow } from "../../types/api";
 import { RECENTS_KEY, errMessage, type CreateOptions, type Session } from "../workspace/types";
@@ -32,6 +32,7 @@ export interface UseSessionCrudResult {
   selectSession: (id: string | number) => void;
   placeSession: (sessionId: string | number, slotIndex: number, opts?: { insert?: boolean }) => void;
   swapPanes: (fromIdx: number, toIdx: number) => void;
+  reorderSession: (fromId: string | number, targetId: string | number, side: "before" | "after") => void;
   forkSession: (sessionId: string | number) => void;
   renameSession: (localId: string | number, newName: string, syncClaude?: boolean) => Promise<void>;
 }
@@ -188,6 +189,28 @@ export function useSessionCrud(args: UseSessionCrudArgs): UseSessionCrudResult {
     setActiveIds((prev) => swapSlots(prev as (string | null)[], fromIdx, toIdx));
   }, [setActiveIds]);
 
+  const reorderSession = useCallback((fromId: string | number, targetId: string | number, side: "before" | "after") => {
+    if (fromId === targetId) return;
+    setActiveIds((prev) => {
+      if (prev.includes(targetId)) return reorderActiveSlots(prev, fromId, targetId, side);
+      const fromIdx = prev.indexOf(fromId);
+      if (fromIdx === -1) return prev;
+      const lastPlaced = [...prev].reverse().find((id): id is string | number => id != null);
+      if (lastPlaced == null || lastPlaced === fromId) return prev;
+      return reorderActiveSlots(prev, fromId, lastPlaced, "after");
+    });
+    setSessions((prev) => {
+      const fi = prev.findIndex((s) => s.id === fromId);
+      const ti = prev.findIndex((s) => s.id === targetId);
+      if (fi < 0 || ti < 0) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fi, 1);
+      const newTi = next.findIndex((s) => s.id === targetId);
+      next.splice(side === "after" ? newTi + 1 : newTi, 0, moved);
+      return next;
+    });
+  }, [setActiveIds]);
+
   const forkSession = useCallback((sessionId: string | number) => {
     const session = sessions.find((s) => s.id === sessionId);
     if (!session) return;
@@ -217,5 +240,5 @@ export function useSessionCrud(args: UseSessionCrudArgs): UseSessionCrudResult {
     }
   }, [sessions, toast]);
 
-  return { sessions, setSessions, sessionsRef, createSession, removeSession, selectSession, placeSession, swapPanes, forkSession, renameSession };
+  return { sessions, setSessions, sessionsRef, createSession, removeSession, selectSession, placeSession, swapPanes, reorderSession, forkSession, renameSession };
 }

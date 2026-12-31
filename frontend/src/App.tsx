@@ -249,7 +249,7 @@ export default function App() {
 
   const {
     sessions, setSessions, sessionsRef, createSession, removeSession,
-    selectSession, placeSession, swapPanes, forkSession, renameSession,
+    selectSession, placeSession, swapPanes, reorderSession, forkSession, renameSession,
   } = useSessionCrud({
     model, harness, permissionMode, effort, fast,
     setActiveIds, addLocations, setRecentLocations,
@@ -852,6 +852,7 @@ export default function App() {
               e.dataTransfer.effectAllowed = "move";
               e.dataTransfer.setData("text/plain", `session:${sessionId}`);
             }}
+            onReorderSession={reorderSession}
             lane={laneStripData}
             onOpenLaneDetails={() => setActiveSection("engine")}
             showAgents={showAgents}

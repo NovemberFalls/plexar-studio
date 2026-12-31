@@ -156,6 +156,7 @@ export function useSessionLifecycle({ sessions, setSessions, activeIds, setActiv
               ...(match.parent_id ? { parentTerminalId: match.parent_id } : {}),
               ...(s.fromPhone ? { fromPhone: true } : {}),
               inGrid: s.inGrid,
+              ...(typeof s.gridSlot === "number" ? { gridSlot: s.gridSlot } : {}),
             });
           } else if (s.harness === "codex") {
             if (s.codex_session_id) toResume.push(s);
