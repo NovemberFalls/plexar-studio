@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.1] - 2026-12-30
+
+### Added
+- `plexar-studio-cli relay <peer> <text>` (`POST /api/agent/relay`) for one-shot cross-harness peer messaging between live Studio sessions (Claude Code, Codex, Antigravity, Plexar Harness) without needing `adopt`. Prepends sender metadata by default (override with `--prefix`), spills payloads over 2048 bytes to a temp relay file, waits for target idle (`--timeout-ms`), and enforces permission-escalation, human-approval, shell-target, and active-bridge guards.
+- Documented `relay` in `skills/plexar-studio-workers/SKILL.md`.
+
 ## [3.4.0] - 2026-12-30
 
 ### Added

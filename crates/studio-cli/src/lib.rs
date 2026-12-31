@@ -318,6 +318,18 @@ pub fn dispatch(a: &Args, t: &dyn Transport, stdin: &mut dyn FnMut() -> String, 
             "whoami" => c.call("GET", "/api/agent/whoami", None, &[], 60.0),
             "list" => c.call("GET", "/api/agent/children", None, &[], 60.0),
             "peers" => c.call("GET", "/api/agent/peers", None, &[], 60.0),
+            "relay" => {
+                let text = c.stdin_or(a.s("text").unwrap_or(""));
+                let ms = a.i("timeout_ms").unwrap_or(60_000);
+                let mut body = Map::new();
+                body.insert("peer".into(), json!(a.s("peer")));
+                body.insert("text".into(), json!(text));
+                body.insert("timeout_ms".into(), json!(ms));
+                if let Some(p) = a.s("prefix") {
+                    body.insert("prefix".into(), json!(p));
+                }
+                c.call("POST", "/api/agent/relay", Some(Value::Object(body)), &[], ms.max(0) as f64 / 1000.0 + 30.0)
+            }
             "spawn" => {
                 let mut body = Map::new();
                 for k in ["name", "harness", "model", "effort", "cwd", "worktree"] {

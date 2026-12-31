@@ -63,6 +63,7 @@ fn specs() -> Vec<Spec> {
         s("whoami", vec![], vec![]),
         s("list", vec![], vec![]),
         s("peers", vec![], vec![]),
+        s("relay", vec![opt("prefix", Kind::Str), timeout(60_000)], vec![pos("peer"), pos("text")]),
         s(
             "spawn",
             ["name", "harness", "model", "effort", "cwd", "worktree", "orch-run", "orch-node", "brief-sha256", "prompt"].iter().map(|n| opt(n, Kind::Str)).collect(),
@@ -430,6 +431,6 @@ mod tests {
             let e = p(&[name, "-h"]).unwrap_err();
             assert_eq!((e.code, e.stdout.as_str()), (0, *text), "{name}");
         }
-        assert_eq!(help::SUBCOMMANDS.len(), 18);
+        assert_eq!(help::SUBCOMMANDS.len(), 19);
     }
 }

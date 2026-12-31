@@ -800,3 +800,75 @@ async fn approval_long_poll_returns_when_answered() {
     assert_eq!(st, 200);
     assert_eq!(body["approval"]["status"], "denied");
 }
+
+#[tokio::test]
+async fn relay_delivers_cross_harness_and_enforces_boundaries() {
+    let w = world();
+    w.mgr.insert(session("ag1", None, "tok-ag1", "branchive", "antigravity", "idle", false));
+    w.mgr.insert(session("sh1", None, "tok-sh1", "shellpane", "shell", "idle", false));
+    w.mgr.insert(session("bp1", None, "tok-bp1", "power", "antigravity", "idle", true));
+    w.mgr.insert(session("bp2", None, "tok-bp2", "power2", "claude-code", "idle", true));
+    w.mgr.insert(session("wait1", None, "tok-w1", "asker", "codex", "waiting", false));
+
+    let (st, body) = call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "branchive", "text": "ping"}))).await;
+    assert_eq!(st, 200, "{body}");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["file_handoff"], false);
+    assert_eq!(body["from"], json!({"id": "p1", "name": "Session 3", "harness": "claude-code"}));
+    assert_eq!(body["to"], json!({"id": "ag1", "name": "branchive", "harness": "antigravity"}));
+
+    let (st, body) = call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "ag1", "text": "hi", "prefix": "[CUSTOM]"}))).await;
+    assert_eq!(st, 200, "{body}");
+    let (st, body) = call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "ag1", "text": "raw", "prefix": ""}))).await;
+    assert_eq!(st, 200, "{body}");
+
+    let big = "x".repeat(crate::mailbox::relay::RELAY_INLINE_MAX + 50);
+    let (st, body) = call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "branchive", "text": big}))).await;
+    assert_eq!(st, 200, "{body}");
+    assert_eq!(body["file_handoff"], true);
+
+    {
+        let pasted = w.pasted.lock().unwrap();
+        assert_eq!(pasted[0], ("ag1".to_string(), "[PEER MESSAGE from 'Session 3' (p1, claude-code)]\nping".to_string()));
+        assert_eq!(pasted[1], ("ag1".to_string(), "[CUSTOM]\nhi".to_string()));
+        assert_eq!(pasted[2], ("ag1".to_string(), "raw".to_string()));
+        assert!(pasted[3].1.contains("saved to:"), "expected file handoff prompt, got: {}", pasted[3].1);
+    }
+
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", None, Some(json!({"peer": "ag1", "text": "x"}))).await.0, 401);
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "p1", "text": "x"}))).await.0, 400);
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "Session 3", "text": "x"}))).await.0, 400);
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "shellpane", "text": "x"}))).await.0, 409);
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "asker", "text": "x"}))).await.0, 409);
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "power", "text": "x"}))).await.0, 403);
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-bp2"), Some(json!({"peer": "power", "text": "allowed"}))).await.0, 200);
+
+    w.mgr.insert(session("dup1", None, "tok-d1", "twin", "claude-code", "idle", false));
+    w.mgr.insert(session("dup2", None, "tok-d2", "twin", "antigravity", "idle", false));
+    assert_eq!(call(&w.app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "twin", "text": "x"}))).await.0, 409);
+}
+
+#[tokio::test]
+async fn relay_refuses_when_session_is_in_active_bridge() {
+    use crate::mailbox::{MailboxApi, MailboxManager, MbDeps, SessionInfo};
+    let w = world();
+    let m = w.mgr.clone();
+    let mb_deps = MbDeps {
+        lookup: Arc::new(move |id| m.get_terminal(id).map(|s| SessionInfo { name: s.name(), alive: s.is_alive(), state: "idle".into() })),
+        paste: Arc::new(|_, _| Box::pin(async { true })),
+        idle: Arc::new(|_, _| Box::pin(async { true })),
+    };
+    let mb = Arc::new(MailboxApi::with_manager(Arc::new(MailboxManager::new(mb_deps)), "http://127.0.0.1:8520"));
+    let api = Arc::new(
+        AgentApi::with_deps(w.mgr.clone(), w.api.deps.clone())
+            .with_home(w.home.path().to_path_buf())
+            .with_tuning(w.api.tuning.clone())
+            .with_mailbox(mb.clone()),
+    );
+    let app = router(api);
+    let started = mb.manager().start("p1", &["p2".into()], "topic", 4, "http://127.0.0.1:8520").await;
+    assert_eq!(started["ok"], true, "{started}");
+    let (st, body) = call(&app, "POST", "/api/agent/relay", Some("tok-p1"), Some(json!({"peer": "p2", "text": "hi"}))).await;
+    assert_eq!(st, 409, "{body}");
+    mb.manager().shutdown_cleanup();
+}

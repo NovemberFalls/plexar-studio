@@ -134,7 +134,7 @@ impl AgentApi {
     }
 
     /// Any live session but the caller, by id or exact unique name.
-    fn resolve_peer(&self, caller: &TerminalSession, rf: &str) -> Result<Arc<TerminalSession>, (u16, String)> {
+    pub(crate) fn resolve_peer(&self, caller: &TerminalSession, rf: &str) -> Result<Arc<TerminalSession>, (u16, String)> {
         if let Some(s) = self.mgr.get_terminal(rf) {
             if s.is_alive() && s.id != caller.id {
                 return Ok(s);

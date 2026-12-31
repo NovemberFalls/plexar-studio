@@ -92,6 +92,23 @@ ps peers                              # the user's other sessions (read-only)
 ps close reviewer
 ```
 
+## Peer-to-peer cross-harness relay
+
+```bash
+ps peers
+ps relay branchive "Finished the build — ready for your check."
+ps relay 9f8f5fbc - --prefix "[FROM implementor]" < note.txt
+ps relay branchive "raw text" --prefix ""
+```
+
+`relay` sends a one-shot message to any live agent session across Claude Code, Codex,
+Antigravity, and Plexar Harness (by id or unique name from `peers`) without needing
+`adopt`. By default Studio prepends `[PEER MESSAGE from '<name>' (<id>, <harness>)]`
+so the recipient knows who to reply to. Large messages (> 2048 bytes) automatically
+hand off through a temp relay file. Refuses shell targets, sessions blocked on a human
+question/approval, sessions in an active mailbox bridge, and non-bypass callers trying
+to message a bypass-permissions session.
+
 ## Standing agents: clear, adopt, refresh yourself, events, roster
 
 ```bash

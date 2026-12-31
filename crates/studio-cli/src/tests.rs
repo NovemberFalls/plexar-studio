@@ -336,3 +336,18 @@ fn machine_argument_parsing() {
         assert_eq!(p(bad).unwrap_err().code, 2, "{bad:?}");
     }
 }
+
+#[test]
+fn relay_request_shapes() {
+    let f = Fake::new(vec![]);
+    assert_eq!(run(&["relay", "branchive", "hello"], &f, "").0, 0);
+    assert_eq!(run(&["relay", "9f8f5fbc", "-", "--prefix", "[FROM X]", "--timeout-ms", "15000"], &f, "piped body").0, 0);
+    assert_eq!(run(&["relay", "branchive", "raw", "--prefix", ""], &f, "").0, 0);
+    let seen = f.seen.borrow();
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path, "/api/agent/relay");
+    assert_eq!(seen[0].body, Some(json!({"peer": "branchive", "text": "hello", "timeout_ms": 60_000})));
+    assert_eq!(seen[1].body, Some(json!({"peer": "9f8f5fbc", "text": "piped body", "timeout_ms": 15_000, "prefix": "[FROM X]"})));
+    assert_eq!(seen[2].body, Some(json!({"peer": "branchive", "text": "raw", "timeout_ms": 60_000, "prefix": ""})));
+    assert_eq!(argparse::parse(&["--machine", "pr_1", "relay", "w", "hi"].iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_err().code, 2);
+}

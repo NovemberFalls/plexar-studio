@@ -269,18 +269,19 @@ impl Services {
                 })
             });
         }
-        let agents = Arc::new(
-            agents::AgentApi::with_deps(terminals.clone(), deps)
-                .with_home(home.clone())
-                .with_binders(codex.clone(), antigravity.clone()),
-        );
-
         let mailbox = {
             let cell = cell.clone();
             let hook: mailbox::SpendHook =
                 Arc::new(move |scope| cell.get().and_then(|m| m.spend.check_start(scope)).map(|s| (spend::spend_error_text(&s), s)));
             Arc::new(mailbox::MailboxApi::new(terminals.clone()).with_spend_hook(hook))
         };
+
+        let agents = Arc::new(
+            agents::AgentApi::with_deps(terminals.clone(), deps)
+                .with_home(home.clone())
+                .with_binders(codex.clone(), antigravity.clone())
+                .with_mailbox(mailbox.clone()),
+        );
 
         let hooks = remote_hooks(&terminals, &uploads, &system, &cell, &codex, &antigravity, &framework, &harness, &agents);
         let remote = remote::Remote::new(core.clone(), terminals.clone(), &data_dir, hooks);

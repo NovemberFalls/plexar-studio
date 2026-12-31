@@ -1,17 +1,18 @@
 //! GENERATED from `python web/studio_cli.py <cmd> -h` (COLUMNS=80). Do not edit by hand.
 
 pub const MAIN: &str = r####"usage: plexar-studio [-h] [--machine PEER]
-                     {whoami,list,peers,spawn,prompt,send,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
+                     {whoami,list,peers,relay,spawn,prompt,send,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
                      ...
 
 plexar-studio workers CLI -- the agent-facing front of /api/agent/*
 (agent_api.py).
 
 positional arguments:
-  {whoami,list,peers,spawn,prompt,send,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
+  {whoami,list,peers,relay,spawn,prompt,send,run,wait,wait-output,read,keys,close,clear,adopt,self-refresh,approval,events,roster}
     send                type a line into a worker and submit it (as prompt)
     list                your live workers
     peers               every other live session (read-only; adopt to control)
+    relay               send a one-shot message to any live peer session
     clear               reset a worker's conversation, confirmed
     adopt               ask the user to make a peer one of your workers
     self-refresh        clear YOURSELF and restart on a boot line
@@ -40,6 +41,18 @@ options:
 
 options:
   -h, --help  show this help message and exit
+"####),
+    ("relay", r####"usage: plexar-studio relay [-h] [--prefix PREFIX] [--timeout-ms TIMEOUT_MS]
+                           peer text
+
+positional arguments:
+  peer                  session id or unique name from `peers`
+  text                  '-' reads from stdin
+
+options:
+  -h, --help            show this help message and exit
+  --prefix PREFIX       header line above text ("" omits default sender tag)
+  --timeout-ms TIMEOUT_MS
 "####),
     ("spawn", r####"usage: plexar-studio spawn [-h] [--name NAME] [--harness HARNESS]
                            [--model MODEL] [--effort EFFORT] [--cwd CWD]

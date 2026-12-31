@@ -159,6 +159,7 @@ pub struct AgentApi {
     pub(crate) home: PathBuf,
     pub(crate) codex: Option<Arc<crate::codex_bind::CodexBinder>>,
     pub(crate) antigravity: Option<Arc<crate::antigravity::AntigravityBinder>>,
+    pub(crate) mailbox: Option<Arc<crate::mailbox::MailboxApi>>,
     pub tuning: Tuning,
     pub(crate) approvals: Mutex<IndexMap<String, approvals::Approval>>,
     pub(crate) events: Mutex<HashMap<String, events::EventState>>,
@@ -179,6 +180,7 @@ impl AgentApi {
             home: dirs::home_dir().unwrap_or_default(),
             codex: None,
             antigravity: None,
+            mailbox: None,
             tuning: Tuning::default(),
             approvals: Mutex::new(IndexMap::new()),
             events: Mutex::new(HashMap::new()),
@@ -193,6 +195,11 @@ impl AgentApi {
     ) -> Self {
         self.codex = Some(codex);
         self.antigravity = Some(antigravity);
+        self
+    }
+
+    pub fn with_mailbox(mut self, mailbox: Arc<crate::mailbox::MailboxApi>) -> Self {
+        self.mailbox = Some(mailbox);
         self
     }
 
@@ -494,6 +501,7 @@ pub fn router(api: Arc<AgentApi>) -> Router {
         .route("/api/agent/whoami", get(whoami))
         .route("/api/agent/children", get(list_children))
         .route("/api/agent/peers", get(peers))
+        .route("/api/agent/relay", post(relay_peer))
         .route("/api/agent/spawn", post(spawn))
         .route("/api/agent/adopt", post(approvals::adopt))
         .route("/api/agent/events", get(events::events))
@@ -561,6 +569,87 @@ fn alias(h: &str) -> String {
         other => other,
     }
     .to_string()
+}
+
+async fn relay_peer(State(api): Api, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(caller) = api.caller(&headers) else { return err(401, UNAUTH) };
+    let b = json_body(&body);
+    let rf = match b.get("peer") {
+        Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+        _ => return err(400, "peer must be a session id or name"),
+    };
+    let same_name_other = api.mgr.all().iter().any(|s| s.is_alive() && s.id != caller.id && s.name() == rf);
+    if rf == caller.id || (rf == caller.name() && !same_name_other) {
+        return err(400, "a session cannot relay to itself");
+    }
+    let target = match api.resolve_peer(&caller, &rf) {
+        Ok(t) => t,
+        Err((st, msg)) => return err(st, &msg),
+    };
+    if target.harness == "shell" {
+        return err(409, "cannot relay a peer message to a shell session");
+    }
+    if target.bypass_permissions && !caller.bypass_permissions {
+        return err(
+            403,
+            &format!("{} runs with bypassed permissions and this session does not; relaying to it would escalate", repr(&target.name())),
+        );
+    }
+    if let Some(mb) = &api.mailbox {
+        let busy = mb.busy_ids();
+        if busy.contains(&caller.id) || busy.contains(&target.id) {
+            return err(409, "one or both sessions already in an active bridge");
+        }
+    }
+    let text = match b.get("text") {
+        Some(Value::String(s)) if !s.trim().is_empty() && s.len() <= MAX_PROMPT_BYTES => s.clone(),
+        _ => return err(400, "text must be a non-empty string under 100 KB"),
+    };
+    let prefix = match b.get("prefix") {
+        None | Some(Value::Null) => Some(format!("[PEER MESSAGE from {} ({}, {})]", repr(&caller.name()), caller.id, caller.harness)),
+        Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::String(s)) if s.len() <= 1000 => Some(s.clone()),
+        Some(_) => return err(400, "prefix must be a string of at most 1000 characters"),
+    };
+    let timeout_ms = match b.get("timeout_ms") {
+        None | Some(Value::Null) => 60_000i64,
+        Some(v) => match pyfmt::to_int(v) {
+            Some(n) => n,
+            None => return err(400, "timeout_ms must be an integer"),
+        },
+    };
+    let wait_dur = Duration::from_millis(timeout_ms.clamp(0, WAIT_MAX_MS) as u64);
+    let waiting = |s: &TerminalSession| api.state_of(s) == "waiting" || s.pending().is_some();
+    if waiting(&target) {
+        return err(409, "target session is blocked on a question or approval; wait for the user to answer it");
+    }
+    if !(api.deps.idle)(target.id.clone(), wait_dur).await {
+        return err(409, "target session is busy \u{2014} try again when it is idle");
+    }
+    if waiting(&target) {
+        return err(409, "target session is blocked on a question or approval; wait for the user to answer it");
+    }
+    let full_text = match &prefix {
+        Some(p) => format!("{p}\n{text}"),
+        None => text,
+    };
+    let file_handoff = full_text.len() > crate::mailbox::relay::RELAY_INLINE_MAX;
+    let inject = match crate::mailbox::relay::maybe_file_handoff(&full_text, Some(&caller.name())).await {
+        Ok(t) => t,
+        Err(e) => return err(500, &format!("could not write relay file: {e}")),
+    };
+    if !(api.deps.paste)(target.id.clone(), inject).await {
+        return err(502, "relay write failed");
+    }
+    json_resp(
+        200,
+        json!({
+            "ok": true,
+            "from": {"id": caller.id, "name": caller.name(), "harness": caller.harness},
+            "to": {"id": target.id, "name": target.name(), "harness": target.harness},
+            "file_handoff": file_handoff,
+        }),
+    )
 }
 
 async fn spawn(State(api): Api, headers: HeaderMap, body: Bytes) -> Response {
