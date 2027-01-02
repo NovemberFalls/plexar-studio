@@ -11,6 +11,7 @@ pub enum StudioEvent {
     SystemStatsUpdated { seq: u64, stats: crate::system::SystemStats },
     SubagentsUpdated { seq: u64, subagents: serde_json::Value },
     ApprovalsUpdated { seq: u64, agent_approvals: Vec<serde_json::Value> },
+    FocusTerminal { seq: u64, id: String, focus_input: bool },
 }
 
 impl StudioEvent {
@@ -19,7 +20,8 @@ impl StudioEvent {
             Self::Snapshot { seq, .. } | Self::TerminalUpdated { seq, .. }
             | Self::TerminalRemoved { seq, .. } | Self::AttentionChanged { seq, .. }
             | Self::Heartbeat { seq } | Self::SystemStatsUpdated { seq, .. }
-            | Self::SubagentsUpdated { seq, .. } | Self::ApprovalsUpdated { seq, .. } => *seq,
+            | Self::SubagentsUpdated { seq, .. } | Self::ApprovalsUpdated { seq, .. }
+            | Self::FocusTerminal { seq, .. } => *seq,
         }
     }
 }
@@ -157,6 +159,17 @@ mod tests {
         let val = serde_json::to_value(&ev).unwrap();
         assert_eq!((ev.seq(), val["kind"].as_str(), val["seq"].as_u64()), (8, Some("approvals_updated"), Some(8)));
         assert_eq!(val["agent_approvals"][0]["id"], "a1");
+        assert_eq!(serde_json::from_value::<StudioEvent>(val).unwrap(), ev);
+    }
+
+    #[test]
+    fn focus_terminal_roundtrip_and_kind() {
+        let ev = StudioEvent::FocusTerminal { seq: 9, id: "t-9".to_string(), focus_input: true };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(
+            (ev.seq(), val["kind"].as_str(), val["seq"].as_u64(), val["id"].as_str(), val["focus_input"].as_bool()),
+            (9, Some("focus_terminal"), Some(9), Some("t-9"), Some(true))
+        );
         assert_eq!(serde_json::from_value::<StudioEvent>(val).unwrap(), ev);
     }
 }

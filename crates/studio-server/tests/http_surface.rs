@@ -139,3 +139,34 @@ async fn version_has_app_key() {
     assert!(body["app"].is_string());
     assert_eq!(body["runtime"], "rust");
 }
+
+#[tokio::test]
+async fn leap_native_routes_enforce_origin_and_validate_inputs() {
+    let d = tempfile::tempdir().unwrap();
+    let core = Arc::new(routes::AppState::new(SettingsStore::new(d.path())));
+    let mgr = Arc::new(studio_server::pty_manager::PtyManager::new(d.path(), 8520));
+    let full = studio_server::app(&studio_server::Services::basic(core, mgr));
+    let post = |path: &str, origin: Option<&str>, payload: &'static str| {
+        let mut b = Request::post(path)
+            .header("host", "127.0.0.1:8520")
+            .header("content-type", "application/json");
+        if let Some(o) = origin {
+            b = b.header("origin", o);
+        }
+        b.body(Body::from(payload)).unwrap()
+    };
+    let (s, _) = send(full.clone(), post("/api/terminals/missing/focus", None, "{}")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = send(
+        full.clone(),
+        post("/api/terminals/missing/focus", Some("https://evil.example"), "{}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = send(full.clone(), post("/api/terminals/missing/prompt", None, "{}")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = send(full.clone(), post("/api/terminals/missing/prompt", None, "not-json")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = send(full, get("/api/terminals/missing/latest-assistant", "127.0.0.1:8520", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

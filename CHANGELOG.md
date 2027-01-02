@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.3] - 2027-01-02
+
+### Added
+- `POST /api/terminals/{id}/focus` and `FocusTerminal` SSE event so native clients (Plexar Leap) can switch to and focus a session pane directly without UI clicking.
+- `POST /api/terminals/{id}/prompt` with idle wait (1000ms typing quiet window), waiting/approval and active-bridge `409` refusals, >2048-byte relay file handoff, and bracketed-paste submission.
+- Upgraded `GET /api/terminals/{id}/latest-assistant` to resolve across Claude Code, Antigravity, Codex, and Plexar Harness/shell sessions.
+
 ## [3.4.2] - 2026-12-30
 
 ### Fixed

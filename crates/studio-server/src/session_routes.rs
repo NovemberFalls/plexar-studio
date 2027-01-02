@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
+    body::Bytes,
     extract::{Path as UrlPath, Query, State},
     http::{header, HeaderValue, StatusCode},
     middleware,
@@ -15,10 +16,11 @@ use axum::{
         sse::{Event, Sse},
         IntoResponse, Response,
     },
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use studio_protocol::events::StudioEvent;
 
 use crate::pty_manager::{PtyManager, TerminalSession};
 use crate::transcripts;
@@ -32,6 +34,8 @@ pub struct SessionApi {
     pub codex: Arc<crate::codex_bind::CodexBinder>,
     /// Antigravity conversation binding (usage + native transcript).
     pub antigravity: Arc<crate::antigravity::AntigravityBinder>,
+    pub mailbox: Arc<crate::mailbox::MailboxApi>,
+    pub events: Arc<crate::events::EventBus>,
 }
 
 type St = Arc<SessionApi>;
@@ -45,6 +49,9 @@ pub fn router(api: St) -> Router {
         .route("/api/terminals/{id}/workflows", get(workflows))
         .route("/api/terminals/{id}/usage", get(usage))
         .route("/api/terminals/{id}/transcript", get(codex_transcript))
+        .route("/api/terminals/{id}/focus", post(focus_terminal))
+        .route("/api/terminals/{id}/prompt", post(prompt_terminal))
+        .route("/api/terminals/{id}/latest-assistant", get(latest_assistant))
         .route("/api/awareness", get(awareness))
         .route("/api/history", get(history))
         .route("/api/history/{session_id}/messages", get(history_messages))
@@ -277,6 +284,207 @@ async fn codex_transcript(State(api): State<St>, UrlPath(id): UrlPath<String>, Q
 
 // /api/subagents and /api/terminals/{id}/subagents/{agent_id} are served by
 // `crate::subagents::router` (one owner per path).
+
+fn parse_opt_object(body: &Bytes) -> Result<Map<String, Value>, Response> {
+    if body.is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(m)) => Ok(m),
+        _ => Err(err(StatusCode::BAD_REQUEST, "request body must be a JSON object")),
+    }
+}
+
+fn waiting_response(s: &TerminalSession) -> Option<Response> {
+    let pending = s.pending();
+    let state = s.tracker.lock().unwrap_or_else(|p| p.into_inner()).tick();
+    if state == "waiting" || pending.is_some() {
+        Some(
+            (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "reason": "waiting_approval",
+                    "error": "Session is waiting on a question or approval",
+                    "pending": pending,
+                })),
+            )
+                .into_response(),
+        )
+    } else {
+        None
+    }
+}
+
+fn join_text_blocks(msg: &Value) -> Option<String> {
+    let text = msg
+        .get("blocks")?
+        .as_array()?
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.is_empty()).then_some(text)
+}
+
+async fn focus_terminal(State(api): State<St>, UrlPath(id): UrlPath<String>, body: Bytes) -> Response {
+    let b = match parse_opt_object(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let focus_input = b.get("focus_input").and_then(Value::as_bool).unwrap_or(true);
+    match api.mgr.get_terminal(&id) {
+        Some(s) if s.is_alive() => {}
+        _ => return not_found(),
+    }
+    api.events.publish(StudioEvent::FocusTerminal { seq: api.events.next_seq(), id: id.clone(), focus_input });
+    Json(json!({"ok": true, "id": id, "focus_input": focus_input})).into_response()
+}
+
+async fn prompt_terminal(State(api): State<St>, UrlPath(id): UrlPath<String>, body: Bytes) -> Response {
+    let b = match serde_json::from_slice::<Value>(&body) {
+        Ok(Value::Object(m)) => m,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "request body must be a JSON object"}))).into_response(),
+    };
+    let Some(s) = api.mgr.get_terminal(&id).filter(|s| s.is_alive()) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"ok": false, "error": "Terminal not found"}))).into_response();
+    };
+    let text = match b.get("text").and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() && t.len() <= crate::agents::MAX_PROMPT_BYTES => t.to_string(),
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "text must be a non-empty string under 100 KB"}))).into_response(),
+    };
+    let focus = b.get("focus").and_then(Value::as_bool).unwrap_or(true);
+    let wait_idle_ms = match b.get("wait_idle_ms") {
+        None | Some(Value::Null) => 5_000i64,
+        Some(v) => match v.as_i64() {
+            Some(n) => n.clamp(0, 60_000),
+            None => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "wait_idle_ms must be an integer"}))).into_response(),
+        },
+    };
+    if let Some(resp) = waiting_response(&s) {
+        return resp;
+    }
+    if api.mailbox.busy_ids().contains(&s.id) {
+        return (StatusCode::CONFLICT, Json(json!({"ok": false, "reason": "in_bridge", "error": "Session is in an active bridge"}))).into_response();
+    }
+    if !crate::injection::wait_for_idle_simple(&*api.mgr, &id, Duration::from_millis(wait_idle_ms as u64)).await {
+        if let Some(resp) = waiting_response(&s) {
+            return resp;
+        }
+        return (StatusCode::CONFLICT, Json(json!({"ok": false, "reason": "busy", "error": "Session is busy"}))).into_response();
+    }
+    if let Some(resp) = waiting_response(&s) {
+        return resp;
+    }
+    if focus {
+        api.events.publish(StudioEvent::FocusTerminal { seq: api.events.next_seq(), id: id.clone(), focus_input: true });
+    }
+    if !matches!(s.harness.as_str(), "claude-code" | "codex" | "antigravity") {
+        s.record_submitted_turn(&text);
+    }
+    let use_bp = matches!(s.harness.as_str(), "claude-code" | "codex" | "antigravity" | "plexar-harness")
+        || s.screen.lock().unwrap_or_else(|p| p.into_inner()).screen().bracketed_paste();
+    let (ok, file_handoff) = if use_bp {
+        let handoff = text.len() > crate::mailbox::relay::RELAY_INLINE_MAX;
+        let inject = match crate::mailbox::relay::maybe_file_handoff(&text, None).await {
+            Ok(t) => t,
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": format!("could not write relay file: {e}")}))).into_response(),
+        };
+        (crate::injection::paste_and_submit(&*api.mgr, &id, &inject).await, handoff)
+    } else {
+        let trimmed = text.trim_end_matches(['\r', '\n']);
+        if trimmed.contains(['\r', '\n']) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "multi-line prompt requires bracketed paste"}))).into_response();
+        }
+        (api.mgr.write_pty_async(&id, &format!("{trimmed}\r")).await, false)
+    };
+    if !ok {
+        return (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "error": "PTY write failed"}))).into_response();
+    }
+    Json(json!({"ok": true, "id": s.id, "name": s.name(), "file_handoff": file_handoff})).into_response()
+}
+
+async fn latest_assistant(State(api): State<St>, UrlPath(id): UrlPath<String>) -> Response {
+    let Some(s) = api.mgr.get_terminal(&id) else { return not_found() };
+    let (mgr, tracker, codex, agy) = (api.mgr.clone(), api.tracker.clone(), api.codex.clone(), api.antigravity.clone());
+    let res = blocking(move || {
+        let harness = s.harness.clone();
+        match harness.as_str() {
+            "claude-code" => {
+                let Some(path) = mgr.get_jsonl_path(&s) else {
+                    return json!({"text": null, "harness": harness, "reason": "no JSONL yet"});
+                };
+                match crate::jsonl_discovery::latest_assistant_text(&path) {
+                    Some((text, msg_id, ts)) => json!({"text": text, "harness": harness, "message_id": msg_id, "timestamp": ts}),
+                    None => json!({"text": null, "harness": harness, "reason": "no assistant message found"}),
+                }
+            }
+            "antigravity" => {
+                let body = agy.desktop_messages(&mgr, &s);
+                if body.get("jsonl_path").is_none_or(Value::is_null) {
+                    return json!({"text": null, "harness": harness, "reason": "no transcript bound yet"});
+                }
+                let found = body.get("messages").and_then(Value::as_array).and_then(|msgs| {
+                    msgs.iter().rev().find_map(|m| {
+                        if m.get("role").and_then(Value::as_str) != Some("assistant") {
+                            return None;
+                        }
+                        let text = join_text_blocks(m)?;
+                        Some((text, m.get("id").cloned().unwrap_or(Value::Null), m.get("timestamp").cloned().unwrap_or(Value::Null)))
+                    })
+                });
+                match found {
+                    Some((text, msg_id, ts)) => json!({"text": text, "harness": harness, "message_id": msg_id, "timestamp": ts}),
+                    None => json!({"text": null, "harness": harness, "reason": "no assistant message found"}),
+                }
+            }
+            "codex" => {
+                let page = codex.transcript(&mgr, &s, tracker.as_deref(), None, 30, "messages");
+                if page.get("available") == Some(&json!(false)) {
+                    return json!({"text": null, "harness": harness, "reason": "no rollout bound yet"});
+                }
+                let found = page.get("messages").and_then(Value::as_array).and_then(|msgs| {
+                    msgs.iter().rev().find_map(|m| {
+                        if m.get("role").and_then(Value::as_str) != Some("assistant") {
+                            return None;
+                        }
+                        let text = m.get("text").and_then(Value::as_str).filter(|t| !t.is_empty())?;
+                        Some((text.to_string(), m.get("id").cloned().unwrap_or(Value::Null), m.get("timestamp").cloned().unwrap_or(Value::Null)))
+                    })
+                });
+                match found {
+                    Some((text, msg_id, ts)) => json!({"text": text, "harness": harness, "message_id": msg_id, "timestamp": ts}),
+                    None => json!({"text": null, "harness": harness, "reason": "no assistant message found"}),
+                }
+            }
+            _ => {
+                let msgs = crate::remote::messages::pty_messages(&s, &[]);
+                let found = msgs.iter().rev().find_map(|m| {
+                    if m.get("role").and_then(Value::as_str) != Some("assistant") {
+                        return None;
+                    }
+                    let text = join_text_blocks(m)?;
+                    Some((text, m.get("id").cloned().unwrap_or(Value::Null), m.get("timestamp").cloned().unwrap_or(Value::Null)))
+                });
+                if let Some((text, msg_id, ts)) = found {
+                    return json!({"text": text, "harness": harness, "message_id": msg_id, "timestamp": ts});
+                }
+                let tail = crate::agents::AgentApi::output_text(&s, None).trim().to_string();
+                if !tail.is_empty() {
+                    return json!({"text": tail, "harness": harness, "message_id": Value::Null, "timestamp": Value::Null});
+                }
+                json!({"text": null, "harness": harness, "reason": "no output yet"})
+            }
+        }
+    })
+    .await;
+    match res {
+        Some(v) => Json(v).into_response(),
+        None => err(StatusCode::INTERNAL_SERVER_ERROR, "failed to read latest assistant message"),
+    }
+}
 
 async fn awareness(State(api): State<St>, Query(q): Query<HashMap<String, String>>) -> Response {
     let workdir = q.get("workdir").cloned().unwrap_or_default();

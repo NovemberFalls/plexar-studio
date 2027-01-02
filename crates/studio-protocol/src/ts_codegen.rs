@@ -99,7 +99,8 @@ export type StudioEvent =
   | { kind: "heartbeat"; seq: number }
   | { kind: "system_stats_updated"; seq: number; stats: SystemStats }
   | { kind: "subagents_updated"; seq: number; subagents: JsonValue }
-  | { kind: "approvals_updated"; seq: number; agent_approvals: JsonValue[] };
+  | { kind: "approvals_updated"; seq: number; agent_approvals: JsonValue[] }
+  | { kind: "focus_terminal"; seq: number; id: string; focus_input: boolean };
 "#.to_string()
 }
 

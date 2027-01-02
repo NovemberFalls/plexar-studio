@@ -67,7 +67,6 @@ pub fn router_with(mgr: Mgr, spend: SpendGate, decor: ListDecor) -> Router {
         .route("/api/terminals/{id}/command", post(send_command))
         .route("/api/terminals/{id}/input", post(send_input))
         .route("/api/terminals/{id}/interrupt", post(interrupt))
-        .route("/api/terminals/{id}/latest-assistant", get(latest_assistant))
         .route("/api/browse", get(browse))
         .layer(axum::Extension(spend))
         .layer(axum::Extension(decor))
@@ -419,26 +418,6 @@ async fn interrupt(State(mgr): State<Mgr>, UrlPath(id): UrlPath<String>) -> Resp
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to send interrupt");
     }
     Json(json!({"ok": true})).into_response()
-}
-
-async fn latest_assistant(State(mgr): State<Mgr>, UrlPath(id): UrlPath<String>) -> Response {
-    let Some(session) = mgr.get_terminal(&id) else {
-        return err(StatusCode::NOT_FOUND, "Terminal not found");
-    };
-    let res = tokio::task::spawn_blocking(move || {
-        let Some(path) = mgr.get_jsonl_path(&session) else {
-            return json!({"text": null, "reason": "no JSONL yet"});
-        };
-        match crate::jsonl_discovery::latest_assistant_text(&path) {
-            Some((text, id, ts)) => json!({"text": text, "message_id": id, "timestamp": ts}),
-            None => json!({"text": null, "reason": "no assistant message found"}),
-        }
-    })
-    .await;
-    match res {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-    }
 }
 
 // ------------------------------------------------------------------ WebSocket

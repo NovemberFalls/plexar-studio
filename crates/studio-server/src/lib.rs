@@ -670,6 +670,8 @@ pub fn app(svc: &Services) -> Router {
             home: svc.home.clone(),
             codex: svc.codex.clone(),
             antigravity: svc.antigravity.clone(),
+            mailbox: svc.mailbox.clone(),
+            events: svc.events.clone(),
         })),
         system_routes::router(svc.system.clone()),
         agents::router(svc.agents.clone()),

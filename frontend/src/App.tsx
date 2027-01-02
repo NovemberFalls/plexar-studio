@@ -77,6 +77,7 @@ import {
 import { useMailboxBridges } from "./features/bridges/useMailboxBridges";
 import { useWorkspaceShortcuts } from "./features/shortcuts/useWorkspaceShortcuts";
 import { useTauriUpdater } from "./features/shell/useTauriUpdater";
+import { subscribeStudioEvents } from "./features/events/studioEventStream";
 import { allocLocalId, useSessionLocations } from "./features/sessions/useSessionLocations";
 import { useSessionCrud } from "./features/sessions/useSessionCrud";
 import { useSessionLifecycle } from "./features/sessions/useSessionLifecycle";
@@ -541,6 +542,35 @@ export default function App() {
     setActiveSection("work");
     selectSession(s.id);
   }, [sessions, selectSession]);
+
+  const pendingFocusRef = useRef<{ sessionId: string | number; focusInput: boolean } | null>(null);
+  useEffect(() => {
+    if (!backendReady) return;
+    return subscribeStudioEvents({
+      onFocusTerminal: (terminalId, focusInput) => {
+        const s = sessionsRef.current.find((x) => x.terminalId === terminalId || String(x.id) === terminalId);
+        if (!s) return;
+        setActiveSection("work");
+        selectSession(s.id);
+        pendingFocusRef.current = { sessionId: s.id, focusInput };
+        const slot = pagingRef.current.ids.indexOf(s.id);
+        if (slot !== -1) {
+          setFocusedIndex(slot);
+          if (focusInput) requestAnimationFrame(() => paneRefs.current[slot]?.focus());
+        }
+      },
+    });
+  }, [backendReady, sessionsRef, selectSession, pagingRef]);
+
+  useEffect(() => {
+    const req = pendingFocusRef.current;
+    if (!req || activeSection !== "work") return;
+    const slot = activeIds.indexOf(req.sessionId);
+    if (slot === -1) return;
+    pendingFocusRef.current = null;
+    setFocusedIndex(slot);
+    if (req.focusInput) requestAnimationFrame(() => paneRefs.current[slot]?.focus());
+  }, [activeIds, page, activeSection]);
 
   const hideSession = useCallback((localId: string | number) => {
     setActiveIds((prev) => prev.map((id) => id === localId ? null : id));

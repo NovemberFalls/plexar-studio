@@ -8,6 +8,7 @@ export interface StudioEventHandlers {
   onAttentionChanged?: (count: number) => void;
   onSystemStats?: (stats: SystemStats) => void;
   onSubagents?: (subagents: JsonValue) => void;
+  onFocusTerminal?: (id: string, focusInput: boolean) => void;
   onDisconnect?: () => void;
 }
 
@@ -91,6 +92,10 @@ function dispatchEvent(ev: StudioEvent): void {
       hasSubagents = true;
       cachedSubagents = ev.subagents;
       for (const h of listeners) h.onSubagents?.(ev.subagents);
+      break;
+    }
+    case "focus_terminal": {
+      for (const h of listeners) h.onFocusTerminal?.(ev.id, ev.focus_input);
       break;
     }
     case "heartbeat":
